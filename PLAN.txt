@@ -46,13 +46,13 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
 [x] Закреплённые сообщения (Pinned) и реакции
 [x] Telegram: отметки прочтения исходящих, индикатор набора текста и онлайн-статус в личных чатах
 [x] Telegram: «Избранное», «Архив» и отключение уведомлений для отдельных чатов
-[ ] Telegram — навигация, чаты и контекст:
+[x] Telegram — навигация, чаты и контекст:
     - [x] Ссылки и юзернеймы: Client::resolve_username, parse_invite_link, accept_invite_link, join_chat (переход в чат внутри Prism: t.me/имя[/пост], t.me/+приглашение, t.me/c/…, tg://resolve|join, @упоминания; публичные чаты без вступления открываются на чтение с кнопкой «Вступить», приглашения — с подтверждением)
     - [x] Сброс упоминаний (Client::clear_mentions)
     - [x] Открепить все сообщения (Client::unpin_all_messages)
     - [x] Подгрузка недостающего оригинала ответа (Client::get_reply_to_message)
     - [x] Удаление диалога (Client::delete_dialog)
-    - [ ] Синхронизация черновиков (messages::SaveDraft / GetAllDrafts) и сохранение в SQLite
+    - [x] Синхронизация черновиков (messages::SaveDraft / GetAllDrafts / updateDraftMessage) и сохранение в SQLite (таблица drafts, офлайн-правки досылаются, «Черновик:» в списке чатов)
     - [x] Поиск внутри текущего чата (Client::search_messages) и глобальный поиск (search_all_messages)
 [ ] Telegram — группы, каналы, форумы и боты:
     - [ ] Форумы/топики (messages::GetForumTopics, создание, чтение и отправка с top_msg_id)

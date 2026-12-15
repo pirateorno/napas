@@ -30,6 +30,7 @@ use super::{ChatResult, DecodedPostPreview, Request, Response};
 use makepad_widgets::image_cache::ImageBuffer;
 
 mod dialogs;
+mod drafts;
 mod history;
 use history::*;
 mod live;
@@ -296,6 +297,7 @@ impl Actor {
                             self.emit(Response::Ready(Box::new(live.snapshot.clone())));
                             self.emit(live.dialog_states_response());
                             self.emit(Response::DialogFilters(live.folders.clone(), live.bots.clone()));
+                            self.emit(live.drafts_response());
                         } else if self.reconnect_at.is_some() {
                             self.emit(Response::Status("Восстанавливаю соединение с Telegram…".into()));
                         } else if self.session.is_some() || self.login.step != LoginStep::Connecting {
@@ -376,7 +378,8 @@ impl Actor {
                 event = next_event(&mut self.live) => self.event(event).await,
                 result = wait_for_task(&mut self.refresh) => {
                     self.refresh = None;
-                    self.finish_refresh(result);
+                    let drafts = self.finish_refresh(result);
+                    self.sync_drafts(drafts).await;
                 }
                 result = wait_for_task(&mut self.pinned_load) => {
                     self.pinned_load = None;
@@ -524,6 +527,7 @@ impl Actor {
                         self.retry_config = None;
                         self.emit(Response::Ready(Box::new(live.snapshot.clone())));
                         self.emit(live.dialog_states_response());
+                        self.emit(live.drafts_response());
                         if live.snapshot.channels.is_empty() {
                             self.emit(Response::Status("Загружаю список чатов Telegram…".into()));
                         }

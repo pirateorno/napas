@@ -2899,6 +2899,9 @@ mod tests {
             panic!("opens the destination chat");
         };
         assert_eq!(selected, broadcast_id);
+        // The chat left behind keeps its unsent text in the cloud.
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::SaveDraft(channel, text)) if channel.remote == "2" && text == "Черновик"));
         assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Новости");
         assert!(!app.ui.view(&cx, ids!(composer)).visible());
         assert!(app.ui.view(&cx, ids!(read_only_bar)).visible());

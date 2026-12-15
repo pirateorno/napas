@@ -551,7 +551,7 @@ tl::functions::messages (269)
     [ ] FaveSticker
     [ ] ForwardMessages
     [ ] GetAdminsWithInvites
-    [ ] GetAllDrafts
+    [x] GetAllDrafts
     [x] GetAllStickers
     [ ] GetArchivedStickers
     [ ] GetAttachedStickers
@@ -692,7 +692,7 @@ tl::functions::messages (269)
     [ ] RequestUrlAuth
     [ ] RequestWebView
     [ ] SaveDefaultSendAs
-    [ ] SaveDraft
+    [x] SaveDraft
     [ ] SaveGif
     [ ] SavePreparedInlineMessage
     [ ] SaveRecentSticker

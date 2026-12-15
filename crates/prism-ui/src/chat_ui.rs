@@ -429,6 +429,9 @@ pub struct ChatUi {
     forward_picker: Option<ForwardPicker>,
     edit_history_revision: u64,
     drafts: HashMap<EntityId, String>,
+    /// Draft texts as the worker last stored them (Telegram cloud drafts).
+    #[cfg(feature = "telegram")]
+    stored_drafts: HashMap<EntityId, String>,
     #[cfg(feature = "telegram")]
     attachment_drafts: HashMap<EntityId, MediaDraft>,
     #[cfg(feature = "telegram")]
@@ -445,6 +448,8 @@ pub struct ChatUi {
     lightbox_revision: u64,
     typing: Option<EntityId>,
     typing_timer: Timer,
+    #[cfg(feature = "telegram")]
+    draft_timer: Timer,
     peer_typing: Option<EntityId>,
     peer_timer: Timer,
     compact: bool,
@@ -837,14 +842,21 @@ impl ChatUi {
                 time: latest
                     .get(&channel.id)
                     .map_or_else(String::new, |msg| dialog_time(msg.sent_at_unix_ms)),
-                preview: latest.get(&channel.id).map_or_else(
-                    || "Нет сообщений".to_owned(),
-                    |message| match message.body.trim() {
-                        "" => "Вложение или служебное сообщение".to_owned(),
-                        body if body.contains("||") => "Сообщение со спойлером".to_owned(),
-                        body => preview(body),
-                    },
-                ),
+                preview: match self
+                    .drafts
+                    .get(&channel.id)
+                    .filter(|text| !text.trim().is_empty())
+                {
+                    Some(draft) => format!("Черновик: {}", preview(draft)),
+                    None => latest.get(&channel.id).map_or_else(
+                        || "Нет сообщений".to_owned(),
+                        |message| match message.body.trim() {
+                            "" => "Вложение или служебное сообщение".to_owned(),
+                            body if body.contains("||") => "Сообщение со спойлером".to_owned(),
+                            body => preview(body),
+                        },
+                    ),
+                },
             });
         }
     }
@@ -1025,6 +1037,8 @@ impl App {
                 self.queue_search(cx);
             }
             _ if self.chat.typing_timer.is_event(event).is_some() => self.stop_typing(cx),
+            #[cfg(feature = "telegram")]
+            _ if self.chat.draft_timer.is_event(event).is_some() => self.save_open_draft(cx),
             _ if self.chat.peer_timer.is_event(event).is_some() => {
                 self.chat.peer_typing = None;
                 self.refresh_chat(cx);

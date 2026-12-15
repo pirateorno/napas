@@ -109,6 +109,9 @@ pub enum Request {
     /// Join the chat of a t.me link.
     #[cfg(feature = "telegram")]
     JoinLink(String),
+    /// Store a chat's unsent text and share it through Telegram.
+    #[cfg(feature = "telegram")]
+    SaveDraft(EntityId, String),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -217,6 +220,9 @@ pub enum Response {
     /// The file of a video opened in the Lightbox.
     #[cfg(feature = "telegram")]
     Video(u64, ChatResult<Vec<u8>>),
+    /// Every stored draft of the account; empty bodies are cleared drafts.
+    #[cfg(feature = "telegram")]
+    Drafts(Vec<prism_core::storage::Draft>),
     /// Where a t.me link leads: the link and its target.
     #[cfg(feature = "telegram")]
     Link(String, ChatResult<prism_telegram::LinkTarget>),
@@ -432,6 +438,7 @@ fn start_worker(
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
+                | Request::SaveDraft(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)
@@ -527,6 +534,7 @@ fn start_worker(
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
+                | Request::SaveDraft(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)

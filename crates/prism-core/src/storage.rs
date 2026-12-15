@@ -1,5 +1,6 @@
 mod chat;
 mod client_state;
+mod drafts;
 mod media;
 
 use std::{
@@ -9,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+pub use drafts::Draft;
 pub use media::MediaCache;
 use rkyv::{rancor, util::AlignedVec};
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -59,7 +61,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=7 => {}
+            1..=8 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 2 {
@@ -83,6 +85,9 @@ impl StorageEngine {
             migration.execute_batch(
                 "ALTER TABLE messages ADD COLUMN voice_waveform BLOB; PRAGMA user_version=7;",
             )?;
+        }
+        if version < 8 {
+            migration.execute_batch(include_str!("storage/drafts.sql"))?;
         }
         migration.commit()?;
         Ok(Self {
@@ -484,7 +489,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));

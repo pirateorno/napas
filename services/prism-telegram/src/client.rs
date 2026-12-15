@@ -41,6 +41,7 @@ pub use folders::FolderEdit;
 mod albums;
 mod stickers;
 pub use stickers::{PackSticker, StickerPack};
+mod drafts;
 mod links;
 pub(crate) use links::web_link;
 pub use links::{LinkTarget, TelegramLink};
@@ -78,6 +79,8 @@ pub struct TelegramDialogs {
     pub bots: HashSet<EntityId>,
     pub states: HashMap<EntityId, DialogState>,
     pub presence: HashMap<EntityId, UserPresence>,
+    /// Cloud drafts; `None` when they could not be fetched.
+    pub drafts: Option<Vec<prism_core::storage::Draft>>,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +127,8 @@ pub enum TelegramEvent {
         partial: bool,
     },
     DialogsChanged,
+    /// A chat's cloud draft changed on another device.
+    Draft(prism_core::storage::Draft),
     UpdateStreamFailed(Arc<InvocationError>),
 }
 
@@ -1430,12 +1435,24 @@ async fn load_dialogs(
     if !channel_ids.contains(&account.id) {
         snapshot.channels.push(saved_channel(account.id));
     }
+    let drafts = if fetch_folders {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            drafts::all_drafts(&client),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+    } else {
+        None
+    };
     Ok(TelegramDialogs {
         snapshot,
         folders: filters.map(|filters| filters.into_iter().map(|(folder, _)| folder).collect()),
         bots,
         states,
         presence,
+        drafts,
     })
 }
 
@@ -1676,6 +1693,7 @@ fn convert_raw_update(update: tl::enums::Update) -> Option<TelegramEvent> {
         tl::enums::Update::PinnedChannelMessages(update) => {
             PeerId::channel(update.channel_id).map(|id| TelegramEvent::PinnedChanged(peer_id(id)))
         }
+        tl::enums::Update::DraftMessage(update) => drafts::draft_event(update),
         tl::enums::Update::DialogFilter(_)
         | tl::enums::Update::DialogFilterOrder(_)
         | tl::enums::Update::DialogPinned(_)

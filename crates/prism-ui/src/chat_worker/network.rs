@@ -135,6 +135,7 @@ impl Live {
             | Request::Translate(..)
             | Request::OpenLink(..)
             | Request::JoinLink(..)
+            | Request::SaveDraft(..)
             | Request::ReplyOriginal(..)
             | Request::PostPreview(..)
             | Request::OlderHistory(..)

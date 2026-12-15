@@ -93,6 +93,13 @@ pub(super) fn reply_unavailable(
         Request::FullPhoto(revision, ..) => Response::FullPhoto(revision, Err(reason.into())),
         Request::Video(revision, ..) => Response::Video(revision, Err(reason.into())),
         Request::Voice(_, id) => Response::Voice(id, Err(reason.into())),
+        // Kept here and sent with the next dialog refresh.
+        Request::SaveDraft(channel, body) => {
+            if let Some(live) = live {
+                let _ = live.store_local_draft(channel, body);
+            }
+            return;
+        }
         Request::OpenLink(link) | Request::JoinLink(link) => {
             Response::Link(link, Err(reason.into()))
         }

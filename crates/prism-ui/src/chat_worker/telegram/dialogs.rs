@@ -172,8 +172,18 @@ impl Actor {
         }
     }
 
-    pub(super) fn finish_refresh(&mut self, result: ChatResult<TelegramDialogs>) {
-        let Some(live) = &mut self.live else { return };
+    /// Applies a dialog refresh and returns the cloud drafts it brought.
+    pub(super) fn finish_refresh(
+        &mut self,
+        mut result: ChatResult<TelegramDialogs>,
+    ) -> Option<Vec<prism_core::storage::Draft>> {
+        let drafts = result
+            .as_mut()
+            .ok()
+            .and_then(|dialogs| dialogs.drafts.take());
+        let Some(live) = &mut self.live else {
+            return None;
+        };
         let changes = live
             .dialog_updates_during_refresh
             .take()
@@ -220,5 +230,6 @@ impl Actor {
                 "Не удалось обновить список чатов Telegram: {error}"
             ))),
         }
+        drafts
     }
 }

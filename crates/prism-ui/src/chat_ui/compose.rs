@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Seconds of typing pause before a draft is saved.
+#[cfg(feature = "telegram")]
+const DRAFT_SAVE_DELAY: f64 = 2.0;
+
 impl App {
     pub(crate) fn search(&mut self, cx: &mut Cx, query: String) {
         let query: String = query.trim().chars().take(256).collect();
@@ -79,6 +83,12 @@ impl App {
     }
 
     pub(crate) fn draft_changed(&mut self, cx: &mut Cx, text: &str) {
+        // Typing pauses save the draft, so closing Prism keeps it.
+        #[cfg(feature = "telegram")]
+        if self.chat.is_telegram() {
+            cx.stop_timer(self.chat.draft_timer);
+            self.chat.draft_timer = cx.start_timeout(DRAFT_SAVE_DELAY);
+        }
         if self.chat.read_only() || text.trim().is_empty() {
             self.stop_typing(cx);
         } else if let Some(channel) = self.chat.channel.clone() {
@@ -122,18 +132,84 @@ impl App {
         cx.stop_timer(self.chat.peer_timer);
         self.chat.peer_typing = None;
         let draft = self.ui.text_input(cx, ids!(draft));
-        if let Some(previous) = &self.chat.channel {
+        if let Some(previous) = self.chat.channel.clone() {
             let text = draft.text();
+            #[cfg(feature = "telegram")]
+            self.store_draft(&previous, &text);
             if text.is_empty() {
-                self.chat.drafts.remove(previous);
+                self.chat.drafts.remove(&previous);
             } else {
-                self.chat.drafts.insert(previous.clone(), text);
+                self.chat.drafts.insert(previous, text);
             }
         }
         let text = next
             .and_then(|channel| self.chat.drafts.remove(channel))
             .unwrap_or_default();
         draft.set_text(cx, &text);
+    }
+
+    /// Saves the open chat's draft after a typing pause.
+    #[cfg(feature = "telegram")]
+    pub(super) fn save_open_draft(&mut self, cx: &mut Cx) {
+        self.chat.draft_timer = Timer::default();
+        if let Some(channel) = self.chat.channel.clone() {
+            let text = self.ui.text_input(cx, ids!(draft)).text();
+            self.store_draft(&channel, &text);
+        }
+    }
+
+    /// Hands a changed Telegram draft to the worker, which keeps and shares it.
+    #[cfg(feature = "telegram")]
+    fn store_draft(&mut self, channel: &EntityId, text: &str) {
+        let stored = self
+            .chat
+            .stored_drafts
+            .get(channel)
+            .map_or("", String::as_str);
+        if !self.chat.is_telegram() || stored == text {
+            return;
+        }
+        if self
+            .chat
+            .send(Request::SaveDraft(channel.clone(), text.to_owned()))
+        {
+            self.chat
+                .stored_drafts
+                .insert(channel.clone(), text.to_owned());
+        }
+    }
+
+    /// The account's drafts as the worker stores them. Text being typed is kept:
+    /// the open chat takes a new draft only while its input still shows the old one.
+    #[cfg(feature = "telegram")]
+    pub(super) fn apply_drafts(&mut self, cx: &mut Cx, drafts: Vec<prism_core::storage::Draft>) {
+        let mut next: HashMap<EntityId, String> = drafts
+            .into_iter()
+            .map(|draft| (draft.channel, draft.body))
+            .collect();
+        for channel in self.chat.stored_drafts.keys() {
+            next.entry(channel.clone()).or_default();
+        }
+        let input = self.ui.text_input(cx, ids!(draft));
+        for (channel, body) in next {
+            let old = self.chat.stored_drafts.remove(&channel).unwrap_or_default();
+            if self.chat.channel.as_ref() == Some(&channel) {
+                if input.text() == old && body != old {
+                    input.set_text(cx, &body);
+                }
+            } else if self.chat.drafts.get(&channel).map_or("", String::as_str) == old {
+                if body.is_empty() {
+                    self.chat.drafts.remove(&channel);
+                } else {
+                    self.chat.drafts.insert(channel.clone(), body.clone());
+                }
+            }
+            if !body.is_empty() {
+                self.chat.stored_drafts.insert(channel, body);
+            }
+        }
+        self.chat.rebuild_navigation();
+        self.ui.redraw(cx);
     }
 
     pub(crate) fn submit(&mut self, cx: &mut Cx, text: &str) {
@@ -338,4 +414,94 @@ pub(crate) fn local_message_id(channel: &EntityId, time: i64) -> EntityId {
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ),
     }
+}
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
+fn cloud_drafts_fill_chats_without_overwriting_typed_text() {
+    use prism_core::{
+        model::{ChannelKind, ServiceId, UnifiedChannel},
+        storage::Draft,
+    };
+
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    app.chat.service = Service::Telegram;
+    let id = |remote: &str| EntityId {
+        service: ServiceId("telegram".into()),
+        remote: remote.into(),
+    };
+    for remote in ["1", "2"] {
+        app.chat.snapshot.channels.push(UnifiedChannel {
+            id: id(remote),
+            guild: None,
+            parent: None,
+            name: format!("chat {remote}"),
+            kind: ChannelKind::Direct,
+            participants: Vec::new(),
+            position: None,
+            topic: None,
+        });
+    }
+    let draft = |remote: &str, body: &str| Draft {
+        channel: id(remote),
+        body: body.into(),
+        updated_at_ms: 1,
+        synced: true,
+    };
+    app.chat.channel = Some(id("1"));
+    let input = app.ui.text_input(&cx, ids!(draft));
+    app.apply_drafts(&mut cx, vec![draft("1", "hello"), draft("2", "bye")]);
+    assert_eq!(input.text(), "hello");
+    assert_eq!(
+        app.chat.drafts.get(&id("2")).map(String::as_str),
+        Some("bye")
+    );
+    let other = app
+        .chat
+        .nav
+        .iter()
+        .find(|entry| entry.target == Destination::Channel(id("2")));
+    assert_eq!(
+        other.map(|entry| entry.preview.as_str()),
+        Some("Черновик: bye")
+    );
+
+    // Typed text wins over a draft from another device; a draft cleared there goes.
+    input.set_text(&mut cx, "my text");
+    app.apply_drafts(&mut cx, vec![draft("1", "remote")]);
+    assert_eq!(input.text(), "my text");
+    assert!(!app.chat.drafts.contains_key(&id("2")));
+
+    // Leaving the chat hands the typed text to the worker once.
+    let (sender, requests) = std::sync::mpsc::sync_channel(8);
+    app.chat.outgoing = Some(sender);
+    app.switch_draft(&mut cx, Some(&id("2")));
+    assert_eq!(
+        app.chat.stored_drafts.get(&id("1")).map(String::as_str),
+        Some("my text")
+    );
+    assert_eq!(
+        app.chat.drafts.get(&id("1")).map(String::as_str),
+        Some("my text")
+    );
+    let saved: Vec<_> = requests
+        .try_iter()
+        .filter_map(|request| match request {
+            Request::SaveDraft(channel, text) => Some((channel, text)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved, [(id("1"), "my text".to_string())]);
+    // open_chat moves the channel after switching drafts; coming back changes nothing.
+    app.chat.channel = Some(id("2"));
+    app.switch_draft(&mut cx, Some(&id("1")));
+    app.chat.channel = Some(id("1"));
+    assert_eq!(input.text(), "my text");
+    app.switch_draft(&mut cx, Some(&id("2")));
+    assert!(
+        !requests
+            .try_iter()
+            .any(|request| matches!(request, Request::SaveDraft(..)))
+    );
 }

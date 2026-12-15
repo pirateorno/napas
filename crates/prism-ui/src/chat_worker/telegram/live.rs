@@ -219,6 +219,19 @@ impl Live {
                 .await;
                 return;
             }
+            Request::SaveDraft(channel, body) => {
+                let saved = match self.store_local_draft(channel, body) {
+                    Ok(draft) => self.push_draft(draft).await,
+                    Err(error) => Err(error),
+                };
+                match saved {
+                    // A list sent before this save must not erase it in the UI.
+                    Ok(()) => self.drafts_response(),
+                    Err(error) => Response::Status(format!(
+                        "Черновик сохранён только на этом устройстве: {error}"
+                    )),
+                }
+            }
             Request::OpenLink(link) => self.open_link(link, false, output).await,
             Request::JoinLink(link) => self.open_link(link, true, output).await,
             Request::ClearMentions(channel) => {
@@ -975,6 +988,13 @@ impl Live {
                     && let Some(output) = output
                 {
                     publish(output, Response::TelegramPresence(user, presence));
+                }
+            }
+            TelegramEvent::Draft(draft) => {
+                if self.remote_draft(draft)?
+                    && let Some(output) = output
+                {
+                    publish(output, self.drafts_response());
                 }
             }
             TelegramEvent::UpdateStreamFailed(_)

@@ -21,14 +21,39 @@ script_mod! {
     use mod.prelude.widgets.*
     use mod.widgets.*
     use mod.widgets.ImageFit.*
+    // Palette. Every colour of a control or label comes from here; only the
+    // shader art (background glow, glass, drawn glyphs) keeps its own values.
+    let C_BG = #10131f
+    let C_PANEL = #0e1722
+    let C_SURFACE = #1f2c3c
+    let C_SURFACE_RAISED = #263c51
+    let C_SURFACE_HIGH = #33475c
+    let C_LINE = #263444
+    let C_CONTROL = #24364a
+    let C_CONTROL_HOVER = #2d4258
+    let C_CONTROL_DOWN = #1b2938
+    let C_SELECTED_TOP = #2f4e70
+    let C_SELECTED_BOTTOM = #263f5c
+    let C_TEXT = #e8eff8
+    let C_TEXT_BRIGHT = #ffffff
+    let C_TEXT_2 = #9caac2
+    let C_TEXT_3 = #6f7f94
+    let C_ICON = #b8c6d8
+    let C_ACCENT = #85c7ff
+    let C_ACCENT_TEXT = #a6d6ff
+    let C_PRIMARY = #358ad5
+    let C_PRIMARY_HOVER = #489aec
+    let C_PRIMARY_DOWN = #277ab9
+    let C_DANGER = #ffb0aa
+    let C_DANGER_HOVER = #ffd5d1
     let SmallLabel = Label{
         padding: 0
-        draw_text +: { color: #9caac2, text_style +: { font_size: 11 } }
+        draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 11 } }
     }
 
     let StrongLabel = Label{
         padding: 0
-        draw_text +: { color: #f2f3f5, text_style: theme.font_bold { font_size: 13 } }
+        draw_text +: { color: (C_TEXT), text_style: theme.font_bold { font_size: 13 } }
     }
 
     let PrismMaterial = {
@@ -121,7 +146,7 @@ script_mod! {
 
     let GlassCapsule = GlassIsland{
         draw_bg +: {
-            corner: 48.0, transmission: 0.56, surface_alpha: 0.77, tint: #202937, edge_light: 0.32
+            corner: 48.0, transmission: 0.56, surface_alpha: 0.77, tint: (C_SURFACE), edge_light: 0.32
             lens_strength: 9.0, frost: 26.0
         }
     }
@@ -244,7 +269,7 @@ script_mod! {
         }
         avatar_fallback := View{
             width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
-            avatar := StrongLabel{ draw_text +: { color: #e4e7eb, text_style: theme.font_bold { font_size: 12 } } }
+            avatar := StrongLabel{ draw_text +: { color: (C_TEXT), text_style: theme.font_bold { font_size: 12 } } }
         }
         avatar_photo := Image{
             width: Fill, height: Fill, fit: Stretch, visible: false
@@ -264,8 +289,8 @@ script_mod! {
         padding: 0
         width: Fill, height: Fit
         font_size: 11.5
-        font_color: #f4f5f7
-        a +: { color: #a6d6ff, hover_color: #d5ebff, pressed_color: #86c5fd }
+        font_color: (C_TEXT)
+        a +: { color: (C_ACCENT_TEXT), hover_color: (C_ACCENT_TEXT), pressed_color: (C_ACCENT) }
     }
 
     // Icons are Lucide SVGs (resources/icons, ISC) so every glyph shares one grid and stroke.
@@ -285,7 +310,7 @@ script_mod! {
             }
         }
         draw_text +: { get_color: fn() { return #00000000; } }
-        draw_icon +: { color: #dbe5f1, svg: crate_resource("self:resources/icons/search.svg") }
+        draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/search.svg") }
     }
 
     // A bare icon for inline actions: no chip until hovered.
@@ -299,13 +324,13 @@ script_mod! {
                 return sdf.result;
             }
         }
-        draw_icon +: { color: #9caac2 }
+        draw_icon +: { color: (C_TEXT_2) }
     }
 
     let ModuleCard = GlassIsland{
         width: Fill, height: Fit, flow: Right
         align: Align{ y: 0.5 }, padding: 18, spacing: 16
-        draw_bg +: { corner: 32.0, tint: #1b2539, transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
+        draw_bg +: { corner: 32.0, tint: (C_SURFACE), transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
     }
 
     let SegmentButton = Button{
@@ -313,10 +338,10 @@ script_mod! {
         padding: Inset{ left: 4, right: 4 }
         draw_bg +: {
             border_radius: 6.0, border_size: 0.0, color_dither: 0.0
-            color: #303238, color_hover: #3d4047, color_down: #25272b, color_focus: #3d4047
+            color: (C_CONTROL), color_hover: (C_CONTROL_HOVER), color_down: (C_CONTROL_DOWN), color_focus: (C_CONTROL_HOVER)
         }
         draw_text +: {
-            color: #d3d5d9, color_hover: #ffffff, color_down: #ffffff, color_focus: #ffffff
+            color: (C_TEXT_2), color_hover: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT), color_focus: (C_TEXT_BRIGHT)
             text_style: theme.font_bold { font_size: 11 }
         }
     }
@@ -324,8 +349,8 @@ script_mod! {
     let SelectorButton = SegmentButton{
         draw_bg +: {
             selected: instance(0.0)
-            selected_top: uniform(#414349)
-            selected_bottom: uniform(#34363b)
+            selected_top: uniform(C_SELECTED_TOP)
+            selected_bottom: uniform(C_SELECTED_BOTTOM)
             corner: uniform(14.0)
             pixel: fn() {
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
@@ -358,14 +383,14 @@ script_mod! {
 
     let RailButton = SelectorButton{
         width: Fill, height: 36, align: Align{ x: 0.5, y: 0.80 }
-        draw_bg +: { corner: 12.0, selected_top: #40536b, selected_bottom: #304258 }
+        draw_bg +: { corner: 12.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
         draw_text +: { text_style: theme.font_regular { font_size: 10 } }
     }
 
     let ServiceButton = SelectorButton{
         width: 118, height: 34
         draw_bg +: {
-            corner: 34.0, selected_top: #2d4770, selected_bottom: #24385b
+            corner: 34.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM)
         }
     }
 
@@ -373,7 +398,7 @@ script_mod! {
         height: 36
         padding: Inset{ left: 12, right: 12 }
         align: Align{ x: 0.0, y: 0.5 }
-        draw_bg +: { corner: 16.0, selected_top: #324964, selected_bottom: #273e55 }
+        draw_bg +: { corner: 16.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
         draw_text +: {
             text_style: theme.font_regular { font_size: 12 }
         }
@@ -384,7 +409,7 @@ script_mod! {
         padding: Inset{ left: 8, right: 8 }
         draw_bg +: { pixel: fn() { return #00000000; } }
         draw_text +: {
-            color: #9caac2, color_hover: #b8ddff, color_down: #85c7ff, color_focus: #85c7ff
+            color: (C_TEXT_2), color_hover: (C_ACCENT_TEXT), color_down: (C_ACCENT), color_focus: (C_ACCENT)
             text_style +: { font_size: 11 }
         }
     }
@@ -404,7 +429,7 @@ script_mod! {
             color: #00000032, color_hover: #0000004a, color_down: #00000060, color_focus: #0000004a
         }
         draw_text +: {
-            color: #d1e6f9, color_hover: #f3f7fa, color_down: #ffffff, color_focus: #f3f7fa
+            color: (C_TEXT), color_hover: (C_TEXT), color_down: (C_TEXT_BRIGHT), color_focus: (C_TEXT)
             text_style +: { font_size: 11 }
         }
     }
@@ -416,19 +441,19 @@ script_mod! {
             width: Fill, height: Fill, flow: Right, spacing: 8, padding: Inset{ right: 8 }
             RoundedView{
                 width: 3, height: Fill
-                draw_bg +: { color: #71c5ff, border_radius: 1.0 }
+                draw_bg +: { color: (C_ACCENT), border_radius: 1.0 }
             }
             View{
                 width: Fill, height: Fill, flow: Down, align: Align{ y: 0.5 }, spacing: 2
-                quote_author := StrongLabel{ width: Fill, draw_text +: { color: #92d6ff, text_style +: { font_size: 10.5 } } }
-                quote_body := SmallLabel{ width: Fill, draw_text +: { color: #dceafa, text_style +: { font_size: 10.5 } } }
+                quote_author := StrongLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT), text_style +: { font_size: 10.5 } } }
+                quote_body := SmallLabel{ width: Fill, draw_text +: { color: (C_TEXT), text_style +: { font_size: 10.5 } } }
             }
         }
         original := ChatAction{ width: Fill, height: Fill, text: "" }
     }
 
     let AlbumTile = View{
-        flow: Overlay, event_order: EventOrder.Up, show_bg: true, draw_bg +: { color: #22354b }
+        flow: Overlay, event_order: EventOrder.Up, show_bg: true, draw_bg +: { color: (C_SURFACE_RAISED) }
         art := Image{width: Fill, height: Fill, fit: Biggest}
         open_photo := ChatAction{width: Fill, height: Fill, text: ""}
     }
@@ -443,7 +468,7 @@ script_mod! {
                 sdf.fill(mix(#334966, #425e80, self.hover));
                 return sdf.result;
             } }
-            draw_text +: { color: #ecf3ff }
+            draw_text +: { color: (C_TEXT) }
         }
         mosaic := View{
             visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 3
@@ -485,7 +510,7 @@ script_mod! {
         document_card := GlassIsland{
             visible: false, width: Fill, height: Fit, flow: Right, spacing: 6
             padding: Inset{ left: 9, right: 5, top: 5, bottom: 5 }, align: Align{ y: 0.5 }
-            draw_bg +: { corner: 12.0, tint: #263c51, transmission: 0.36, surface_alpha: 0.82 }
+            draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.36, surface_alpha: 0.82 }
             voice_play := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
             View{
                 width: Fill, height: Fit, flow: Down, spacing: 3
@@ -497,10 +522,10 @@ script_mod! {
         post_link := GlassIsland{
             visible: false, width: Fill, height: Fit
             flow: Right, padding: 8, spacing: 8
-            draw_bg +: { corner: 16.0, tint: #2d4c60, transmission: 0.36, surface_alpha: 0.77 }
+            draw_bg +: { corner: 16.0, tint: (C_SURFACE_HIGH), transmission: 0.36, surface_alpha: 0.77 }
             View{
                 width: Fill, height: Fit, flow: Down, spacing: 2
-                post_link_site := SmallLabel{ width: Fill, draw_text +: { color: #a9dafa } }
+                post_link_site := SmallLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT) } }
                 post_link_title := ReplyQuote{
                     align: Align{ x: 0.0, y: 0.5 }, padding: 0
                     draw_bg +: { color: #00000000, color_hover: #ffffff10 }
@@ -517,16 +542,16 @@ script_mod! {
     let PillInput = TextInput{
         margin: 0
         draw_bg +: {
-            color: #10131f, color_hover: #17181b, color_empty: #10131f
-            color_focus: #191a1e, color_down: #191a1e
+            color: (C_BG), color_hover: (C_PANEL), color_empty: (C_BG)
+            color_focus: (C_PANEL), color_down: (C_PANEL)
             border_radius: 8.0, border_size: 1.0, color_dither: 0.0
-            border_color_1: #34363b, border_color_2: #25262a
-            border_color_1_empty: #34363b, border_color_2_empty: #25262a
-            border_color_1_focus: #85c7ff, border_color_2_focus: #85c7ff
+            border_color_1: (C_LINE), border_color_2: (C_LINE)
+            border_color_1_empty: (C_LINE), border_color_2_empty: (C_LINE)
+            border_color_1_focus: (C_ACCENT), border_color_2_focus: (C_ACCENT)
         }
         draw_text +: {
-            color: #f2f3f5, color_focus: #ffffff
-            color_empty: #9caac2, color_empty_hover: #c6c9cf, color_empty_focus: #9caac2
+            color: (C_TEXT), color_focus: (C_TEXT_BRIGHT)
+            color_empty: (C_TEXT_2), color_empty_hover: (C_TEXT_2), color_empty_focus: (C_TEXT_2)
             text_style +: { font_size: 12 }
         }
     }
@@ -558,7 +583,7 @@ script_mod! {
         width: 36, height: 36, margin: 0, padding: 0
         text: ""
         draw_bg +: {
-            color: #358ad5, color_hover: #519fe7, color_down: #277ab9, color_focus: #489aec
+            color: (C_PRIMARY), color_hover: (C_PRIMARY_HOVER), color_down: (C_PRIMARY_DOWN), color_focus: (C_PRIMARY_HOVER)
             pixel: fn() {
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let center = self.rect_size * 0.5;
@@ -580,8 +605,8 @@ script_mod! {
             }
         }
         draw_text +: {
-            color: #101923, color_hover: #101923, color_down: #101923, color_focus: #101923
-            color_disabled: #bec2c8
+            color: (C_PANEL), color_hover: (C_PANEL), color_down: (C_PANEL), color_focus: (C_PANEL)
+            color_disabled: (C_TEXT_3)
             text_style: theme.font_bold { font_size: 16 }
         }
     }
@@ -591,7 +616,7 @@ script_mod! {
     let ReactionChip = SelectorButton{
         width: Fit, height: 25, margin: 0, padding: Inset{ left: 8, right: 8 }
         draw_bg +: {
-            corner: 24.0, selected_top: #466e9a, selected_bottom: #304b71
+            corner: 24.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM)
             pixel: fn() {
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 6.0);
@@ -601,7 +626,7 @@ script_mod! {
                 return sdf.result;
             }
         }
-        draw_text +: { color: #ecf5ff, color_disabled: #cad5e4, text_style +: { font_size: 12 } }
+        draw_text +: { color: (C_TEXT), color_disabled: (C_TEXT_3), text_style +: { font_size: 12 } }
     }
 
     let ReactionStrip = #(ReactionStrip::register_widget(vm)){
@@ -618,14 +643,14 @@ script_mod! {
         width: Fill, height: 32, margin: 0
         align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 10, right: 8 }, spacing: 12
         icon_walk: Walk{ width: 16, height: 16 }
-        draw_icon +: { color: #b8c6d8 }
+        draw_icon +: { color: (C_ICON) }
         draw_bg +: {
             border_radius: 8.0, border_size: 0.0, color_dither: 0.0
             color: #ffffff00, color_hover: #c7ddf52b, color_focus: #c7ddf52b
             color_down: #c7ddf543, color_disabled: #ffffff00
         }
         draw_text +: {
-            color: #e8eff8, color_hover: #ffffff, color_focus: #ffffff, color_down: #ffffff
+            color: (C_TEXT), color_hover: (C_TEXT_BRIGHT), color_focus: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT)
             color_disabled: #a9b6c47a
             text_style: theme.font_regular { font_size: 12 }
         }
@@ -635,9 +660,9 @@ script_mod! {
         ui: Root{
             main_window := Window{
                 window +: { inner_size: vec2(1140, 760), title: "Prism" }
-                pass +: { clear_color: #10131f }
+                pass +: { clear_color: (C_BG) }
                 caption_bar +: {
-                    draw_bg +: { color: #10131f }
+                    draw_bg +: { color: (C_BG) }
                     caption_label +: { label +: { text: "Prism" } }
                 }
                 body +: {
@@ -665,10 +690,10 @@ script_mod! {
 
                         navigation := GlassIsland{
                             width: Fit, height: Fill, flow: Right
-                            draw_bg +: { corner: 2.0, tint: #19232f, transmission: 0.07, surface_alpha: 1.0, edge_light: 0.02 }
+                            draw_bg +: { corner: 2.0, tint: (C_SURFACE), transmission: 0.07, surface_alpha: 1.0, edge_light: 0.02 }
 
                             telegram_rail := SolidView{
-                                visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: #0e1722 }
+                                visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: (C_PANEL) }
                                 padding: Inset{ top: 14, bottom: 14 }, spacing: 10
                                 View{
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
@@ -682,7 +707,7 @@ script_mod! {
                                 saved_messages := RailButton{
                                     visible: false, height: 36, text: "", spacing: 0
                                     icon_walk: Walk{ width: 16, height: 16 }, label_walk: Walk{ width: 0, height: 0 }
-                                    draw_icon +: { color: #dbe5f1, svg: crate_resource("self:resources/icons/star.svg") }
+                                    draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/star.svg") }
                                     align: Align{ x: 0.5, y: 0.5 }
                                 }
                                 folder_list := PortalList{
@@ -692,7 +717,7 @@ script_mod! {
                                         width: Fill, height: 62, flow: Overlay
                                         folder_pick := RailButton{
                                             height: 62, align: Align{ x: 0.5, y: 0.82 }
-                                            draw_bg +: { corner: 24.0, selected_top: #26405b, selected_bottom: #20374f }
+                                            draw_bg +: { corner: 24.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
                                             draw_text +: { text_style +: { font_size: 9 } }
                                         }
                                         folder_glyph := View{
@@ -736,8 +761,8 @@ script_mod! {
                                             folder_badge := RoundedView{
                                                 width: Fit, height: 17, padding: Inset{ left: 4, right: 4 }
                                                 align: Align{ x: 0.5, y: 0.5 }
-                                                draw_bg +: { color: #55adf4, border_radius: 5.0, border_size: 1.0, border_color: #101a26 }
-                                                folder_count := StrongLabel{ draw_text +: { color: #ffffff, text_style +: { font_size: 10.5 } } }
+                                                draw_bg +: { color: (C_PRIMARY), border_radius: 5.0, border_size: 1.0, border_color: (C_PANEL) }
+                                                folder_count := StrongLabel{ draw_text +: { color: (C_TEXT_BRIGHT), text_style +: { font_size: 10.5 } } }
                                             }
                                         }
                                     }
@@ -759,11 +784,11 @@ script_mod! {
                                 }
                                 View{
                                     width: Fill, height: 56, padding: Inset{left: 6, right: 6}, align: Align{y: 0.5}
-                                    show_bg: true, draw_bg +: { color: #0e1722 }
+                                    show_bg: true, draw_bg +: { color: (C_PANEL) }
                                     search_box := GlassCapsule{
                                         width: Fill, height: 36, flow: Right, align: Align{ y: 0.5 }
                                         padding: Inset{ left: 12, right: 8 }, spacing: 4
-                                        draw_bg +: { tint: #24324a, transmission: 0.24, surface_alpha: 0.88, edge_light: 0.18 }
+                                        draw_bg +: { tint: (C_SURFACE_RAISED), transmission: 0.24, surface_alpha: 0.88, edge_light: 0.18 }
                                         View{
                                             width: 16, height: 16, show_bg: true
                                             draw_bg +: {
@@ -785,7 +810,7 @@ script_mod! {
                                         scope_toggle := ChatAction{ text: "Все чаты", height: 28, visible: false }
                                     }
                                 }
-                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: #263444 } }
+                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
                                 folder_controls := View{
                                     width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }, spacing: 4, visible: false
                                     folder_name := SmallLabel{ width: Fill }
@@ -838,7 +863,7 @@ script_mod! {
                                         width: Fill, height: 62, flow: Overlay
                                         nav_pick := NavItemButton{
                                             height: 62, text: ""
-                                            draw_bg +: { corner: 24.0, selected_top: #2d4c69, selected_bottom: #284561 }
+                                            draw_bg +: { corner: 24.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
                                             draw_text +: { get_color: fn() { return #00000000; } }
                                         }
                                         View{
@@ -851,7 +876,7 @@ script_mod! {
                                                     width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
                                                     nav_title := StrongLabel{ width: Fill, flow: Right, draw_text +: { text_style +: { font_size: 11 } } }
                                                 }
-                                                nav_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: #94a9bf, text_style +: { font_size: 10.5 } } }
+                                                nav_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } } }
                                             }
                                             View{
                                                 width: Fit, height: 40, flow: Down, align: Align{ x: 1.0 }, spacing: 4
@@ -886,14 +911,14 @@ script_mod! {
                                                 nav_badge := RoundedView{
                                                     width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
                                                     padding: Inset{ left: 6, right: 6 }
-                                                    draw_bg +: { color: #368fd3, border_radius: 5.0 }
-                                                    nav_count := StrongLabel{ draw_text +: { color: #e1f0ff, text_style +: { font_size: 10.5 } } }
+                                                    draw_bg +: { color: (C_PRIMARY), border_radius: 5.0 }
+                                                    nav_count := StrongLabel{ draw_text +: { color: (C_TEXT), text_style +: { font_size: 10.5 } } }
                                                 }
                                                 nav_muted_badge := RoundedView{
                                                     width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
                                                     padding: Inset{ left: 6, right: 6 }
-                                                    draw_bg +: { color: #50657b, border_radius: 5.0 }
-                                                    nav_muted_count := StrongLabel{ draw_text +: { color: #ccd0d6, text_style +: { font_size: 10.5 } } }
+                                                    draw_bg +: { color: (C_SURFACE_HIGH), border_radius: 5.0 }
+                                                    nav_muted_count := StrongLabel{ draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } } }
                                                 }
                                             }
                                         }
@@ -903,7 +928,7 @@ script_mod! {
                                     width: Fill, height: 32, flow: Right
                                     padding: Inset{ left: 8, right: 4 }, spacing: 4, align: Align{ y: 0.5 }
                                     draw_bg +: { corner: 8.0 }
-                                    discord_account_badge := SmallLabel{ width: Fill, text: "Local", draw_text +: { color: #d3d5d9 } }
+                                    discord_account_badge := SmallLabel{ width: Fill, text: "Local", draw_text +: { color: (C_TEXT_2) } }
                                     logout := ChatAction{ text: "Выйти", visible: false }
                                 }
                             }
@@ -911,7 +936,7 @@ script_mod! {
 
                         conversation := GlassIsland{
                             width: Fill, height: Fill, flow: Down, event_order: EventOrder.Up, new_batch: true
-                            draw_bg +: { corner: 1.0, transmission: 0.87, surface_alpha: 0.76, tint: #0e1824, edge_light: 0.02, frost: 38.0 }
+                            draw_bg +: { corner: 1.0, transmission: 0.87, surface_alpha: 0.76, tint: (C_PANEL), edge_light: 0.02, frost: 38.0 }
 
                             chat_top := View{
                                 width: Fill, height: Fit, flow: Down, spacing: 4
@@ -920,24 +945,24 @@ script_mod! {
                                     width: Fill, height: 56, flow: Right
                                     align: Align{ y: 0.5 }, cursor: Default
                                     padding: Inset{ left: 12, right: 12 }, spacing: 12
-                                    show_bg: true, draw_bg +: { color: #0e1722 }
+                                    show_bg: true, draw_bg +: { color: (C_PANEL) }
                                     nav_toggle := ChatAction{ text: "Меню", visible: false }
                                     channel_icon := Avatar{ width: 40, height: 40 }
                                     View{
                                         width: Fill, height: Fit, flow: Down, spacing: 2
                                         channel_title := StrongLabel{ width: Fill, text: "general", draw_text +: { text_style: theme.font_bold { font_size: 12 } } }
-                                        channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: #849bb2, text_style +: { font_size: 10 } } }
+                                        channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10 } } }
                                     }
                                     focus_search := RoundAction{ text: "Поиск" }
                                     latest := RoundAction{ text: "К новым", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
                                     clear_search := RoundAction{ text: "Сбросить поиск", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                     dialog_options_toggle := RoundAction{ text: "Ещё", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
                                 }
-                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: #263444 } }
+                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
                                 dialog_options := GlassIsland{
                                     visible: false, width: Fill, height: Fit, flow: Right{wrap: true}
                                     padding: 4, spacing: 6
-                                    draw_bg +: { corner: 12.0, tint: #21374d, transmission: 0.33, surface_alpha: 0.84 }
+                                    draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
                                     show_profile := ChatAction{ text: "Профиль", height: 30 }
                                     pin_dialog := ChatAction{ text: "Закрепить чат", height: 30 }
                                     mute_dialog := ChatAction{ text: "Выключить уведомления", height: 30 }
@@ -946,7 +971,7 @@ script_mod! {
                                         width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 6, visible: false
                                         remove_warning := SmallLabel{ width: Fill, flow: Right{wrap: true} }
                                         cancel_remove := ChatAction{ text: "Отмена", height: 30 }
-                                        confirm_remove := ChatAction{ text: "Подтвердить", height: 30, draw_text +: { color: #ff978b } }
+                                        confirm_remove := ChatAction{ text: "Подтвердить", height: 30, draw_text +: { color: (C_DANGER) } }
                                     }
                                     unpin_all := ChatAction{ text: "Открепить все…", height: 30, visible: false }
                                     clear_mentions := ChatAction{ text: "Прочитать упоминания", height: 30, visible: false }
@@ -965,7 +990,7 @@ script_mod! {
                                 chat_profile := GlassIsland{
                                     visible: false, width: Fill, height: 300, flow: Down
                                     padding: 10, spacing: 6
-                                    draw_bg +: { corner: 12.0, tint: #21374d, transmission: 0.33, surface_alpha: 0.84 }
+                                    draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
                                     View{
                                         width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                         profile_title := StrongLabel{ width: Fill, text: "" }
@@ -982,14 +1007,14 @@ script_mod! {
                                 pinned_bar := GlassIsland{
                                     visible: false, width: Fill, height: 40, flow: Right
                                     padding: Inset{ left: 12, right: 6 }, align: Align{ y: 0.5 }, spacing: 6
-                                    View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: #55adff} }
-                                    draw_bg +: { corner: 12.0, tint: #21374d, transmission: 0.33, surface_alpha: 0.84 }
+                                    View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: (C_PRIMARY)} }
+                                    draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
                                     View{
                                         width: Fill, height: Fill, flow: Overlay, event_order: EventOrder.Up, clip_x: true
                                         View{
                                             width: Fill, height: Fill, flow: Down, align: Align{ y: 0.5 }, spacing: 2
-                                            SmallLabel{ text: "Закреплённое сообщение", draw_text +: { color: #a6d6ff } }
-                                            pinned_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: #e8eff8 } }
+                                            SmallLabel{ text: "Закреплённое сообщение", draw_text +: { color: (C_ACCENT_TEXT) } }
+                                            pinned_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: (C_TEXT) } }
                                         }
                                         pinned_jump := ChatAction{ width: Fill, height: Fill, text: "" }
                                     }
@@ -1026,8 +1051,8 @@ script_mod! {
                                         GlassCapsule{
                                             width: Fit, height: 24, align: Align{ y: 0.5 }
                                             padding: Inset{ left: 12, right: 12 }
-                                            draw_bg +: { tint: #364759, transmission: 0.27, surface_alpha: 0.69, edge_light: 0.37 }
-                                            date_text := SmallLabel{ draw_text +: { color: #e6edf7 } }
+                                            draw_bg +: { tint: (C_SURFACE_HIGH), transmission: 0.27, surface_alpha: 0.69, edge_light: 0.37 }
+                                            date_text := SmallLabel{ draw_text +: { color: (C_TEXT) } }
                                         }
                                     }
                                     message_lane := View{
@@ -1047,7 +1072,7 @@ script_mod! {
                                                 spacing: 4
                                                 post_header := View{
                                                     width: Fill, height: Fit, visible: false
-                                                    post_author := SmallLabel{ width: Fill, draw_text +: { color: #b2d7fa } }
+                                                    post_author := SmallLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT) } }
                                                 }
                                                 quote := MessageQuote{}
                                                 media := MessageMedia{}
@@ -1075,8 +1100,8 @@ script_mod! {
                                         GlassCapsule{
                                             width: Fit, height: 24, align: Align{ y: 0.5 }
                                             padding: Inset{ left: 12, right: 12 }
-                                            draw_bg +: { tint: #364759, transmission: 0.27, surface_alpha: 0.69, edge_light: 0.37 }
-                                            date_text := SmallLabel{ draw_text +: { color: #e6edf7 } }
+                                            draw_bg +: { tint: (C_SURFACE_HIGH), transmission: 0.27, surface_alpha: 0.69, edge_light: 0.37 }
+                                            date_text := SmallLabel{ draw_text +: { color: (C_TEXT) } }
                                         }
                                     }
                                     message_lane := View{
@@ -1152,18 +1177,18 @@ script_mod! {
                                         }
                                         typing_indicator := View{
                                             width: Fill, height: Fit, visible: false
-                                            typing := SmallLabel{ draw_text +: { color: #a6d6ff } }
+                                            typing := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
                                         }
                                         compose_context := View{
                                             width: Fill, height: Fit, flow: Right, spacing: 8, visible: false, align: Align{ y: 0.5 }
-                                            compose_title := SmallLabel{ width: Fill, draw_text +: { color: #a6d6ff } }
+                                            compose_title := SmallLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT) } }
                                             cancel_compose := ChatAction{ text: "Отмена" }
                                         }
                                         attachment_draft := GlassIsland{
                                             visible: false, width: Fill, height: Fit, flow: Right, spacing: 5
                                             padding: Inset{ left: 10, right: 5, top: 4, bottom: 4 }, align: Align{ y: 0.5 }
-                                            draw_bg +: { corner: 12.0, tint: #263c51, transmission: 0.36, surface_alpha: 0.82 }
-                                            attachment_name := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: #e0efff } }
+                                            draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.36, surface_alpha: 0.82 }
+                                            attachment_name := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: (C_TEXT) } }
                                             attachment_mode := ChatAction{ text: "Как файл" }
                                             attachment_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                         }
@@ -1211,7 +1236,7 @@ script_mod! {
                                             width: Fill, height: Fit, flow: Right
                                             padding: Inset{ left: 8, right: 8, top: 4, bottom: 4 }
                                             spacing: 8, align: Align{ y: 0.5 }
-                                            draw_bg +: { tint: #233342, transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
+                                            draw_bg +: { tint: (C_SURFACE_RAISED), transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
                                             attach_file := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/paperclip.svg") } }
                                             draft := TextInput{
                                                 width: Fill, height: 40, margin: 0
@@ -1219,14 +1244,14 @@ script_mod! {
                                                 empty_text: "Сообщение…"
                                                 draw_bg +: { pixel: fn() { return #00000000; } }
                                                 draw_text +: {
-                                                    color: #f2f3f5, color_focus: #ffffff
-                                                    color_empty: #9caac2, color_empty_hover: #c6c9cf, color_empty_focus: #9caac2
+                                                    color: (C_TEXT), color_focus: (C_TEXT_BRIGHT)
+                                                    color_empty: (C_TEXT_2), color_empty_hover: (C_TEXT_2), color_empty_focus: (C_TEXT_2)
                                                     text_style +: { font_size: 12.5 }
                                                 }
                                             }
                                             record_status := SmallLabel{
                                                 visible: false, width: Fill, height: Fit, margin: Inset{ left: 8 }
-                                                draw_text +: { color: #ff9a9a }
+                                                draw_text +: { color: (C_DANGER) }
                                             }
                                             record_cancel := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                             choose_sticker := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/sticker.svg") } }
@@ -1240,7 +1265,7 @@ script_mod! {
                         }
                         stickers := SolidView{
                             width: 298, height: Fill, flow: Down, spacing: 8, padding: 10, visible: false
-                            show_bg: true, draw_bg +: {color: #17212b}
+                            show_bg: true, draw_bg +: {color: (C_PANEL)}
                             View{
                                 width: Fill, height: Fit, flow: Right, spacing: 2
                                 tab_emoji := SelectorButton{text: "Эмодзи", width: Fill, height: 36}
@@ -1378,7 +1403,7 @@ script_mod! {
                             width: Fill, height: Fit, flow: Down
                             padding: Inset{ top: 36, bottom: 32, left: 24, right: 24 }, spacing: 12
                             StrongLabel{ text: "Главная", margin: Inset{ bottom: 4 }, draw_text +: { text_style: theme.font_bold { font_size: 26 } } }
-                            SmallLabel{ text: "ПРИЛОЖЕНИЯ", draw_text +: { color: #92b2e6, text_style: theme.font_bold { font_size: 10 } } }
+                            SmallLabel{ text: "ПРИЛОЖЕНИЯ", draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 10 } } }
                             ModuleCard{
                                 View{
                                     width: 44, height: 44, show_bg: true
@@ -1406,7 +1431,7 @@ script_mod! {
                                     StrongLabel{ text: "Discord" }
                                     profile_discord := SmallLabel{ width: Fill }
                                 }
-                                discord_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: #3680ce } }
+                                discord_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
                             }
                             telegram_module := ModuleCard{
                                 View{
@@ -1443,9 +1468,9 @@ script_mod! {
                                         profile_telegram := SmallLabel{ width: Fill }
                                     }
                                 }
-                                telegram_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: #3680ce } }
+                                telegram_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
                             }
-                            SmallLabel{ text: "ХРАНИЛИЩЕ", margin: Inset{ top: 20 }, draw_text +: { color: #92b2e6, text_style: theme.font_bold { font_size: 10 } } }
+                            SmallLabel{ text: "ХРАНИЛИЩЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 10 } } }
                             ModuleCard{
                                 flow: Down, align: Align{ y: 0.0 }, spacing: 16
                                 View{
@@ -1478,7 +1503,7 @@ script_mod! {
                             quick_reactions := GlassIsland{
                                 width: 208, height: 36, flow: Right, visible: false
                                 padding: 4, spacing: 3
-                                draw_bg +: { corner: 18.0, transmission: 0.30, surface_alpha: 0.90, tint: #253447, edge_light: 0.57 }
+                                draw_bg +: { corner: 18.0, transmission: 0.30, surface_alpha: 0.90, tint: (C_SURFACE_RAISED), edge_light: 0.57 }
                                 react_fire := QuickReaction{ text: "🔥" }
                                 react_heart := QuickReaction{ text: "❤️" }
                                 react_like := QuickReaction{ text: "👍" }
@@ -1489,7 +1514,7 @@ script_mod! {
                             message_menu := GlassIsland{
                                 width: 208, height: Fit, flow: Down, visible: false
                                 padding: 8, spacing: 4
-                                draw_bg +: { corner: 14.0, transmission: 0.30, surface_alpha: 0.98, tint: #1f2c3c, edge_light: 0.57 }
+                                draw_bg +: { corner: 14.0, transmission: 0.30, surface_alpha: 0.98, tint: (C_SURFACE), edge_light: 0.57 }
                                 menu_reply := MessageMenuItem{ text: "Ответить", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
                                 menu_copy := MessageMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
                                 menu_forward := MessageMenuItem{ text: "Переслать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
@@ -1505,13 +1530,13 @@ script_mod! {
                                 menu_promote := MessageMenuItem{ text: "Назначить админом", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
                                 menu_kick := MessageMenuItem{
                                     text: "Исключить", visible: false
-                                    draw_text +: { color: #ffc1be, color_hover: #ffdad6, color_focus: #ffdad6, color_down: #ffdad6 }
-                                    draw_icon +: { color: #ff9d97, svg: crate_resource("self:resources/icons/user-x.svg") }
+                                    draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
+                                    draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") }
                                 }
                                 menu_delete := MessageMenuItem{
                                     text: "Удалить"
-                                    draw_text +: { color: #ffc1be, color_hover: #ffdad6, color_focus: #ffdad6, color_down: #ffdad6 }
-                                    draw_icon +: { color: #ff9d97, svg: crate_resource("self:resources/icons/trash.svg") }
+                                    draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
+                                    draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") }
                                 }
                             }
                             lightbox := View{
@@ -1522,8 +1547,8 @@ script_mod! {
                                 lightbox_toolbar := GlassIsland{
                                     width: Fill, height: 42, flow: Right, spacing: 8
                                     padding: Inset{ left: 12, right: 6 }, align: Align{ y: 0.5 }, spacing: 6
-                                    View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: #55adff} }
-                                    draw_bg +: { corner: 16.0, tint: #273951, transmission: 0.38, surface_alpha: 0.87 }
+                                    View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: (C_PRIMARY)} }
+                                    draw_bg +: { corner: 16.0, tint: (C_SURFACE_RAISED), transmission: 0.38, surface_alpha: 0.87 }
                                     lightbox_status := SmallLabel{ width: Fill, flow: Right }
                                     lightbox_save := ChatAction{ text: "Сохранить как…", height: 32 }
                                     lightbox_close := ChatAction{ text: "Закрыть", height: 32 }

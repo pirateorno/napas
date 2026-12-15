@@ -782,9 +782,12 @@ impl App {
                 set_visibility(cx, target, false);
                 #[cfg(feature = "telegram")]
                 if let Some(state) = &voice_state {
-                    let glyph = if state.playing { 9.0 } else { 8.0 };
                     let mut target = item.widget(cx, ids!(voice_play));
-                    script_apply_eval!(cx, target, { draw_bg +: { glyph: #(glyph) } });
+                    if state.playing {
+                        script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/pause.svg") } });
+                    } else {
+                        script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/play.svg") } });
+                    }
                 }
                 let target = item.widget(cx, ids!(document_size));
                 match voice_label {
@@ -866,7 +869,9 @@ impl App {
                 let target = item.widget(cx, ids!(avatar));
                 set_content(cx, target, initial);
                 if show_author {
-                    let target = item.widget(cx, ids!(author));
+                    let mut target = item.widget(cx, ids!(author));
+                    let color = author_color(&message.author.remote);
+                    script_apply_eval!(cx, target, { draw_text +: { color: #(color) } });
                     set_content(cx, target, &shorten_label(author, available as u32));
                 }
             }
@@ -1115,4 +1120,28 @@ fn comment_counts_read_naturally() {
     assert_eq!(comments_label(11), "11 комментариев");
     assert_eq!(comments_label(21), "21 комментарий");
     assert_eq!(comments_label(112), "112 комментариев");
+}
+
+/// A stable name colour per sender, like Telegram's seven peer colours.
+fn author_color(id: &str) -> Vec4 {
+    const PALETTE: [Vec4; 7] = [
+        vec4(1.00, 0.56, 0.53, 1.0),
+        vec4(1.00, 0.70, 0.45, 1.0),
+        vec4(0.78, 0.62, 1.00, 1.0),
+        vec4(0.51, 0.85, 0.56, 1.0),
+        vec4(0.45, 0.83, 0.90, 1.0),
+        vec4(0.45, 0.71, 1.00, 1.0),
+        vec4(1.00, 0.57, 0.79, 1.0),
+    ];
+    let hash = id.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    PALETTE[hash as usize % PALETTE.len()]
+}
+
+#[cfg(test)]
+mod author_color_tests {
+    #[test]
+    fn same_sender_same_colour() {
+        assert_eq!(super::author_color("42"), super::author_color("42"));
+        assert_ne!(super::author_color("1"), super::author_color("2"));
+    }
 }

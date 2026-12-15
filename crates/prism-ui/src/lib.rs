@@ -268,125 +268,38 @@ script_mod! {
         a +: { color: #a6d6ff, hover_color: #d5ebff, pressed_color: #86c5fd }
     }
 
+    // Icons are Lucide SVGs (resources/icons, ISC) so every glyph shares one grid and stroke.
     let RoundAction = Button{
-        width: 32, height: 32, margin: 0, padding: 0, label_walk: Walk{ width: 0, height: 0 }
+        width: 32, height: 32, margin: 0, padding: 0, spacing: 0
+        align: Align{ x: 0.5, y: 0.5 }
+        label_walk: Walk{ width: 0, height: 0 }
+        icon_walk: Walk{ width: 14, height: 14 }
         draw_bg +: {
-            glyph: uniform(0.0)
             pixel: fn() {
-                let p = self.pos * self.rect_size;
-                let sdf = Sdf2d.viewport(p);
-                sdf.box(0.5, 0.5, 31.0, 31.0, 5.0);
-                let fill = mix(#b4c7df23, #b4c7df49, max(self.hover, self.focus));
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 8.0);
+                let fill = mix(#b4c7df1c, #b4c7df3a, max(self.hover, self.focus));
                 sdf.fill_keep(mix(fill, #0d182b77, self.down));
-                sdf.stroke(mix(#b4c7df48, #85c7ff, self.focus), 0.8);
-                if self.glyph > 11.5 {
-                    sdf.box(7.5, 11.0, 12.0, 10.0, 2.0);
-                    sdf.stroke(#dbe5f1, 1.2);
-                    sdf.move_to(20.5, 15.0);
-                    sdf.line_to(25.0, 12.0);
-                    sdf.line_to(25.0, 20.0);
-                    sdf.line_to(20.5, 17.0);
-                    sdf.close_path();
-                    sdf.fill(#dbe5f1);
-                } else if self.glyph > 10.5 {
-                    sdf.box(11.0, 11.0, 10.0, 10.0, 2.0);
-                    sdf.fill(#ff7a7a);
-                } else if self.glyph > 9.5 {
-                    sdf.box(13.0, 7.0, 6.0, 11.0, 3.0);
-                    sdf.stroke(#dbe5f1, 1.2);
-                    sdf.move_to(10.0, 15.0);
-                    sdf.line_to(11.0, 18.5);
-                    sdf.line_to(13.5, 20.5);
-                    sdf.line_to(18.5, 20.5);
-                    sdf.line_to(21.0, 18.5);
-                    sdf.line_to(22.0, 15.0);
-                    sdf.move_to(16.0, 20.5);
-                    sdf.line_to(16.0, 25.0);
-                } else if self.glyph > 8.5 {
-                    sdf.box(11.0, 10.0, 3.5, 12.0, 1.0);
-                    sdf.fill(#dbe5f1);
-                    sdf.box(17.5, 10.0, 3.5, 12.0, 1.0);
-                    sdf.fill(#dbe5f1);
-                } else if self.glyph > 7.5 {
-                    sdf.move_to(13.0, 10.0);
-                    sdf.line_to(23.0, 16.0);
-                    sdf.line_to(13.0, 22.0);
-                    sdf.close_path();
-                    sdf.fill(#dbe5f1);
-                } else if self.glyph > 6.5 {
-                    sdf.circle(16.0,16.0,9.0);
-                    sdf.stroke(#dbe5f1,1.5);
-                    sdf.circle(13.0,14.0,1.1);
-                    sdf.fill(#dbe5f1);
-                    sdf.circle(19.0,14.0,1.1);
-                    sdf.fill(#dbe5f1);
-                    sdf.move_to(12.0,18.0);
-                    sdf.line_to(14.0,20.0);
-                    sdf.line_to(18.0,20.0);
-                    sdf.line_to(20.0,18.0);
-                } else if self.glyph > 5.5 {
-                    sdf.move_to(22.0,15.0);
-                    sdf.line_to(13.0,24.0);
-                    sdf.line_to(9.0,24.0);
-                    sdf.line_to(6.0,21.0);
-                    sdf.line_to(6.0,17.0);
-                    sdf.line_to(17.0,6.0);
-                    sdf.line_to(21.0,6.0);
-                    sdf.line_to(24.0,9.0);
-                    sdf.line_to(24.0,12.0);
-                    sdf.line_to(14.0,22.0);
-                    sdf.line_to(11.0,19.0);
-                    sdf.line_to(19.0,11.0);
-                } else if self.glyph < 0.5 {
-                    sdf.circle(14.0, 14.0, 4.5);
-                    sdf.stroke(#dbe5f1, 0.8);
-                    sdf.move_to(17.5, 17.5);
-                    sdf.line_to(22.0, 22.0);
-                } else if self.glyph < 1.5 {
-                    sdf.move_to(16.0, 10.0);
-                    sdf.line_to(16.0, 22.0);
-                    sdf.move_to(11.0, 17.0);
-                    sdf.line_to(16.0, 22.0);
-                    sdf.line_to(21.0, 17.0);
-                } else if self.glyph < 2.5 {
-                    sdf.move_to(11.5, 11.5);
-                    sdf.line_to(20.5, 20.5);
-                    sdf.move_to(20.5, 11.5);
-                    sdf.line_to(11.5, 20.5);
-                } else if self.glyph < 3.5 {
-                    sdf.move_to(10.0, 12.0);
-                    sdf.line_to(22.0, 12.0);
-                    sdf.move_to(10.0, 16.0);
-                    sdf.line_to(22.0, 16.0);
-                    sdf.move_to(10.0, 20.0);
-                    sdf.line_to(22.0, 20.0);
-                } else if self.glyph > 4.5 {
-                    sdf.move_to(8.0, 23.0);
-                    sdf.line_to(10.0, 17.0);
-                    sdf.line_to(14.0, 14.0);
-                    sdf.line_to(18.0, 14.0);
-                    sdf.line_to(18.0, 10.0);
-                    sdf.line_to(25.0, 16.0);
-                    sdf.line_to(18.0, 22.0);
-                    sdf.line_to(18.0, 18.0);
-                    sdf.line_to(13.0, 19.0);
-                    sdf.line_to(8.0, 23.0);
-                } else {
-                    sdf.move_to(10.0, 12.0);
-                    sdf.line_to(22.0, 12.0);
-                    sdf.move_to(10.0, 20.0);
-                    sdf.line_to(22.0, 20.0);
-                    sdf.stroke(#dbe5f1, 0.8);
-                    sdf.circle(14.0, 12.0, 2.0);
-                    sdf.fill(#dbe5f1);
-                    sdf.circle(18.0, 20.0, 2.0);
-                    sdf.fill(#dbe5f1);
-                }
-                sdf.stroke(#dbe5f1, 0.8);
+                sdf.stroke(mix(#b4c7df30, #85c7ff, self.focus), 0.8);
                 return sdf.result;
             }
         }
         draw_text +: { get_color: fn() { return #00000000; } }
+        draw_icon +: { color: #dbe5f1, svg: crate_resource("self:resources/icons/search.svg") }
+    }
+
+    // A bare icon for inline actions: no chip until hovered.
+    let IconAction = RoundAction{
+        width: 30, height: 30
+        draw_bg +: {
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                sdf.box(1.0, 1.0, self.rect_size.x - 2.0, self.rect_size.y - 2.0, 6.0);
+                sdf.fill(mix(mix(#ffffff00, #b4c7df26, max(self.hover, self.focus)), #0d182b77, self.down));
+                return sdf.result;
+            }
+        }
+        draw_icon +: { color: #9caac2 }
     }
 
     let ModuleCard = GlassIsland{
@@ -573,7 +486,7 @@ script_mod! {
             visible: false, width: Fill, height: Fit, flow: Right, spacing: 6
             padding: Inset{ left: 9, right: 5, top: 5, bottom: 5 }, align: Align{ y: 0.5 }
             draw_bg +: { corner: 12.0, tint: #263c51, transmission: 0.36, surface_alpha: 0.82 }
-            voice_play := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 8.0 } }
+            voice_play := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
             View{
                 width: Fill, height: Fit, flow: Down, spacing: 3
                 document_name := StrongLabel{ width: Fill, flow: Right }
@@ -759,13 +672,15 @@ script_mod! {
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
                                     View{
                                         width: 34, height: 34, flow: Overlay
-                                        telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_bg +: { glyph: 3.0 } }
+                                        telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_icon +: { svg: crate_resource("self:resources/icons/menu.svg") } }
                                         profile_avatar := Avatar{ width: Fill, height: Fill, visible: false }
                                     }
                                     account_badge := SmallLabel{ draw_text +: { text_style +: { font_size: 10 } } }
                                 }
                                 saved_messages := RailButton{
-                                    visible: false, height: 36, text: "★"
+                                    visible: false, height: 36, text: "", spacing: 0
+                                    icon_walk: Walk{ width: 16, height: 16 }, label_walk: Walk{ width: 0, height: 0 }
+                                    draw_icon +: { color: #dbe5f1, svg: crate_resource("self:resources/icons/star.svg") }
                                     align: Align{ x: 0.5, y: 0.5 }
                                 }
                                 folder_list := PortalList{
@@ -827,7 +742,7 @@ script_mod! {
                                 }
                                 View{
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
-                                    rail_settings := RoundAction{ text: "Настройки", draw_bg +: { glyph: 4.0 } }
+                                    rail_settings := RoundAction{ text: "Настройки", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
                                     telegram_logout := ChatAction{ text: "Выйти", visible: false }
                                 }
                             }
@@ -873,8 +788,8 @@ script_mod! {
                                     width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }, spacing: 4, visible: false
                                     folder_name := SmallLabel{ width: Fill }
                                     folder_edit := ChatAction{ text: "Править", height: 28 }
-                                    folder_up := ChatAction{ text: "↑ Выше", height: 28 }
-                                    folder_down := ChatAction{ text: "↓ Ниже", height: 28 }
+                                    folder_up := ChatAction{ text: "Выше", height: 28 }
+                                    folder_down := ChatAction{ text: "Ниже", height: 28 }
                                 }
                                 folder_editor := GlassIsland{
                                     width: Fill, height: Fit, flow: Down, spacing: 5, visible: false, padding: 6
@@ -1012,9 +927,9 @@ script_mod! {
                                         channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: #849bb2, text_style +: { font_size: 10 } } }
                                     }
                                     focus_search := RoundAction{ text: "Поиск" }
-                                    latest := RoundAction{ text: "К новым", visible: false, draw_bg +: { glyph: 1.0 } }
-                                    clear_search := RoundAction{ text: "Сбросить поиск", visible: false, draw_bg +: { glyph: 2.0 } }
-                                    dialog_options_toggle := ChatAction{ text: "⋯", width: 28, height: 32, visible: false, draw_text +: { text_style +: { font_size: 16 } } }
+                                    latest := RoundAction{ text: "К новым", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
+                                    clear_search := RoundAction{ text: "Сбросить поиск", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                    dialog_options_toggle := RoundAction{ text: "Ещё", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
                                 }
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: #263444 } }
                                 dialog_options := GlassIsland{
@@ -1076,8 +991,8 @@ script_mod! {
                                         }
                                         pinned_jump := ChatAction{ width: Fill, height: Fill, text: "" }
                                     }
-                                    pinned_next := ChatAction{ text: "↓", width: 30, height: 30 }
-                                    pinned_unpin := ChatAction{ text: "×", width: 30, height: 30 }
+                                    pinned_next := IconAction{ text: "Следующее", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-down.svg") } }
+                                    pinned_unpin := IconAction{ text: "Открепить", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                 }
                             }
 
@@ -1124,7 +1039,7 @@ script_mod! {
                                             width: Fill, height: Fit, flow: Down, spacing: 4
                                             author_header := View{
                                                 width: Fit, height: Fit, visible: false
-                                                author := StrongLabel{}
+                                                author := StrongLabel{ draw_text +: { text_style +: { font_size: 11 } } }
                                             }
                                             bubble := IncomingBubble{
                                                 spacing: 4
@@ -1146,7 +1061,7 @@ script_mod! {
                                                 post_comments := ChatAction{ visible: false, width: Fill, height: 30, text: "" }
                                             }
                                         }
-                                        share_post := RoundAction{ visible: false, text: "Переслать", draw_bg +: { glyph: 5.0 } }
+                                        share_post := RoundAction{ visible: false, text: "Переслать", draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
                                     }
                                 }
                                 AlbumContinuation := View{width: Fill, height: 0.01}
@@ -1248,7 +1163,7 @@ script_mod! {
                                             draw_bg +: { corner: 12.0, tint: #263c51, transmission: 0.36, surface_alpha: 0.82 }
                                             attachment_name := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: #e0efff } }
                                             attachment_mode := ChatAction{ text: "Как файл" }
-                                            attachment_remove := ChatAction{ text: "×", width: 30 }
+                                            attachment_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                         }
                                     }
 
@@ -1295,7 +1210,7 @@ script_mod! {
                                             padding: Inset{ left: 8, right: 8, top: 4, bottom: 4 }
                                             spacing: 8, align: Align{ y: 0.5 }
                                             draw_bg +: { tint: #233342, transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
-                                            attach_file := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 6.0 } }
+                                            attach_file := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/paperclip.svg") } }
                                             draft := TextInput{
                                                 width: Fill, height: 40, margin: 0
                                                 padding: Inset{ left: 8, right: 8, top: 11, bottom: 11 }
@@ -1311,10 +1226,10 @@ script_mod! {
                                                 visible: false, width: Fill, height: Fit, margin: Inset{ left: 8 }
                                                 draw_text +: { color: #ff9a9a }
                                             }
-                                            record_cancel := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 2.0 } }
-                                            choose_sticker := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 7.0 } }
-                                            record_round := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 12.0 } }
-                                            record_voice := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 10.0 } }
+                                            record_cancel := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                            choose_sticker := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/sticker.svg") } }
+                                            record_round := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/video.svg") } }
+                                            record_voice := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/mic.svg") } }
                                             send := SendButton{}
                                         }
                                     }
@@ -1329,7 +1244,7 @@ script_mod! {
                                 tab_emoji := SelectorButton{text: "Эмодзи", width: Fill, height: 36}
                                 tab_packs := SelectorButton{text: "Стикеры", width: Fill, height: 36}
                                 tab_gifs := SelectorButton{text: "GIF", width: Fill, height: 36}
-                                stickers_close := ChatAction{text: "×", width: 30, height: 36}
+                                stickers_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                             }
                             emoji_panel := View{
                                 visible: false, width: Fill, height: Fill
@@ -1351,9 +1266,9 @@ script_mod! {
                                 width: Fill, height: Fill, flow: Down, spacing: 8
                                 View{
                                     width: Fill, height: Fit, flow: Right, align: Align{y: 0.5}
-                                    pack_prev := ChatAction{ text: "‹", width: 30 }
+                                    pack_prev := IconAction{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
                                     pack_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
-                                    pack_next := ChatAction{ text: "›", width: 30 }
+                                    pack_next := IconAction{ text: "Вперёд", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-right.svg") } }
                                 }
                                 sticker_tiles := PortalList{
                                     width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true

@@ -731,7 +731,7 @@ impl ChatUi {
             let mut assigned = HashSet::new();
             for folder in folders {
                 let closed = self.folders_closed.contains(&folder.id);
-                let marker = if closed { "▸" } else { "▾" };
+                let marker = if closed { "+" } else { "−" };
                 let mut label = format!("{marker} {}", folder.name.as_deref().unwrap_or("Папка"));
                 if let Some(color) = folder.color_rgb {
                     label.push_str(&format!(" · #{color:06X}"));
@@ -856,9 +856,9 @@ impl ChatUi {
                 #[cfg(feature = "telegram")]
                 ChannelKind::Forum if telegram => {
                     let marker = if self.forums_open.contains(&channel.id) {
-                        "▾"
+                        "−"
                     } else {
-                        "▸"
+                        "+"
                     };
                     format!("{} {marker}", channel.name)
                 }
@@ -1806,7 +1806,7 @@ fn forum_topics_follow_their_open_forum_and_feed_its_preview() {
 
     chat.rebuild_navigation();
     // Closed: topics stay hidden, and the forum shows its newest topic message.
-    assert_eq!(labels(&chat), ["Форум ▸", "Личка"]);
+    assert_eq!(labels(&chat), ["Форум +", "Личка"]);
     assert_eq!(chat.nav[0].preview, "идея");
     assert!(chat.is_forum(&forum));
     assert!(!chat.is_forum(&id("-1000000000042:topic:9")));
@@ -1820,7 +1820,7 @@ fn forum_topics_follow_their_open_forum_and_feed_its_preview() {
     chat.rebuild_navigation();
     assert_eq!(
         labels(&chat),
-        ["Форум ▾", "# Правила", "# Идеи", "# General", "Личка"]
+        ["Форум −", "# Правила", "# Идеи", "# General", "Личка"]
     );
     assert!(chat.nav[1].pinned);
 

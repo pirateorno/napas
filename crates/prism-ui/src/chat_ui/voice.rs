@@ -480,12 +480,15 @@ impl App {
             };
             status.set_text(
                 cx,
-                &format!("● {what} {} · ■ отправить", voice::clock(seconds)),
+                &format!("{what} {} · нажмите, чтобы отправить", voice::clock(seconds)),
             );
         }
-        let glyph = if recording { 11.0 } else { 10.0 };
         let mut target = self.ui.widget(cx, ids!(record_voice));
-        script_apply_eval!(cx, target, { draw_bg +: { glyph: #(glyph) } });
+        if recording {
+            script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/square.svg"), color: #ff7a7a } });
+        } else {
+            script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/mic.svg"), color: #dbe5f1 } });
+        }
         self.ui.redraw(cx);
     }
 }

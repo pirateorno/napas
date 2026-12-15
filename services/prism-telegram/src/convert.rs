@@ -201,6 +201,9 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
                     }
                 } else if document.is_spoiler() {
                     entity_id(format!("spoiler:{}:document", document.id()))
+                } else if crate::client::round_document(&document) {
+                    // Round videos have no file card: the UI draws them as circles.
+                    entity_id(format!("{}:round", id.remote))
                 } else {
                     entity_id(format!("{}:document", id.remote))
                 },

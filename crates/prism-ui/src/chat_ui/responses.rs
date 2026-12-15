@@ -684,6 +684,10 @@ impl App {
                 self.voice_loaded(cx, id, result.map_err(|error| error.to_string()));
             }
             #[cfg(feature = "telegram")]
+            Response::Video(revision, result) => {
+                self.video_loaded(cx, revision, result.map_err(|error| error.to_string()));
+            }
+            #[cfg(feature = "telegram")]
             Response::FullPhoto(revision, result)
                 if revision == self.chat.lightbox_revision && self.chat.lightbox.is_some() =>
             {

@@ -13,6 +13,7 @@ mod convert;
 mod dialog_state;
 mod file_session;
 mod markdown;
+mod mp4;
 mod session;
 
 use std::{io, path::PathBuf, sync::Arc};
@@ -20,9 +21,9 @@ use std::{io, path::PathBuf, sync::Arc};
 use grammers_client::{InvocationError, SignInError};
 
 pub use client::{
-    DialogFolder, FolderEdit, LinkPreview, MAX_PHOTO_BYTES, MAX_VOICE_BYTES, MediaSource,
-    PackSticker, PostPreview, StickerPack, TelegramClient, TelegramDialogs, TelegramEvent,
-    TelegramMessage, VoiceNote,
+    DialogFolder, FolderEdit, LinkPreview, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MAX_VOICE_BYTES,
+    MediaSource, PackSticker, PostPreview, StickerPack, TelegramClient, TelegramDialogs,
+    TelegramEvent, TelegramMessage, VoiceNote,
 };
 pub use config::TelegramConfig;
 pub use dialog_state::{DialogChange, DialogState, UserPresence};
@@ -81,6 +82,8 @@ pub enum TelegramError {
     SettingsRejected,
     #[error("photo is larger than 16 MiB")]
     PhotoTooLarge,
+    #[error("video is larger than 64 MiB. Save it as a file instead")]
+    VideoTooLarge,
     #[error("file operation failed: {0}")]
     File(#[source] io::Error),
     #[error("Telegram updates stopped")]

@@ -46,6 +46,8 @@ mod responses;
 mod rows;
 mod screen;
 #[cfg(feature = "telegram")]
+mod video;
+#[cfg(feature = "telegram")]
 mod voice;
 
 use rows::*;
@@ -157,6 +159,8 @@ struct Lightbox {
     #[cfg(not(target_os = "android"))]
     revealed: Option<i64>,
     filename: String,
+    /// Set when the Lightbox plays a video instead of showing a photo.
+    video: Option<VideoKind>,
 }
 
 struct PostPreview {

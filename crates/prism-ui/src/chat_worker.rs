@@ -91,6 +91,9 @@ pub enum Request {
     SendMedia(ChatMessage, MediaDraft),
     #[cfg(feature = "telegram")]
     FullPhoto(u64, EntityId, EntityId, Option<i64>),
+    /// Download a video for the Lightbox player: revision, channel, message, spoiler.
+    #[cfg(feature = "telegram")]
+    Video(u64, EntityId, EntityId, Option<i64>),
     /// Download and decode a voice note: channel, message.
     #[cfg(feature = "telegram")]
     Voice(EntityId, EntityId),
@@ -202,6 +205,9 @@ pub enum Response {
     PostPreview(u64, EntityId, Option<i64>, Option<DecodedPostPreview>),
     #[cfg(feature = "telegram")]
     FullPhoto(u64, ChatResult<makepad_widgets::image_cache::ImageBuffer>),
+    /// The file of a video opened in the Lightbox.
+    #[cfg(feature = "telegram")]
+    Video(u64, ChatResult<Vec<u8>>),
     /// Decoded voice note samples at 48 kHz.
     #[cfg(feature = "telegram")]
     Voice(EntityId, ChatResult<std::sync::Arc<[f32]>>),
@@ -427,6 +433,7 @@ fn start_worker(
                 | Request::NextPin(..)
                 | Request::SendMedia(..)
                 | Request::FullPhoto(..)
+                | Request::Video(..)
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::UnpinAll(..)
@@ -518,6 +525,7 @@ fn start_worker(
                 | Request::NextPin(..)
                 | Request::SendMedia(..)
                 | Request::FullPhoto(..)
+                | Request::Video(..)
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::UnpinAll(..)

@@ -489,6 +489,11 @@ impl App {
                         || f.id.remote.ends_with(":gif")
                         || f.content_type.as_deref() == Some("image/gif")
                 });
+            let video = if telegram && !gif {
+                video_kind(message)
+            } else {
+                None
+            };
             let receipt_width = if receipt.is_some() { 21.0 } else { 0.0 };
             #[cfg(feature = "telegram")]
             if telegram
@@ -496,6 +501,7 @@ impl App {
                 && !hidden
                 && (sticker.is_some()
                     || gif
+                    || video.is_some()
                     || body == "[Фото]"
                     || message.attachments.iter().any(|file| {
                         matches!(
@@ -526,7 +532,7 @@ impl App {
                 .and_then(Option::as_ref);
             let link = post.and_then(|post| post.link.as_ref());
             let photo = post.and_then(|post| post.photo.as_ref());
-            let document = if telegram && !hidden && !gif {
+            let document = if telegram && !hidden && !gif && video.is_none() {
                 telegram_document(row)
             } else {
                 None
@@ -544,6 +550,7 @@ impl App {
                 || (photo.is_some()
                     && (matches!(body, "[Фото]" | "[GIF]")
                         || (gif && body == "[Видео]")
+                        || (video.is_some() && matches!(body, "[Видео]" | "[Кружок]"))
                         || (sticker.is_some() && body == "[Стикер]")))
                 || (document.is_some() && body == "[Файл]"));
             let text = item.html(cx, ids!(message));
@@ -786,14 +793,30 @@ impl App {
             if let Some(photo) = inline_photo
                 && let Some(mut view) = frame.borrow_mut()
             {
-                let size = inline_media_size(
-                    photo.aspect,
-                    bubble_width - media_padding,
-                    sticker.is_some(),
-                );
+                let size = if video == Some(VideoKind::Round) {
+                    let side = (bubble_width - media_padding).clamp(0.0, ROUND_SIDE);
+                    dvec2(side, side)
+                } else {
+                    inline_media_size(
+                        photo.aspect,
+                        bubble_width - media_padding,
+                        sticker.is_some(),
+                    )
+                };
                 view.walk.width = Size::Fixed(size.x);
                 view.walk.height = Size::Fixed(size.y);
+                drop(view);
+                // Round videos are circles; everything else keeps square corners.
+                let radius = if video == Some(VideoKind::Round) {
+                    size.x / 2.0
+                } else {
+                    0.0
+                };
+                let mut target = item.widget(cx, ids!(post_photo));
+                script_apply_eval!(cx, target, { draw_bg +: { border_radius: #(radius) } });
             }
+            let target = item.widget(cx, ids!(post_play));
+            set_visibility(cx, target, inline_photo.is_some() && video.is_some());
             post_image(
                 cx,
                 &item,
@@ -915,6 +938,33 @@ pub(crate) fn media_aspect(image: (usize, usize), frame: Option<(usize, usize)>)
         .map(ratio)
         .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
         .unwrap_or_else(|| ratio(image))
+}
+
+/// Side of a round video message in the chat.
+const ROUND_SIDE: f64 = 220.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum VideoKind {
+    Plain,
+    Round,
+}
+
+/// Videos and round video messages; GIFs are drawn as animations elsewhere.
+pub(crate) fn video_kind(message: &UnifiedMessage) -> Option<VideoKind> {
+    message.attachments.iter().find_map(|file| {
+        if file.id.remote.ends_with(":round") {
+            Some(VideoKind::Round)
+        } else if file.id.remote.ends_with(":document")
+            && file
+                .content_type
+                .as_deref()
+                .is_some_and(|mime| mime.starts_with("video/"))
+        {
+            Some(VideoKind::Plain)
+        } else {
+            None
+        }
+    })
 }
 
 pub(crate) fn inline_media_size(aspect: f64, max_width: f64, sticker: bool) -> DVec2 {

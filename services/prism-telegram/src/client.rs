@@ -41,6 +41,9 @@ pub use folders::FolderEdit;
 mod albums;
 mod stickers;
 pub use stickers::{PackSticker, StickerPack};
+mod video;
+pub use video::MAX_VIDEO_BYTES;
+pub(crate) use video::round_document;
 mod voice;
 pub use voice::{MAX_VOICE_BYTES, VoiceNote};
 
@@ -146,7 +149,9 @@ impl HistoryThumbs {
             Some(Media::Photo(photo)) if photo_access(&photo, None) => photo.thumbs(),
             Some(Media::Document(doc))
                 if document_access(&doc, None)
-                    && (doc.is_animated() || doc.mime_type() == Some("image/gif")) =>
+                    && (doc.is_animated()
+                        || doc.mime_type() == Some("image/gif")
+                        || video::video_document(&doc)) =>
             {
                 doc.thumbs()
             }
@@ -653,7 +658,8 @@ impl TelegramClient {
                 Some(Media::Document(document))
                     if document_access(&document, revealed)
                         && (document.is_animated()
-                            || document.mime_type() == Some("image/gif")) =>
+                            || document.mime_type() == Some("image/gif")
+                            || video::video_document(&document)) =>
                 {
                     Ok(media_thumb(&client, document.thumbs())
                         .await
@@ -820,6 +826,25 @@ impl TelegramClient {
                 .as_ref()
                 .map(|id| parse_message(peer.id, id))
                 .transpose()?;
+            // Videos go out with their duration and size, so chats play them inline.
+            let video = if as_photo || !crate::mp4::video_name(&filename) {
+                None
+            } else {
+                match &source {
+                    MediaSource::Path(path) => {
+                        let path = path.clone();
+                        tokio::task::spawn_blocking(move || {
+                            crate::mp4::probe(&mut std::fs::File::open(path).ok()?)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    }
+                    MediaSource::Bytes(bytes) => {
+                        crate::mp4::probe(&mut std::io::Cursor::new(bytes.as_ref()))
+                    }
+                }
+            };
             let mut file = match source {
                 MediaSource::Path(path) => client.upload_file(path).await,
                 MediaSource::Bytes(bytes) => {
@@ -848,6 +873,16 @@ impl TelegramClient {
                 .schedule_date(date);
             let input = if as_photo {
                 input.photo(file)
+            } else if let Some(video) = video {
+                input.mime_type("video/mp4").document(file).attribute(
+                    grammers_client::media::Attribute::Video {
+                        round_message: false,
+                        supports_streaming: video.streaming,
+                        duration: video.duration,
+                        w: video.width,
+                        h: video.height,
+                    },
+                )
             } else {
                 input.file(file)
             };

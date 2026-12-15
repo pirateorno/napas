@@ -132,6 +132,22 @@ impl Actor {
                     MediaResult::VoiceEncoded(Box::new((row, note)))
                 });
             }
+            Request::Video(revision, channel, id, revealed) => {
+                let mut hash = DefaultHasher::new();
+                (&channel, &id, "video").hash(&mut hash);
+                let key = (0x7467_7669_6465_6f00_u128 << 64) | u128::from(hash.finish());
+                let cached = if revealed.is_none() {
+                    live.store.media().get(key).ok().flatten()
+                } else {
+                    None
+                };
+                let video = live.client.video_bytes(&channel, &id, revealed);
+                self.cancel_full_photo();
+                let task = self.media.spawn(async move {
+                    MediaResult::Video(revision, key, load_video(cached, video, revealed).await)
+                });
+                self.full_photo = Some((revision, task));
+            }
             #[cfg(not(target_os = "android"))]
             Request::DownloadFile(channel, id, path, revealed) => {
                 if self.downloads.contains_key(&path) {
@@ -321,6 +337,23 @@ impl Actor {
                     result.map(Some),
                 ));
             }
+            MediaResult::Video(revision, key, result) => {
+                if self
+                    .full_photo
+                    .as_ref()
+                    .is_none_or(|(current, _)| *current != revision)
+                {
+                    return;
+                }
+                self.full_photo = None;
+                let result = result.map(|(bytes, cache)| {
+                    if cache {
+                        let _ = live.store.media().put(key, &bytes);
+                    }
+                    bytes
+                });
+                self.emit(Response::Video(revision, result));
+            }
             MediaResult::Photo(revision, key, result) => {
                 if self
                     .full_photo
@@ -391,6 +424,35 @@ pub(super) async fn load_voice(
     })
     .await?;
     Ok(samples?)
+}
+
+/// Videos up to this size enter the media cache; larger ones would evict
+/// hundreds of photos for a single replay.
+const CACHED_VIDEO_BYTES: usize = 16 * 1024 * 1024;
+
+/// Reads a video from the media cache, or downloads it.
+pub(super) async fn load_video(
+    cached: Option<impl Read + Send + 'static>,
+    remote: impl Future<Output = prism_telegram::Result<Vec<u8>>>,
+    revealed: Option<i64>,
+) -> ChatResult<(Vec<u8>, bool)> {
+    if let Some(file) = cached {
+        let bytes = tokio::task::spawn_blocking(move || {
+            let mut bytes = Vec::new();
+            file.take(CACHED_VIDEO_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (!bytes.is_empty() && bytes.len() <= CACHED_VIDEO_BYTES).then_some(bytes)
+        })
+        .await?;
+        if let Some(bytes) = bytes {
+            return Ok((bytes, false));
+        }
+    }
+    // Up to 64 MiB: the file transfer limit, not the 20 s RPC limit.
+    let bytes = transfer(remote).await?;
+    let cache = revealed.is_none() && bytes.len() <= CACHED_VIDEO_BYTES;
+    Ok((bytes, cache))
 }
 
 pub(super) fn full_photo_buffer(bytes: &[u8]) -> Option<ImageBuffer> {

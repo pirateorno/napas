@@ -537,6 +537,25 @@ script_mod! {
         post_photo_frame := View{
             visible: false, width: Fill, height: Fit, flow: Overlay, event_order: EventOrder.Up
             post_photo := Image{ width: Fill, height: Fill, fit: Stretch }
+            post_play := View{
+                visible: false, width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
+                View{
+                    width: 46, height: 46, show_bg: true
+                    draw_bg +: {
+                        pixel: fn() {
+                            let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                            sdf.circle(23.0, 23.0, 22.0);
+                            sdf.fill(#0c1420b8);
+                            sdf.move_to(18.0, 14.0);
+                            sdf.line_to(33.0, 23.0);
+                            sdf.line_to(18.0, 32.0);
+                            sdf.close_path();
+                            sdf.fill(#f2f6fb);
+                            return sdf.result;
+                        }
+                    }
+                }
+            }
             post_photo_open := ChatAction{ width: Fill, height: Fill, text: "" }
         }
         document_card := GlassIsland{
@@ -1527,8 +1546,28 @@ script_mod! {
                                     lightbox_close := ChatAction{ text: "Закрыть", height: 32 }
                                 }
                                 View{
-                                    width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
+                                    width: Fill, height: Fill, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }
+                                    event_order: EventOrder.Up
                                     lightbox_image := Image{ width: Fill, height: Fill, fit: Smallest }
+                                    lightbox_video_frame := View{
+                                        visible: false, width: Fill, height: Fill
+                                        lightbox_video := Video{ width: Fill, height: Fill, fit: VideoFit.Contain }
+                                    }
+                                    lightbox_round := View{
+                                        visible: false, width: 360, height: 360, flow: Overlay
+                                        lightbox_round_video := Video{ width: Fill, height: Fill, fit: VideoFit.Cover }
+                                        // Covers the square corners with the Lightbox backdrop.
+                                        View{
+                                            width: Fill, height: Fill, show_bg: true
+                                            draw_bg +: {
+                                                pixel: fn() {
+                                                    let d = length(self.pos - vec2(0.5, 0.5));
+                                                    return mix(#00000000, #0a1019ff, smoothstep(0.494, 0.5, d));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    lightbox_toggle := ChatAction{ visible: false, width: Fill, height: Fill, text: "" }
                                 }
                             }
                         }

@@ -2564,6 +2564,7 @@ version = "2.0.0"
 source = "git+https://github.com/makepad/makepad.git?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 dependencies = [
  "makepad-widgets-core",
+ "makepad-widgets-media",
  "makepad-widgets-rich-text",
 ]
 
@@ -2581,6 +2582,14 @@ dependencies = [
  "makepad-tween",
  "ttf-parser",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "makepad-widgets-media"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad.git?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
 ]
 
 [[package]]

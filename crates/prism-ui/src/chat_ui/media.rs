@@ -249,6 +249,11 @@ impl App {
             && let Some(photo) = &preview.photo
         {
             let texture = photo.texture.clone();
+            if let Some(kind) = video_kind(&row.message) {
+                let row = row.clone();
+                self.open_video(cx, &row, kind, texture, revealed);
+                return true;
+            }
             let filename = row
                 .message
                 .attachments
@@ -265,6 +270,7 @@ impl App {
                 #[cfg(not(target_os = "android"))]
                 revealed,
                 filename: filename.into(),
+                video: None,
             });
             self.ui
                 .image(cx, ids!(lightbox_image))
@@ -305,6 +311,7 @@ impl App {
     #[cfg(feature = "telegram")]
     pub(crate) fn close_lightbox(&mut self, cx: &mut Cx) {
         if self.chat.lightbox.take().is_some() {
+            self.stop_lightbox_video(cx);
             self.ui
                 .image(cx, ids!(lightbox_image))
                 .set_texture(cx, None);
@@ -315,6 +322,7 @@ impl App {
 
     #[cfg(feature = "telegram")]
     pub(crate) fn lightbox_actions(&mut self, cx: &mut Cx, actions: &Actions) {
+        self.video_actions(cx, actions);
         if self.ui.button(cx, ids!(lightbox_close)).clicked(actions) {
             self.close_lightbox(cx);
         }

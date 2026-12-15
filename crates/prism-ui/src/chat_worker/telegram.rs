@@ -125,6 +125,8 @@ enum MediaResult {
     Scheduled(EntityId, EntityId, ChatResult<()>),
     Sent(Box<(ChatMessage, ChatResult<ChatMessage>)>),
     Photo(u64, u128, ChatResult<LoadedPhoto>),
+    /// A Lightbox video and whether its file should enter the media cache.
+    Video(u64, u128, ChatResult<(Vec<u8>, bool)>),
     /// A decoded voice note and the downloaded file to cache.
     Voice(EntityId, u128, ChatResult<(Arc<[f32]>, Option<Vec<u8>>)>),
     /// A recording encoded off the actor thread, ready to upload.
@@ -341,7 +343,7 @@ impl Actor {
                         }
                         #[cfg(not(target_os = "android"))]
                         request @ Request::DownloadFile(..) => self.start_media(request),
-                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Voice(..) | Request::SendVoice(..)) => {
+                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..)) => {
                             self.start_media(request);
                         }
                         request => {
@@ -576,7 +578,7 @@ impl Actor {
             task.abort();
             self.emit(Response::FullPhoto(
                 revision,
-                Err("Загрузка фото прервана".into()),
+                Err("Загрузка прервана".into()),
             ));
         }
         #[cfg(not(target_os = "android"))]

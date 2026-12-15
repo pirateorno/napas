@@ -1,0 +1,30 @@
+{
+  "op": 0,
+  "s": 17,
+  "t": "READY",
+  "d": {
+    "v": 10,
+    "session_id": "fixture-session",
+    "resume_gateway_url": "ws://127.0.0.1:19090/gateway",
+    "user": {"id":"100","username":"mira","global_name":"Мира"},
+    "guilds": [
+      {"id":"101","name":"Prism Studio","channels":[{"id":"301","type":0,"name":"general","position":0}]},
+      {"id":"102","name":"Field Notes","channels":[{"id":"302","type":15,"name":"ideas","position":0}]}
+    ],
+    "guild_folders": [{"id":"1","name":"Проекты","color":6588669,"guild_ids":["101","102"]}],
+    "private_channels": [
+      {"id":"201","type":1,"recipients":[{"id":"110","username":"ilya","global_name":"Илья"}]},
+      {"id":"202","type":3,"name":"Дизайн","recipients":[{"id":"110","username":"ilya"},{"id":"120","username":"ania"}]}
+    ],
+    "relationships": [
+      {"type":1,"user":{"id":"110","username":"ilya","global_name":"Илья"}},
+      {"type":1,"user":{"id":"120","username":"ania","global_name":"Аня"}}
+    ],
+    "presences": [{"user_id":"110","status":"online","custom_status":"Работаю над Prism"},{"user_id":"120","status":"idle"}],
+    "read_state": {"entries":[{"id":"201","last_message_id":"401","unread_count":1,"mention_count":1}]},
+    "messages": [
+      {"id":"401","channel_id":"201","author":{"id":"110","username":"ilya"},"content":"Привет! Давай обсудим фиолетовый спектр.","timestamp_ms":1780000000000},
+      {"id":"402","channel_id":"201","author":{"id":"100","username":"mira"},"content":"Посмотрю сегодня.","timestamp_ms":1780000060000,"attachments":[{"id":"501","filename":"spectrum.png","url":"https://example.invalid/spectrum.png","content_type":"image/png","size":256,"width":48,"height":48}]}
+    ]
+  }
+}

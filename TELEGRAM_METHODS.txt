@@ -1,0 +1,1026 @@
+Методы Telegram
+
+Версии из Cargo.lock — grammers-client 0.12.0, grammers-tl-types 0.12.0.
+Telegram API layer 233. Схемы — api.tl и mtproto.tl.
+
+1. Высокоуровневый API
+
+grammers_client::Client (50 собственных публичных методов)
+
+  auth (7)
+    [ ] Client::bot_sign_in
+    [x] Client::check_password
+    [x] Client::disconnect
+    [ ] Client::is_authorized
+    [x] Client::request_login_code
+    [x] Client::sign_in
+    [x] Client::sign_out
+
+  bots (1)
+    [ ] Client::inline_query
+
+  chats (13)
+    [ ] Client::accept_invite_link
+    [ ] Client::action
+    [x] Client::get_me
+    [ ] Client::get_permissions
+    [x] Client::iter_participants
+    [ ] Client::iter_profile_photos
+    [ ] Client::join_chat
+    [ ] Client::kick_participant
+    [ ] Client::parse_invite_link
+    [x] Client::resolve_peer
+    [ ] Client::resolve_username
+    [ ] Client::set_admin_rights
+    [ ] Client::set_banned_rights
+
+  dialogs (4)
+    [x] Client::clear_mentions
+    [x] Client::delete_dialog
+    [x] Client::iter_dialogs
+    [x] Client::mark_as_read
+
+  files (4)
+    [x] Client::download_media
+    [x] Client::iter_download
+    [x] Client::upload_file
+    [x] Client::upload_stream
+
+  messages (16)
+    [x] Client::delete_messages
+    [x] Client::edit_message
+    [x] Client::forward_messages
+    [x] Client::get_messages_by_id
+    [x] Client::get_pinned_message
+    [x] Client::get_reply_to_message
+    [x] Client::iter_messages
+    [x] Client::pin_message
+    [x] Client::search_all_messages
+    [x] Client::search_messages
+    [ ] Client::send_album
+    [x] Client::send_message
+    [x] Client::send_reactions
+    [x] Client::unpin_all_messages
+    [x] Client::unpin_message
+    [ ] Client::upload_media
+
+  net (4)
+    [x] Client::invoke
+    [ ] Client::invoke_in_dc
+    [x] Client::new
+    [ ] Client::with_configuration
+
+  updates (1)
+    [x] Client::stream_updates
+
+grammers_client::update::Update (8 вариантов)
+    [x] Update::NewMessage(Message)
+    [x] Update::MessageEdited(Message)
+    [x] Update::MessageDeleted(MessageDeletion)
+    [ ] Update::CallbackQuery(CallbackQuery)
+    [ ] Update::InlineQuery(InlineQuery)
+    [ ] Update::InlineSend(InlineSend)
+    [ ] Update::GuestChatQuery(GuestChatQuery)
+    [x] Update::Raw(Raw)
+
+Публичные методы Update (3)
+    [ ] Update::from_raw
+    [ ] Update::raw
+    [ ] Update::state
+
+2. tl::functions (877 методов)
+
+Путь типа запроса получается соединением пути модуля и имени структуры через ::.
+
+tl::functions — корневой модуль (21)
+    [ ] DestroyAuthKey
+    [ ] DestroySession
+    [ ] GetFutureSalts
+    [ ] InitConnection
+    [ ] InvokeAfterMsg
+    [ ] InvokeAfterMsgs
+    [ ] InvokeWithApnsSecret
+    [ ] InvokeWithBusinessConnection
+    [ ] InvokeWithGooglePlayIntegrity
+    [ ] InvokeWithLayer
+    [ ] InvokeWithMessagesRange
+    [ ] InvokeWithoutUpdates
+    [ ] InvokeWithReCaptcha
+    [ ] InvokeWithTakeout
+    [ ] Ping
+    [ ] PingDelayDisconnect
+    [ ] ReqDhParams
+    [ ] ReqPq
+    [ ] ReqPqMulti
+    [ ] RpcDropAnswer
+    [ ] SetClientDhParams
+
+tl::functions::account (128)
+    [ ] AcceptAuthorization
+    [ ] CancelPasswordEmail
+    [ ] ChangeAuthorizationSettings
+    [ ] ChangePhone
+    [ ] CheckUsername
+    [ ] ClearRecentEmojiStatuses
+    [ ] ConfirmBotConnection
+    [ ] ConfirmPasswordEmail
+    [ ] ConfirmPhone
+    [ ] CreateBusinessChatLink
+    [ ] CreateTheme
+    [ ] DeclinePasswordReset
+    [ ] DeleteAccount
+    [ ] DeleteAutoSaveExceptions
+    [ ] DeleteBusinessChatLink
+    [ ] DeletePasskey
+    [ ] DeleteSecureValue
+    [ ] DeleteWebBrowserSettingsExceptions
+    [ ] DisablePeerConnectedBot
+    [ ] EditBusinessChatLink
+    [ ] FinishTakeoutSession
+    [ ] GetAccountTtl
+    [ ] GetAllSecureValues
+    [ ] GetAuthorizationForm
+    [ ] GetAuthorizations
+    [ ] GetAutoDownloadSettings
+    [ ] GetAutoSaveSettings
+    [ ] GetBotBusinessConnection
+    [ ] GetBusinessChatLinks
+    [ ] GetChannelDefaultEmojiStatuses
+    [ ] GetChannelRestrictedStatusEmojis
+    [ ] GetChatThemes
+    [ ] GetCollectibleEmojiStatuses
+    [ ] GetConnectedBots
+    [ ] GetContactSignUpNotification
+    [ ] GetContentSettings
+    [ ] GetDefaultBackgroundEmojis
+    [ ] GetDefaultEmojiStatuses
+    [ ] GetDefaultGroupPhotoEmojis
+    [ ] GetDefaultProfilePhotoEmojis
+    [ ] GetGlobalPrivacySettings
+    [ ] GetMultiWallPapers
+    [ ] GetNotifyExceptions
+    [x] GetNotifySettings
+    [ ] GetPaidMessagesRevenue
+    [ ] GetPasskeys
+    [x] GetPassword
+    [ ] GetPasswordSettings
+    [ ] GetPrivacy
+    [ ] GetReactionsNotifySettings
+    [ ] GetRecentEmojiStatuses
+    [ ] GetSavedMusicIds
+    [ ] GetSavedRingtones
+    [ ] GetSecureValue
+    [ ] GetTheme
+    [ ] GetThemes
+    [ ] GetTmpPassword
+    [ ] GetUniqueGiftChatThemes
+    [ ] GetWallPaper
+    [ ] GetWallPapers
+    [ ] GetWebAuthorizations
+    [ ] GetWebBrowserSettings
+    [ ] InitPasskeyRegistration
+    [ ] InitTakeoutSession
+    [ ] InstallTheme
+    [ ] InstallWallPaper
+    [ ] InvalidateSignInCodes
+    [ ] RegisterDevice
+    [ ] RegisterPasskey
+    [ ] ReorderUsernames
+    [ ] ReportPeer
+    [ ] ReportProfilePhoto
+    [ ] ResendPasswordEmail
+    [ ] ResetAuthorization
+    [ ] ResetNotifySettings
+    [ ] ResetPassword
+    [ ] ResetWallPapers
+    [ ] ResetWebAuthorization
+    [ ] ResetWebAuthorizations
+    [ ] ResolveBusinessChatLink
+    [ ] SaveAutoDownloadSettings
+    [ ] SaveAutoSaveSettings
+    [ ] SaveMusic
+    [ ] SaveRingtone
+    [ ] SaveSecureValue
+    [ ] SaveTheme
+    [ ] SaveWallPaper
+    [ ] SendChangePhoneCode
+    [ ] SendConfirmPhoneCode
+    [ ] SendVerifyEmailCode
+    [ ] SendVerifyPhoneCode
+    [ ] SetAccountTtl
+    [ ] SetAuthorizationTtl
+    [ ] SetContactSignUpNotification
+    [ ] SetContentSettings
+    [ ] SetGlobalPrivacySettings
+    [ ] SetMainProfileTab
+    [ ] SetPrivacy
+    [ ] SetReactionsNotifySettings
+    [ ] ToggleConnectedBotPaused
+    [ ] ToggleNoPaidMessagesException
+    [ ] ToggleSponsoredMessages
+    [ ] ToggleUsername
+    [ ] ToggleWebBrowserSettingsException
+    [ ] UnregisterDevice
+    [ ] UpdateBirthday
+    [ ] UpdateBusinessAwayMessage
+    [ ] UpdateBusinessGreetingMessage
+    [ ] UpdateBusinessIntro
+    [ ] UpdateBusinessLocation
+    [ ] UpdateBusinessWorkHours
+    [ ] UpdateColor
+    [ ] UpdateConnectedBot
+    [ ] UpdateDeviceLocked
+    [ ] UpdateEmojiStatus
+    [x] UpdateNotifySettings
+    [ ] UpdatePasswordSettings
+    [ ] UpdatePersonalChannel
+    [ ] UpdateProfile
+    [ ] UpdateStatus
+    [ ] UpdateTheme
+    [ ] UpdateUsername
+    [ ] UpdateWebBrowserSettings
+    [ ] UploadRingtone
+    [ ] UploadTheme
+    [ ] UploadWallPaper
+    [ ] VerifyEmail
+    [ ] VerifyPhone
+
+tl::functions::aicompose (7)
+    [ ] CreateTone
+    [ ] DeleteTone
+    [ ] GetTone
+    [ ] GetToneExample
+    [ ] GetTones
+    [ ] SaveTone
+    [ ] UpdateTone
+
+tl::functions::auth (30)
+    [ ] AcceptLoginToken
+    [ ] BindTempAuthKey
+    [ ] CancelCode
+    [ ] CancelWebTokenAuthorization
+    [ ] CheckPaidAuth
+    [ ] CheckPassword
+    [ ] CheckRecoveryPassword
+    [ ] DropTempAuthKeys
+    [ ] ExportAuthorization
+    [ ] ExportLoginToken
+    [ ] FinishFirebasePnvLogin
+    [ ] FinishPasskeyLogin
+    [ ] FirebasePnvSignUp
+    [ ] ImportAuthorization
+    [ ] ImportBotAuthorization
+    [ ] ImportLoginToken
+    [ ] ImportWebTokenAuthorization
+    [ ] InitFirebasePnvLogin
+    [ ] InitPasskeyLogin
+    [ ] LogOut
+    [ ] RecoverPassword
+    [ ] ReportMissingCode
+    [ ] RequestFirebaseSms
+    [ ] RequestPasswordRecovery
+    [ ] ResendCode
+    [ ] ResetAuthorizations
+    [ ] ResetLoginEmail
+    [ ] SendCode
+    [ ] SignIn
+    [ ] SignUp
+
+tl::functions::bots (40)
+    [ ] AddPreviewMedia
+    [ ] AddUsername
+    [ ] AllowSendMessage
+    [ ] AnswerWebhookJsonquery
+    [ ] CanSendMessage
+    [ ] CheckDownloadFileParams
+    [ ] CheckUsername
+    [ ] CreateBot
+    [ ] DeletePreviewMedia
+    [ ] EditAccessSettings
+    [ ] EditPreviewMedia
+    [ ] ExportBotToken
+    [ ] GetAccessSettings
+    [ ] GetAdminedBots
+    [ ] GetBotCommands
+    [ ] GetBotInfo
+    [ ] GetBotMenuButton
+    [ ] GetBotRecommendations
+    [ ] GetPopularAppBots
+    [ ] GetPreviewInfo
+    [ ] GetPreviewMedias
+    [ ] GetRequestedWebViewButton
+    [ ] InvokeWebViewCustomMethod
+    [ ] RemoveUsername
+    [ ] ReorderPreviewMedias
+    [ ] ReorderUsernames
+    [ ] RequestWebViewButton
+    [ ] ResetBotCommands
+    [ ] SendCustomRequest
+    [ ] SetBotBroadcastDefaultAdminRights
+    [ ] SetBotCommands
+    [ ] SetBotGroupDefaultAdminRights
+    [ ] SetBotInfo
+    [ ] SetBotMenuButton
+    [ ] SetCustomVerification
+    [ ] SetJoinChatResults
+    [ ] ToggleUserEmojiStatusPermission
+    [ ] ToggleUsername
+    [ ] UpdateStarRefProgram
+    [ ] UpdateUserEmojiStatus
+
+tl::functions::channels (58)
+    [ ] CheckSearchPostsFlood
+    [ ] CheckUsername
+    [ ] ConvertToGigagroup
+    [ ] CreateChannel
+    [ ] DeactivateAllUsernames
+    [ ] DeleteChannel
+    [ ] DeleteHistory
+    [ ] DeleteMessages
+    [ ] DeleteParticipantHistory
+    [ ] EditAdmin
+    [ ] EditBanned
+    [ ] EditLocation
+    [ ] EditPhoto
+    [ ] EditTitle
+    [ ] ExportMessageLink
+    [ ] GetAdminedPublicChannels
+    [ ] GetAdminLog
+    [ ] GetChannelRecommendations
+    [ ] GetChannels
+    [ ] GetFullChannel
+    [ ] GetGroupsForDiscussion
+    [ ] GetInactiveChannels
+    [ ] GetLeftChannels
+    [ ] GetMessageAuthor
+    [ ] GetMessages
+    [ ] GetParticipant
+    [ ] GetParticipants
+    [ ] GetSendAs
+    [ ] InviteToChannel
+    [ ] JoinChannel
+    [ ] LeaveChannel
+    [ ] ReadHistory
+    [ ] ReadMessageContents
+    [ ] ReorderUsernames
+    [ ] ReportAntiSpamFalsePositive
+    [ ] ReportSpam
+    [ ] RestrictSponsoredMessages
+    [ ] SearchPosts
+    [ ] SetBoostsToUnblockRestrictions
+    [ ] SetDiscussionGroup
+    [ ] SetEmojiStickers
+    [ ] SetMainProfileTab
+    [ ] SetStickers
+    [ ] ToggleAntiSpam
+    [ ] ToggleAutotranslation
+    [ ] ToggleForum
+    [ ] ToggleJoinRequest
+    [ ] ToggleJoinToSend
+    [ ] ToggleParticipantsHidden
+    [ ] TogglePreHistoryHidden
+    [ ] ToggleSignatures
+    [ ] ToggleSlowMode
+    [ ] ToggleUsername
+    [ ] ToggleViewForumAsMessages
+    [ ] UpdateColor
+    [ ] UpdateEmojiStatus
+    [ ] UpdatePaidMessagesPrice
+    [ ] UpdateUsername
+
+tl::functions::chatlists (11)
+    [ ] CheckChatlistInvite
+    [ ] DeleteExportedInvite
+    [ ] EditExportedInvite
+    [ ] ExportChatlistInvite
+    [ ] GetChatlistUpdates
+    [ ] GetExportedInvites
+    [ ] GetLeaveChatlistSuggestions
+    [ ] HideChatlistUpdates
+    [ ] JoinChatlistInvite
+    [ ] JoinChatlistUpdates
+    [ ] LeaveChatlist
+
+tl::functions::communities (9)
+    [ ] Create
+    [ ] GetJoinedCommunities
+    [ ] GetParticipantJoinedChats
+    [ ] GetPeerLinkRequests
+    [ ] ToggleAllPeerLinkRequestApproval
+    [ ] ToggleCommunityCollapsedInDialogs
+    [ ] ToggleParticipantBanned
+    [ ] TogglePeerLink
+    [ ] TogglePeerLinkRequestApproval
+
+tl::functions::contacts (30)
+    [ ] AcceptContact
+    [ ] AddContact
+    [ ] Block
+    [ ] BlockFromReplies
+    [ ] DeleteByPhones
+    [ ] DeleteContacts
+    [ ] EditCloseFriends
+    [ ] ExportContactToken
+    [ ] ExportNoPaidMessagesToken
+    [ ] GetBirthdays
+    [ ] GetBlocked
+    [ ] GetContactIds
+    [ ] GetContacts
+    [ ] GetLocated
+    [ ] GetSaved
+    [ ] GetSponsoredPeers
+    [ ] GetStatuses
+    [ ] GetTopPeers
+    [ ] ImportContacts
+    [ ] ImportContactToken
+    [ ] ImportNoPaidMessagesToken
+    [ ] ResetSaved
+    [ ] ResetTopPeerRating
+    [ ] ResolvePhone
+    [ ] ResolveUsername
+    [ ] Search
+    [ ] SetBlocked
+    [ ] ToggleTopPeers
+    [ ] Unblock
+    [ ] UpdateContactNote
+
+tl::functions::ephemeral (8)
+    [ ] DeleteAllWelcomeMessages
+    [ ] DeleteMessage
+    [ ] DeleteWelcomeMessage
+    [ ] EditMessage
+    [ ] GetCallbackAnswer
+    [ ] GetWelcomeMessages
+    [ ] ReportMessage
+    [ ] SendMessage
+
+tl::functions::folders (1)
+    [x] EditPeerFolders
+
+tl::functions::fragment (1)
+    [ ] GetCollectibleInfo
+
+tl::functions::help (25)
+    [ ] AcceptTermsOfService
+    [ ] DismissSuggestion
+    [ ] EditUserInfo
+    [ ] GetAppConfig
+    [ ] GetAppUpdate
+    [ ] GetCdnConfig
+    [ ] GetConfig
+    [ ] GetCountriesList
+    [ ] GetDeepLinkInfo
+    [ ] GetInviteText
+    [ ] GetNearestDc
+    [ ] GetPassportConfig
+    [ ] GetPeerColors
+    [ ] GetPeerProfileColors
+    [ ] GetPremiumPromo
+    [ ] GetPromoData
+    [ ] GetRecentMeUrls
+    [ ] GetSupport
+    [ ] GetSupportName
+    [ ] GetTermsOfServiceUpdate
+    [ ] GetTimezonesList
+    [ ] GetUserInfo
+    [ ] HidePromoData
+    [ ] SaveAppLog
+    [ ] SetBotUpdatesStatus
+
+tl::functions::langpack (5)
+    [ ] GetDifference
+    [ ] GetLangPack
+    [ ] GetLanguage
+    [ ] GetLanguages
+    [ ] GetStrings
+
+tl::functions::messages (269)
+    [ ] AcceptEncryption
+    [ ] AcceptUrlAuth
+    [ ] AddChatUser
+    [ ] AddPollAnswer
+    [ ] AppendTodoList
+    [ ] CheckChatInvite
+    [ ] CheckHistoryImport
+    [ ] CheckHistoryImportPeer
+    [ ] CheckQuickReplyShortcut
+    [ ] CheckUrlAuthMatchCode
+    [ ] ClearAllDrafts
+    [ ] ClearRecentReactions
+    [ ] ClearRecentStickers
+    [ ] ClickSponsoredMessage
+    [ ] ComposeMessageWithAi
+    [ ] ComposeRichMessageWithAi
+    [ ] CreateChat
+    [ ] CreateForumTopic
+    [ ] DeclineUrlAuth
+    [ ] DeleteChat
+    [ ] DeleteChatUser
+    [ ] DeleteExportedChatInvite
+    [ ] DeleteFactCheck
+    [ ] DeleteHistory
+    [ ] DeleteMessages
+    [ ] DeleteParticipantReaction
+    [ ] DeleteParticipantReactions
+    [ ] DeletePhoneCallHistory
+    [ ] DeletePollAnswer
+    [ ] DeleteQuickReplyMessages
+    [ ] DeleteQuickReplyShortcut
+    [ ] DeleteRevokedExportedChatInvites
+    [ ] DeleteSavedHistory
+    [ ] DeleteScheduledMessages
+    [ ] DeleteTopicHistory
+    [ ] DiscardEncryption
+    [ ] EditChatAbout
+    [ ] EditChatAdmin
+    [ ] EditChatCreator
+    [ ] EditChatDefaultBannedRights
+    [ ] EditChatParticipantRank
+    [ ] EditChatPhoto
+    [ ] EditChatTitle
+    [ ] EditExportedChatInvite
+    [ ] EditFactCheck
+    [ ] EditForumTopic
+    [ ] EditInlineBotMessage
+    [ ] EditInlineBotMessageWidgetData
+    [ ] EditMessage
+    [ ] EditMessageWidgetData
+    [ ] EditQuickReplyShortcut
+    [ ] EditWidgetData
+    [ ] ExportChatInvite
+    [ ] FaveSticker
+    [ ] ForwardMessages
+    [ ] GetAdminsWithInvites
+    [ ] GetAllDrafts
+    [x] GetAllStickers
+    [ ] GetArchivedStickers
+    [ ] GetAttachedStickers
+    [ ] GetAttachMenuBot
+    [ ] GetAttachMenuBots
+    [ ] GetAvailableEffects
+    [ ] GetAvailableReactions
+    [ ] GetBotApp
+    [ ] GetBotCallbackAnswer
+    [ ] GetBotWidgetQueryAnswer
+    [ ] GetChatInviteImporters
+    [ ] GetChats
+    [ ] GetCommonChats
+    [ ] GetCustomEmojiDocuments
+    [ ] GetDefaultHistoryTtl
+    [ ] GetDefaultTagReactions
+    [ ] GetDhConfig
+    [x] GetDialogFilters
+    [ ] GetDialogs
+    [ ] GetDialogUnreadMarks
+    [ ] GetDiscussionMessage
+    [ ] GetDocumentByHash
+    [ ] GetEmojiGameInfo
+    [ ] GetEmojiGroups
+    [ ] GetEmojiKeywords
+    [ ] GetEmojiKeywordsDifference
+    [ ] GetEmojiKeywordsLanguages
+    [ ] GetEmojiProfilePhotoGroups
+    [ ] GetEmojiStatusGroups
+    [ ] GetEmojiStickerGroups
+    [ ] GetEmojiStickers
+    [ ] GetEmojiUrl
+    [ ] GetExportedChatInvite
+    [ ] GetExportedChatInvites
+    [ ] GetExtendedMedia
+    [ ] GetFactCheck
+    [ ] GetFavedStickers
+    [ ] GetFeaturedEmojiStickers
+    [ ] GetFeaturedStickers
+    [ ] GetForumTopics
+    [ ] GetForumTopicsById
+    [ ] GetFullChat
+    [ ] GetFutureChatCreatorAfterLeave
+    [ ] GetGameHighScores
+    [ ] GetHistory
+    [ ] GetInlineBotResults
+    [ ] GetInlineGameHighScores
+    [ ] GetMaskStickers
+    [ ] GetMessageEditData
+    [ ] GetMessageReactionsList
+    [ ] GetMessageReadParticipants
+    [ ] GetMessages
+    [ ] GetMessagesReactions
+    [ ] GetMessagesViews
+    [ ] GetMyStickers
+    [ ] GetOldFeaturedStickers
+    [ ] GetOnlines
+    [ ] GetOutboxReadDate
+    [ ] GetPaidReactionPrivacy
+    [ ] GetPeerDialogs
+    [ ] GetPeerSettings
+    [ ] GetPersonalChannelHistory
+    [ ] GetPinnedDialogs
+    [ ] GetPinnedSavedDialogs
+    [ ] GetPollResults
+    [ ] GetPollVotes
+    [ ] GetPreparedInlineMessage
+    [ ] GetQuickReplies
+    [ ] GetQuickReplyMessages
+    [ ] GetRecentLocations
+    [ ] GetRecentReactions
+    [ ] GetRecentStickers
+    [ ] GetReplies
+    [ ] GetRichMessage
+    [ ] GetSavedDialogs
+    [ ] GetSavedDialogsById
+    [ ] GetSavedGifs
+    [ ] GetSavedHistory
+    [ ] GetSavedReactionTags
+    [ ] GetScheduledHistory
+    [ ] GetScheduledMessages
+    [ ] GetSearchCounters
+    [ ] GetSearchResultsCalendar
+    [ ] GetSearchResultsPositions
+    [ ] GetShareThemeBackdrops
+    [ ] GetSplitRanges
+    [ ] GetSponsoredMessages
+    [ ] GetStickers
+    [x] GetStickerSet
+    [ ] GetSuggestedDialogFilters
+    [ ] GetTopReactions
+    [ ] GetTranscriptionLangs
+    [ ] GetUnreadMentions
+    [ ] GetUnreadPollVotes
+    [ ] GetUnreadReactions
+    [ ] GetWebPage
+    [ ] GetWebPagePreview
+    [ ] GetWidgetPublicData
+    [ ] HideAllChatJoinRequests
+    [ ] HideChatJoinRequest
+    [ ] HidePeerSettingsBar
+    [ ] ImportChatInvite
+    [ ] InitHistoryImport
+    [ ] InstallStickerSet
+    [ ] MarkDialogUnread
+    [ ] MigrateChat
+    [ ] ProlongWebView
+    [ ] RateTranscribedAudio
+    [ ] ReadDiscussion
+    [ ] ReadEncryptedHistory
+    [ ] ReadFeaturedStickers
+    [ ] ReadHistory
+    [ ] ReadMentions
+    [ ] ReadMessageContents
+    [ ] ReadPollVotes
+    [ ] ReadReactions
+    [ ] ReadSavedHistory
+    [ ] ReceivedMessages
+    [ ] ReceivedQueue
+    [ ] ReorderPinnedDialogs
+    [ ] ReorderPinnedForumTopics
+    [ ] ReorderPinnedSavedDialogs
+    [ ] ReorderQuickReplies
+    [ ] ReorderStickerSets
+    [ ] Report
+    [ ] ReportEncryptedSpam
+    [ ] ReportMessagesDelivery
+    [ ] ReportMusicListen
+    [ ] ReportReaction
+    [ ] ReportReadMetrics
+    [ ] ReportSpam
+    [ ] ReportSponsoredMessage
+    [ ] RequestAppWebView
+    [ ] RequestChatJoinWebView
+    [ ] RequestEncryption
+    [ ] RequestMainWebView
+    [ ] RequestSimpleWebView
+    [ ] RequestUrlAuth
+    [ ] RequestWebView
+    [ ] SaveDefaultSendAs
+    [ ] SaveDraft
+    [ ] SaveGif
+    [ ] SavePreparedInlineMessage
+    [ ] SaveRecentSticker
+    [x] Search
+    [ ] SearchCustomEmoji
+    [ ] SearchEmojiStickerSets
+    [ ] SearchGlobal
+    [ ] SearchSentMedia
+    [ ] SearchStickers
+    [ ] SearchStickerSets
+    [ ] SendBotRequestedPeer
+    [ ] SendEncrypted
+    [ ] SendEncryptedFile
+    [ ] SendEncryptedService
+    [ ] SendInlineBotResult
+    [ ] SendMedia
+    [ ] SendMessage
+    [ ] SendMultiMedia
+    [ ] SendPaidReaction
+    [ ] SendQuickReplyMessages
+    [ ] SendReaction
+    [ ] SendScheduledMessages
+    [ ] SendScreenshotNotification
+    [ ] SendVote
+    [ ] SendWebViewData
+    [ ] SendWebViewResultMessage
+    [ ] SetBotCallbackAnswer
+    [ ] SetBotGuestChatResult
+    [ ] SetBotPrecheckoutResults
+    [ ] SetBotShippingResults
+    [ ] SetBotWidgetQueryAnswer
+    [ ] SetChatAvailableReactions
+    [ ] SetChatTheme
+    [ ] SetChatWallPaper
+    [ ] SetDefaultHistoryTtl
+    [ ] SetDefaultReaction
+    [ ] SetEncryptedTyping
+    [ ] SetGameScore
+    [ ] SetHistoryTtl
+    [ ] SetInlineBotResults
+    [ ] SetInlineGameScore
+    [ ] SetShareTheme
+    [x] SetTyping
+    [ ] StartBot
+    [ ] StartHistoryImport
+    [ ] SummarizeText
+    [ ] ToggleBotInAttachMenu
+    [ ] ToggleDialogFilterTags
+    [x] ToggleDialogPin
+    [ ] ToggleNoForwards
+    [ ] TogglePaidReactionPrivacy
+    [ ] TogglePeerTranslations
+    [ ] ToggleSavedDialogPin
+    [ ] ToggleStickerSets
+    [ ] ToggleSuggestedPostApproval
+    [ ] ToggleTodoCompleted
+    [ ] TranscribeAudio
+    [ ] TranscribeAudioFile
+    [ ] TranslateRichMessage
+    [x] TranslateText
+    [ ] UninstallStickerSet
+    [ ] UnpinAllMessages
+    [x] UpdateDialogFilter
+    [x] UpdateDialogFiltersOrder
+    [ ] UpdatePinnedForumTopic
+    [x] UpdatePinnedMessage
+    [ ] UpdateSavedReactionTag
+    [ ] UploadEncryptedFile
+    [ ] UploadImportedMedia
+    [ ] UploadMedia
+    [ ] ViewSponsoredMessage
+
+tl::functions::payments (76)
+    [ ] ApplyGiftCode
+    [ ] AssignAppStoreTransaction
+    [ ] AssignPlayMarketTransaction
+    [ ] BotCancelStarsSubscription
+    [ ] CanPurchaseStore
+    [ ] ChangeStarsSubscription
+    [ ] CheckCanSendGift
+    [ ] CheckGiftCode
+    [ ] ClearSavedInfo
+    [ ] ConnectStarRefBot
+    [ ] ConvertStarGift
+    [ ] CraftStarGift
+    [ ] CreateOnrampSession
+    [ ] CreateStarGiftCollection
+    [ ] DeleteStarGift
+    [ ] DeleteStarGiftCollection
+    [ ] DepositStarGift
+    [ ] DisplayStarGift
+    [ ] EditConnectedStarRefBot
+    [ ] ExportInvoice
+    [ ] FulfillStarsSubscription
+    [ ] GetBankCardData
+    [ ] GetConnectedStarRefBot
+    [ ] GetConnectedStarRefBots
+    [ ] GetCraftStarGifts
+    [ ] GetCurrencyRates
+    [ ] GetGiveawayInfo
+    [ ] GetOnrampAvailability
+    [ ] GetOnrampBaseCurrencies
+    [ ] GetOnrampLimits
+    [ ] GetOnrampProviders
+    [ ] GetOnrampQuote
+    [ ] GetPaymentForm
+    [ ] GetPaymentReceipt
+    [ ] GetPremiumGiftCodeOptions
+    [ ] GetResaleStarGifts
+    [ ] GetSavedInfo
+    [ ] GetSavedStarGift
+    [ ] GetSavedStarGifts
+    [ ] GetStarGiftActiveAuctions
+    [ ] GetStarGiftAuctionAcquiredGifts
+    [ ] GetStarGiftAuctionState
+    [ ] GetStarGiftCollections
+    [ ] GetStarGifts
+    [ ] GetStarGiftUpgradeAttributes
+    [ ] GetStarGiftUpgradePreview
+    [ ] GetStarGiftWithdrawalUrl
+    [ ] GetStarsGiftOptions
+    [ ] GetStarsGiveawayOptions
+    [ ] GetStarsRevenueAdsAccountUrl
+    [ ] GetStarsRevenueStats
+    [ ] GetStarsRevenueWithdrawalUrl
+    [ ] GetStarsStatus
+    [ ] GetStarsSubscriptions
+    [ ] GetStarsTopupOptions
+    [ ] GetStarsTransactions
+    [ ] GetStarsTransactionsById
+    [ ] GetSuggestedStarRefBots
+    [ ] GetUniqueStarGift
+    [ ] GetUniqueStarGiftValueInfo
+    [ ] LaunchPrepaidGiveaway
+    [ ] RefundStarsCharge
+    [ ] ReorderStarGiftCollections
+    [ ] ResolveStarGiftOffer
+    [ ] SaveStarGift
+    [ ] SendPaymentForm
+    [ ] SendStarGiftOffer
+    [ ] SendStarsForm
+    [ ] ToggleChatStarGiftNotifications
+    [ ] ToggleStarGiftsPinnedToTop
+    [ ] TransferStarGift
+    [ ] UpdateStarGiftCollection
+    [ ] UpdateStarGiftPrice
+    [ ] UpgradeStarGift
+    [ ] ValidateRequestedInfo
+    [ ] WithdrawStarGift
+
+tl::functions::phone (43)
+    [ ] AcceptCall
+    [ ] CheckGroupCall
+    [ ] ConfirmCall
+    [ ] CreateConferenceCall
+    [ ] CreateGroupCall
+    [ ] DeclineConferenceCallInvite
+    [ ] DeleteConferenceCallParticipants
+    [ ] DeleteGroupCallMessages
+    [ ] DeleteGroupCallParticipantMessages
+    [ ] DiscardCall
+    [ ] DiscardGroupCall
+    [ ] EditGroupCallParticipant
+    [ ] EditGroupCallTitle
+    [ ] ExportGroupCallInvite
+    [ ] GetCallConfig
+    [ ] GetGroupCall
+    [ ] GetGroupCallChainBlocks
+    [ ] GetGroupCallJoinAs
+    [ ] GetGroupCallStars
+    [ ] GetGroupCallStreamChannels
+    [ ] GetGroupCallStreamRtmpUrl
+    [ ] GetGroupParticipants
+    [ ] InviteConferenceCallParticipant
+    [ ] InviteToGroupCall
+    [ ] JoinGroupCall
+    [ ] JoinGroupCallPresentation
+    [ ] LeaveGroupCall
+    [ ] LeaveGroupCallPresentation
+    [ ] ReceivedCall
+    [ ] RequestCall
+    [ ] SaveCallDebug
+    [ ] SaveCallLog
+    [ ] SaveDefaultGroupCallJoinAs
+    [ ] SaveDefaultSendAs
+    [ ] SendConferenceCallBroadcast
+    [ ] SendGroupCallEncryptedMessage
+    [ ] SendGroupCallMessage
+    [ ] SendSignalingData
+    [ ] SetCallRating
+    [ ] StartScheduledGroupCall
+    [ ] ToggleGroupCallRecord
+    [ ] ToggleGroupCallSettings
+    [ ] ToggleGroupCallStartSubscription
+
+tl::functions::photos (5)
+    [ ] DeletePhotos
+    [ ] GetUserPhotos
+    [ ] UpdateProfilePhoto
+    [ ] UploadContactProfilePhoto
+    [ ] UploadProfilePhoto
+
+tl::functions::premium (5)
+    [ ] ApplyBoost
+    [ ] GetBoostsList
+    [ ] GetBoostsStatus
+    [ ] GetMyBoosts
+    [ ] GetUserBoosts
+
+tl::functions::smsjobs (7)
+    [ ] FinishJob
+    [ ] GetSmsJob
+    [ ] GetStatus
+    [ ] IsEligibleToJoin
+    [ ] Join
+    [ ] Leave
+    [ ] UpdateSettings
+
+tl::functions::stats (8)
+    [ ] GetBroadcastStats
+    [ ] GetMegagroupStats
+    [ ] GetMessagePublicForwards
+    [ ] GetMessageStats
+    [ ] GetPollStats
+    [ ] GetStoryPublicForwards
+    [ ] GetStoryStats
+    [ ] LoadAsyncGraph
+
+tl::functions::stickers (11)
+    [ ] AddStickerToSet
+    [ ] ChangeSticker
+    [ ] ChangeStickerPosition
+    [ ] CheckShortName
+    [ ] CreateStickerSet
+    [ ] DeleteStickerSet
+    [ ] RemoveStickerFromSet
+    [ ] RenameStickerSet
+    [ ] ReplaceSticker
+    [ ] SetStickerSetThumb
+    [ ] SuggestShortName
+
+tl::functions::stories (33)
+    [ ] ActivateStealthMode
+    [ ] CanSendStory
+    [ ] CreateAlbum
+    [ ] DeleteAlbum
+    [ ] DeleteStories
+    [ ] EditStory
+    [ ] ExportStoryLink
+    [ ] GetAlbums
+    [ ] GetAlbumStories
+    [ ] GetAllReadPeerStories
+    [ ] GetAllStories
+    [ ] GetChatsToSend
+    [ ] GetPeerMaxIds
+    [ ] GetPeerStories
+    [ ] GetPinnedStories
+    [ ] GetStoriesArchive
+    [ ] GetStoriesById
+    [ ] GetStoriesViews
+    [ ] GetStoryReactionsList
+    [ ] GetStoryViewsList
+    [ ] IncrementStoryViews
+    [ ] ReadStories
+    [ ] ReorderAlbums
+    [ ] Report
+    [ ] SearchPosts
+    [ ] SendReaction
+    [ ] SendStory
+    [ ] StartLive
+    [ ] ToggleAllStoriesHidden
+    [ ] TogglePeerStoriesHidden
+    [ ] TogglePinned
+    [ ] TogglePinnedToTop
+    [ ] UpdateAlbum
+
+tl::functions::toncenter (2)
+    [ ] GetStreamingUrl
+    [ ] PerformApiRequest
+
+tl::functions::updates (3)
+    [ ] GetChannelDifference
+    [ ] GetDifference
+    [ ] GetState
+
+tl::functions::upload (8)
+    [ ] GetCdnFile
+    [ ] GetCdnFileHashes
+    [ ] GetFile
+    [ ] GetFileHashes
+    [ ] GetWebFile
+    [ ] ReuploadCdnFile
+    [ ] SaveBigFilePart
+    [ ] SaveFilePart
+
+tl::functions::users (7)
+    [ ] GetFullUser
+    [ ] GetRequirementsToContact
+    [ ] GetSavedMusic
+    [ ] GetSavedMusicById
+    [ ] GetUsers
+    [ ] SetSecureValueErrors
+    [ ] SuggestBirthday
+
+tl::functions::wallet (26)
+    [ ] DisableBackup
+    [ ] EnableBackup
+    [ ] ExportSecretPhrase
+    [ ] FetchEncryptedSecretPhrasePart
+    [ ] GetBackupHolderDcs
+    [ ] GetExistingWaltBalance
+    [ ] GetGaslessInfo
+    [ ] GetNfts
+    [ ] GetProofChallenge
+    [ ] GetState
+    [ ] GetTransactions
+    [ ] GetTransactionsByIds
+    [ ] GetTransactionsByMsgHash
+    [ ] GetUserAddresses
+    [ ] ReplaceWallet
+    [ ] SendTransfer
+    [ ] SetCardStickers
+    [ ] TonConnectClaimRequest
+    [ ] TonConnectCloseSession
+    [ ] TonConnectCreateSession
+    [ ] TonConnectGetPending
+    [ ] TonConnectGetSessions
+    [ ] TonConnectNextEventId
+    [ ] TonConnectRegisterKey
+    [ ] TonConnectSubmitConnectResult
+    [ ] TonConnectSubmitResponse

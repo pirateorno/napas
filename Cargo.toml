@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/prism-core",
+    "crates/prism-ui",
+    "services/prism-discord",
+    "services/prism-telegram",
+]
+default-members = ["crates/prism-ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[workspace.dependencies]
+prism-core = { path = "crates/prism-core" }
+makepad-widgets = { git = "https://github.com/makepad/makepad.git", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3", default-features = false, features = ["rich_text"] }
+rkyv = { version = "0.8", features = ["bytecheck"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+sonic-rs = "0.5"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+wreq = { version = "0.16.5", default-features = false, features = ["webpki-roots", "ws", "tokio-rt", "stream"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# Keep CPU sticker rendering fast during cargo run without optimizing the UI itself.
+[profile.dev.package.rasterlottie]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.rusty_vp9]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3

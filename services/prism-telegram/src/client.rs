@@ -1,0 +1,1939 @@
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use grammers_client::{
+    Client, InvocationError,
+    client::UpdateStream,
+    media::{Downloadable, Media, Photo, PhotoSize},
+    message::{InputMessage, Message},
+    peer::{Peer, User},
+    tl,
+    update::Update,
+};
+use grammers_session::{
+    Session,
+    types::{PeerId, PeerKind, PeerRef},
+};
+use prism_core::model::{
+    ChatMessage, EntityId, MessageReaction, StateSnapshot, UnifiedChannel, UnifiedUser,
+};
+use tokio::{
+    sync::{broadcast, oneshot},
+    task::JoinHandle,
+};
+
+use crate::{
+    DialogChange, DialogState, Result, TelegramError, UserPresence,
+    convert::{
+        dialog_model, message_id, message_model, message_reactions, parse_message, parse_peer,
+        peer_id, reaction_models, user_model,
+    },
+    dialog_state::saved_channel,
+    file_session::FileSession,
+    session::Connection,
+};
+
+mod folders;
+pub use folders::FolderEdit;
+mod albums;
+mod stickers;
+pub use stickers::{PackSticker, StickerPack};
+
+const EVENT_CAPACITY: usize = 256;
+pub const MAX_PHOTO_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MediaSource {
+    Path(PathBuf),
+    Bytes(Arc<[u8]>),
+}
+
+/// A folder's explicit peers and candidates for its automatic rules.
+#[derive(Clone, Debug)]
+pub struct DialogFolder {
+    pub shared: bool,
+    pub id: i32,
+    pub title: String,
+    pub pinned: Vec<EntityId>,
+    pub included: HashSet<EntityId>,
+    pub matching: HashSet<EntityId>,
+    pub exclude_read: bool,
+}
+
+pub struct TelegramDialogs {
+    pub snapshot: StateSnapshot,
+    /// A failed filter request leaves previously fetched folders in place.
+    pub folders: Option<Vec<DialogFolder>>,
+    pub bots: HashSet<EntityId>,
+    pub states: HashMap<EntityId, DialogState>,
+    pub presence: HashMap<EntityId, UserPresence>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TelegramMessage {
+    pub chat: ChatMessage,
+    pub author: Option<UnifiedUser>,
+    pub text: String,
+    pub reactions_partial: bool,
+}
+
+pub struct LinkPreview {
+    pub url: String,
+    pub site: String,
+    pub title: String,
+    pub description: String,
+}
+
+pub struct PostPreview {
+    pub image: Option<Vec<u8>>,
+    pub link: Option<LinkPreview>,
+}
+
+#[derive(Clone, Debug)]
+pub enum TelegramEvent {
+    NewMessage(Arc<TelegramMessage>),
+    MessageEdited(Arc<TelegramMessage>),
+    MessageDeleted {
+        /// Telegram omits the chat for private and basic group deletions.
+        channel: Option<EntityId>,
+        messages: Vec<EntityId>,
+    },
+    PinnedChanged(EntityId),
+    DialogStateChanged(Vec<(EntityId, DialogChange)>),
+    Typing {
+        channel: EntityId,
+        user: EntityId,
+        active: bool,
+    },
+    UserStatus(EntityId, UserPresence),
+    ReactionsChanged {
+        channel: EntityId,
+        message: EntityId,
+        reactions: Vec<MessageReaction>,
+        partial: bool,
+    },
+    DialogsChanged,
+    UpdateStreamFailed(Arc<InvocationError>),
+}
+
+/// An authorized client with a background update stream.
+pub struct TelegramClient {
+    history_thumbs: Arc<std::sync::Mutex<HistoryThumbs>>,
+    client: Client,
+    session: Arc<FileSession>,
+    account: User,
+    events: broadcast::WeakSender<TelegramEvent>,
+    stop_updates: oneshot::Sender<()>,
+    update_task: JoinHandle<Result<()>>,
+}
+
+// Short-lived download handles from the current account's history. Consume once,
+// and fall back to a fresh message when the file reference has expired.
+#[derive(Default)]
+struct HistoryThumbs {
+    entries: std::collections::VecDeque<(EntityId, EntityId, std::time::Instant, Vec<PhotoSize>)>,
+}
+
+impl HistoryThumbs {
+    fn remember(&mut self, channel: &EntityId, id: &EntityId, media: Option<Media>) {
+        self.entries.retain(|(c, m, _, _)| c != channel || m != id);
+        let thumbs = match media {
+            Some(Media::Photo(photo)) if photo_access(&photo, None) => photo.thumbs(),
+            Some(Media::Document(doc))
+                if document_access(&doc, None)
+                    && (doc.is_animated() || doc.mime_type() == Some("image/gif")) =>
+            {
+                doc.thumbs()
+            }
+            _ => return,
+        };
+        if !thumbs.is_empty() {
+            if self.entries.len() >= 128 {
+                self.entries.pop_front();
+            }
+            self.entries.push_back((
+                channel.clone(),
+                id.clone(),
+                std::time::Instant::now(),
+                thumbs,
+            ));
+        }
+    }
+
+    fn take(&mut self, channel: &EntityId, id: &EntityId) -> Option<Vec<PhotoSize>> {
+        let index = self
+            .entries
+            .iter()
+            .position(|(c, m, _, _)| c == channel && m == id)?;
+        let (_, _, created, thumbs) = self.entries.remove(index)?;
+        (created.elapsed().as_secs() < 60).then_some(thumbs)
+    }
+}
+
+impl TelegramClient {
+    pub(crate) fn start(
+        connection: Connection,
+        session: Arc<FileSession>,
+        account: User,
+        mut updates: UpdateStream,
+    ) -> (Self, broadcast::Receiver<TelegramEvent>) {
+        let (events, receiver) = broadcast::channel(EVENT_CAPACITY);
+        let event_handle = events.downgrade();
+        let (stop_updates, mut stop) = oneshot::channel();
+        let client = connection.client.clone();
+        let own_id = account.id();
+        let update_task = tokio::spawn(async move {
+            let result = loop {
+                let update = tokio::select! {
+                    biased;
+                    _ = &mut stop => break updates.sync_update_state().await.map_err(TelegramError::SessionStorage),
+                    update = updates.next() => update,
+                };
+                match update {
+                    Ok(update) => {
+                        if let Some(event) = convert_update(update, own_id) {
+                            let _ = events.send(event);
+                        }
+                    }
+                    Err(error) => {
+                        let error = Arc::new(error);
+                        let _ = events.send(TelegramEvent::UpdateStreamFailed(Arc::clone(&error)));
+                        break Err(TelegramError::UpdateStream(error));
+                    }
+                }
+            };
+            drop(updates);
+            let disconnected = connection.shutdown().await;
+            result.and(disconnected)
+        });
+        (
+            Self {
+                client,
+                session,
+                account,
+                history_thumbs: Default::default(),
+                events: event_handle,
+                stop_updates,
+                update_task,
+            },
+            receiver,
+        )
+    }
+
+    pub fn account(&self) -> UnifiedUser {
+        user_model(&self.account)
+    }
+
+    pub async fn saved_messages(&self) -> UnifiedChannel {
+        let id = self
+            .session
+            .peer(PeerId::self_user())
+            .await
+            .ok()
+            .flatten()
+            .map_or_else(|| self.account.id(), |peer| peer.id());
+        saved_channel(peer_id(id))
+    }
+
+    pub fn cached_dialog_states(&self) -> Result<HashMap<EntityId, DialogState>> {
+        Ok(self
+            .session
+            .dialog_states()?
+            .into_iter()
+            .map(|(id, state)| (peer_id(id), state))
+            .collect())
+    }
+
+    pub fn save_dialog_states(&self, states: &HashMap<EntityId, DialogState>) -> Result<()> {
+        let states = states
+            .iter()
+            .map(|(id, state)| Ok((parse_peer(id)?, *state)))
+            .collect::<Result<_>>()?;
+        self.session.replace_dialog_states(states)?;
+        Ok(())
+    }
+
+    pub async fn set_typing(&self, channel: &EntityId, active: bool) -> Result<()> {
+        let peer = self.peer_ref(channel).await?;
+        if peer.id != self.account.id() {
+            use tl::enums::SendMessageAction;
+            self.client
+                .invoke(&tl::functions::messages::SetTyping {
+                    peer: peer.into(),
+                    top_msg_id: None,
+                    action: if active {
+                        SendMessageAction::SendMessageTypingAction
+                    } else {
+                        SendMessageAction::SendMessageCancelAction
+                    },
+                })
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn set_muted(&self, channel: &EntityId, muted: bool) -> Result<i32> {
+        let peer = self.peer_ref(channel).await?;
+        let peer =
+            tl::enums::InputNotifyPeer::Peer(tl::types::InputNotifyPeer { peer: peer.into() });
+        let tl::enums::PeerNotifySettings::Settings(previous) = self
+            .client
+            .invoke(&tl::functions::account::GetNotifySettings { peer: peer.clone() })
+            .await?;
+        let mute_until = if muted { i32::MAX } else { 0 };
+        let updated = self
+            .client
+            .invoke(&tl::functions::account::UpdateNotifySettings {
+                peer,
+                settings: tl::enums::InputPeerNotifySettings::Settings(
+                    tl::types::InputPeerNotifySettings {
+                        show_previews: previous.show_previews,
+                        silent: previous.silent,
+                        mute_until: Some(mute_until),
+                        sound: previous.other_sound,
+                        stories_muted: previous.stories_muted,
+                        stories_hide_sender: previous.stories_hide_sender,
+                        stories_sound: previous.stories_other_sound,
+                    },
+                ),
+            })
+            .await?;
+        if !updated {
+            return Err(TelegramError::SettingsRejected);
+        }
+        Ok(mute_until)
+    }
+
+    pub async fn set_dialog_pinned(&self, channel: &EntityId, pinned: bool) -> Result<()> {
+        let peer = self.peer_ref(channel).await?;
+        let updated = self
+            .client
+            .invoke(&tl::functions::messages::ToggleDialogPin {
+                pinned,
+                peer: tl::types::InputDialogPeer { peer: peer.into() }.into(),
+            })
+            .await?;
+        if !updated {
+            return Err(TelegramError::SettingsRejected);
+        }
+        Ok(())
+    }
+
+    pub async fn set_archived(&self, channel: &EntityId, archived: bool) -> Result<i32> {
+        let peer = self.peer_ref(channel).await?;
+        let folder_id = i32::from(archived);
+        match self
+            .client
+            .invoke(&tl::functions::folders::EditPeerFolders {
+                folder_peers: vec![tl::enums::InputFolderPeer::Peer(
+                    tl::types::InputFolderPeer {
+                        peer: peer.into(),
+                        folder_id,
+                    },
+                )],
+            })
+            .await
+        {
+            Ok(_) => {}
+            Err(error) if error.is("CHAT_NOT_MODIFIED") => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(folder_id)
+    }
+
+    /// The channel is bounded. A lagging receiver can reload its snapshot and current history.
+    pub fn subscribe(&self) -> Option<broadcast::Receiver<TelegramEvent>> {
+        self.events.upgrade().map(|events| events.subscribe())
+    }
+
+    /// Downloads the small dialog photo, with a limit on the encoded image size.
+    pub fn dialog_photo(
+        &self,
+        channel: EntityId,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>>> + use<> {
+        self.dialog_photo_by_id(channel, None)
+    }
+
+    pub fn dialog_photo_by_id(
+        &self,
+        channel: EntityId,
+        photo_id: Option<i64>,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        async move {
+            if photo_id == Some(0) {
+                return Ok(None);
+            }
+            let peer = peer_ref(&session, &channel).await?;
+            let photo = if let Some(photo_id) = photo_id {
+                grammers_client::media::ChatPhoto {
+                    raw: tl::types::InputPeerPhotoFileLocation {
+                        peer: peer.into(),
+                        photo_id,
+                        big: false,
+                    }
+                    .into(),
+                }
+            } else {
+                let Some(photo) = client.resolve_peer(peer).await?.photo(false).await? else {
+                    return Ok(None);
+                };
+                photo
+            };
+            let mut download = client.iter_download(&photo).chunk_size(32 * 1024);
+            let mut bytes = Vec::new();
+            while let Some(chunk) = download.next().await? {
+                if bytes.len() + chunk.len() > 128 * 1024 {
+                    return Ok(None);
+                }
+                bytes.extend(chunk);
+            }
+            Ok((!bytes.is_empty()).then_some(bytes))
+        }
+    }
+
+    /// Fetches dialogs, the latest message per dialog, and participant lists visible to the account.
+    pub fn load_snapshot(&self) -> impl Future<Output = Result<StateSnapshot>> + use<> {
+        let request = load_dialogs(
+            self.client.clone(),
+            self.account(),
+            self.account.id(),
+            false,
+        );
+        async move { Ok(request.await?.snapshot) }
+    }
+
+    pub fn load_dialogs(&self) -> impl Future<Output = Result<TelegramDialogs>> + use<> {
+        load_dialogs(self.client.clone(), self.account(), self.account.id(), true)
+    }
+
+    /// Returns up to `limit` messages newest first. Pass the last ID as `before` for the next page.
+    pub async fn history(
+        &self,
+        channel: &EntityId,
+        before: Option<&EntityId>,
+        limit: usize,
+    ) -> Result<Vec<ChatMessage>> {
+        Ok(self
+            .history_with_authors(channel, before, limit)
+            .await?
+            .into_iter()
+            .map(|message| message.chat)
+            .collect())
+    }
+
+    pub fn history_with_authors(
+        &self,
+        channel: &EntityId,
+        before: Option<&EntityId>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<TelegramMessage>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let own_id = self.account.id();
+        let channel = channel.clone();
+        let history_thumbs = self.history_thumbs.clone();
+        let before = before.cloned();
+        async move {
+            if limit == 0 {
+                return Ok(Vec::new());
+            }
+            let peer = peer_ref(&session, &channel).await?;
+            let mut fetch_limit = limit;
+            let mut history = client.iter_messages(peer).limit(fetch_limit);
+            if let Some(before) = before {
+                history = history.offset_id(parse_message(peer.id, &before)?);
+            }
+            let mut messages = Vec::new();
+            while let Some(message) = history.next().await? {
+                if let Some(row) = describe(&message, own_id) {
+                    if let Ok(mut cache) = history_thumbs.lock() {
+                        cache.remember(&channel, &row.chat.message.id, message.media());
+                    }
+                    messages.push(row);
+                } else {
+                    // Empty MTProto records should not consume a display slot or the lookahead.
+                    fetch_limit = fetch_limit.saturating_add(1);
+                    history = history.limit(fetch_limit);
+                }
+            }
+            Ok(messages)
+        }
+    }
+
+    /// Loads the page strictly before `before`, with one extra message to detect the end.
+    pub fn earlier_history(
+        &self,
+        channel: &EntityId,
+        before: &EntityId,
+        limit: usize,
+    ) -> impl Future<Output = Result<(Vec<TelegramMessage>, bool)>> + use<> {
+        let request = self.history_with_authors(channel, Some(before), limit.saturating_add(1));
+        async move {
+            let mut messages = request.await?;
+            let has_more = messages.len() > limit;
+            messages.truncate(limit);
+            Ok((messages, has_more))
+        }
+    }
+
+    pub fn translate_message(
+        &self,
+        channel: EntityId,
+        message: EntityId,
+    ) -> impl Future<Output = Result<String>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let id = parse_message(peer.id, &message)?;
+            let tl::enums::messages::TranslatedText::TranslateResult(result) = client
+                .invoke(&tl::functions::messages::TranslateText {
+                    peer: Some(peer.into()),
+                    id: Some(vec![id]),
+                    text: None,
+                    to_lang: "ru".into(),
+                    tone: None,
+                })
+                .await?;
+            let [tl::enums::TextWithEntities::Entities(item)] = result.result.as_slice() else {
+                return Err(TelegramError::TranslationUnavailable);
+            };
+            if item.text.trim().is_empty()
+                || item
+                    .entities
+                    .iter()
+                    .any(|entity| matches!(entity, tl::enums::MessageEntity::Spoiler(_)))
+            {
+                return Err(TelegramError::TranslationUnavailable);
+            }
+            Ok(item.text.clone())
+        }
+    }
+
+    pub async fn search_chat(
+        &self,
+        channel: &EntityId,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<TelegramMessage>> {
+        let peer = peer_ref(&self.session, channel).await?;
+        let mut search = self.client.search_messages(peer).query(query).limit(limit);
+        let mut messages = Vec::new();
+        while let Some(message) = search.next().await? {
+            if message.peer_id() == peer.id
+                && let Some(message) = describe(&message, self.account.id())
+            {
+                messages.push(message);
+            }
+        }
+        Ok(messages)
+    }
+
+    pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<TelegramMessage>> {
+        let mut search = self.client.search_all_messages().query(query).limit(limit);
+        let mut messages = Vec::new();
+        while let Some(message) = search.next().await? {
+            if let Some(message) = describe(&message, self.account.id()) {
+                messages.push(message);
+            }
+        }
+        Ok(messages)
+    }
+
+    pub fn message(
+        &self,
+        channel: &EntityId,
+        id: &EntityId,
+    ) -> impl Future<Output = Result<TelegramMessage>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let own_id = self.account.id();
+        let channel = channel.clone();
+        let id = id.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let message = find_message(&client, peer, &id).await?;
+            describe(&message, own_id).ok_or(TelegramError::MessageNotFound)
+        }
+    }
+
+    /// Resolve a same-chat reply without guessing a peer for a forwarded quote.
+    pub fn reply_original(
+        &self,
+        channel: EntityId,
+        source: EntityId,
+        target: EntityId,
+    ) -> impl Future<Output = Result<Option<TelegramMessage>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let own_id = self.account.id();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let expected = parse_message(peer.id, &target)?;
+            let message = find_message(&client, peer, &source).await?;
+            if message.peer_id() != peer.id
+                || message.reply_to_message_id() != Some(expected)
+                || matches!(message.reply_header(), Some(tl::enums::MessageReplyHeader::Header(header))
+                    if header.reply_to_peer_id.clone().is_some_and(|id| PeerId::from(id) != peer.id))
+            {
+                return Ok(None);
+            }
+            let original = client.get_reply_to_message(&message).await?;
+            Ok(original
+                .filter(|item| item.peer_id() == peer.id && item.id() == expected)
+                .and_then(|item| describe(&item, own_id)))
+        }
+    }
+
+    /// Refresh the file reference from the message and verify the cache identity.
+    pub fn sticker_bytes(
+        &self,
+        channel: EntityId,
+        id: EntityId,
+        document_id: i64,
+    ) -> impl Future<Output = Result<Vec<u8>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let message = find_message(&client, peer, &id).await?;
+            let Some(Media::Sticker(sticker)) = message.media() else {
+                return Err(TelegramError::MediaUnavailable);
+            };
+            if crate::convert::sticker_size(&sticker).is_none()
+                || sticker.document.id() != document_id
+            {
+                return Err(TelegramError::MediaUnavailable);
+            }
+            download_photo_bytes(&client, &sticker.document, crate::MAX_STICKER_BYTES).await
+        }
+    }
+
+    /// Uses Telegram's message media and cached link metadata, without visiting the linked site.
+    pub fn post_preview(
+        &self,
+        channel: EntityId,
+        id: EntityId,
+        revealed: Option<i64>,
+    ) -> impl Future<Output = Result<Option<PostPreview>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let thumbs = self.history_thumbs.clone();
+        async move {
+            if revealed.is_none() {
+                let sizes = thumbs
+                    .lock()
+                    .ok()
+                    .and_then(|mut cache| cache.take(&channel, &id));
+                if let Some(sizes) = sizes
+                    && let Some(bytes) = media_thumb(&client, sizes).await
+                {
+                    return Ok(Some(PostPreview {
+                        image: Some(bytes),
+                        link: None,
+                    }));
+                }
+            }
+            let peer = peer_ref(&session, &channel).await?;
+            let message = find_message(&client, peer, &id).await?;
+            match message.media() {
+                Some(Media::Photo(photo)) if photo_access(&photo, revealed) => {
+                    Ok(post_photo(&client, &photo).await.map(|image| PostPreview {
+                        image: Some(image),
+                        link: None,
+                    }))
+                }
+                Some(Media::Document(document))
+                    if document_access(&document, revealed)
+                        && (document.is_animated()
+                            || document.mime_type() == Some("image/gif")) =>
+                {
+                    Ok(media_thumb(&client, document.thumbs())
+                        .await
+                        .map(|image| PostPreview {
+                            image: Some(image),
+                            link: None,
+                        }))
+                }
+                Some(Media::Document(document))
+                    if document_access(&document, revealed) && image_document(&document) =>
+                {
+                    let image = download_photo_bytes(&client, &document, 2 * 1024 * 1024)
+                        .await
+                        .ok();
+                    Ok(image.map(|image| PostPreview {
+                        image: Some(image),
+                        link: None,
+                    }))
+                }
+                Some(Media::WebPage(page)) => {
+                    let tl::enums::WebPage::Page(page) = page.raw.webpage else {
+                        return Ok(None);
+                    };
+                    let link = LinkPreview {
+                        url: page.url,
+                        site: page
+                            .site_name
+                            .unwrap_or(page.display_url)
+                            .chars()
+                            .take(96)
+                            .collect(),
+                        title: page.title.unwrap_or_default().chars().take(120).collect(),
+                        description: page
+                            .description
+                            .unwrap_or_default()
+                            .chars()
+                            .take(220)
+                            .collect(),
+                    };
+                    let image = if let Some(photo) = page.photo {
+                        // A missing or slow preview image should not hide the site's text.
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            post_photo(&client, &Photo::from_raw(photo)),
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    Ok(Some(PostPreview {
+                        image,
+                        link: Some(link),
+                    }))
+                }
+                _ => Ok(None),
+            }
+        }
+    }
+
+    pub fn mark_as_read(&self, channel: &EntityId) -> impl Future<Output = Result<()>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let channel = channel.clone();
+        async move {
+            client
+                .mark_as_read(peer_ref(&session, &channel).await?)
+                .await?;
+            Ok(())
+        }
+    }
+
+    pub async fn delete_dialog(&self, channel: &EntityId) -> Result<()> {
+        let peer = peer_ref(&self.session, channel).await?;
+        if peer.id == self.account.id() || peer.id == PeerId::self_user() {
+            return Err(TelegramError::InvalidId);
+        }
+        self.client.delete_dialog(peer).await?;
+        Ok(())
+    }
+
+    pub async fn clear_mentions(&self, channel: &EntityId) -> Result<()> {
+        self.client
+            .clear_mentions(peer_ref(&self.session, channel).await?)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn sign_out(&self) -> Result<()> {
+        self.client.sign_out().await?;
+        Ok(())
+    }
+
+    pub async fn send_message(
+        &self,
+        channel: &EntityId,
+        text: &str,
+        reply_to: Option<&EntityId>,
+    ) -> Result<ChatMessage> {
+        self.send_text(channel, text, reply_to, false).await
+    }
+
+    pub async fn send_text(
+        &self,
+        channel: &EntityId,
+        text: &str,
+        reply_to: Option<&EntityId>,
+        silent: bool,
+    ) -> Result<ChatMessage> {
+        let peer = self.peer_ref(channel).await?;
+        let reply_to = reply_to.map(|id| parse_message(peer.id, id)).transpose()?;
+        let input = InputMessage::new()
+            .text(text)
+            .reply_to(reply_to)
+            .silent(silent);
+        let message = self.client.send_message(peer, input).await?;
+        message_model(&message, self.account.id()).ok_or(TelegramError::MessageNotFound)
+    }
+
+    pub fn schedule_text(
+        &self,
+        channel: EntityId,
+        text: String,
+        reply: Option<EntityId>,
+        at: i64,
+    ) -> impl Future<Output = Result<()>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let reply = reply
+                .as_ref()
+                .map(|id| parse_message(peer.id, id))
+                .transpose()?;
+            let input = InputMessage::new()
+                .text(text)
+                .reply_to(reply)
+                .schedule_date(Some(schedule_time(at, std::time::SystemTime::now())?));
+            client.send_message(peer, input).await?;
+            Ok(())
+        }
+    }
+
+    pub fn send_media(
+        &self,
+        channel: &EntityId,
+        source: MediaSource,
+        filename: String,
+        as_photo: bool,
+        caption: String,
+        reply_to: Option<&EntityId>,
+        schedule: Option<i64>,
+        silent: bool,
+    ) -> impl Future<Output = Result<ChatMessage>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let channel = channel.clone();
+        let own_id = self.account.id();
+        let reply_to = reply_to.cloned();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let reply = reply_to
+                .as_ref()
+                .map(|id| parse_message(peer.id, id))
+                .transpose()?;
+            let mut file = match source {
+                MediaSource::Path(path) => client.upload_file(path).await,
+                MediaSource::Bytes(bytes) => {
+                    let mut stream = bytes.as_ref();
+                    client
+                        .upload_stream(&mut stream, bytes.len(), filename.clone())
+                        .await
+                }
+            }
+            .map_err(TelegramError::File)?;
+            if !filename.is_empty() {
+                match &mut file.raw {
+                    tl::enums::InputFile::File(file) => file.name = filename,
+                    tl::enums::InputFile::Big(file) => file.name = filename,
+                    tl::enums::InputFile::StoryDocument(_) => {}
+                }
+            }
+            // Validate again after the upload. A near-past timestamp can send immediately.
+            let date = schedule
+                .map(|at| schedule_time(at, std::time::SystemTime::now()))
+                .transpose()?;
+            let input = InputMessage::new()
+                .text(caption)
+                .silent(silent)
+                .reply_to(reply)
+                .schedule_date(date);
+            let input = if as_photo {
+                input.photo(file)
+            } else {
+                input.file(file)
+            };
+            let message = client.send_message(peer, input).await?;
+            message_model(&message, own_id).ok_or(TelegramError::MessageNotFound)
+        }
+    }
+
+    pub fn full_photo(
+        &self,
+        channel: &EntityId,
+        id: &EntityId,
+        revealed: Option<i64>,
+    ) -> impl Future<Output = Result<Vec<u8>>> + use<> {
+        let client = self.client.clone();
+        let media = self.downloadable_media(channel, id, revealed);
+        async move {
+            let media = media.await?;
+            match &media {
+                Media::Photo(_) => {}
+                Media::Document(document) if image_document(document) => {}
+                _ => return Err(TelegramError::MediaUnavailable),
+            }
+            download_photo_bytes(&client, &media, MAX_PHOTO_BYTES).await
+        }
+    }
+
+    pub fn download_file(
+        &self,
+        channel: &EntityId,
+        id: &EntityId,
+        destination: PathBuf,
+        revealed: Option<i64>,
+    ) -> impl Future<Output = Result<()>> + use<> {
+        let client = self.client.clone();
+        let media = self.downloadable_media(channel, id, revealed);
+        async move {
+            let media = media.await?;
+            let directory = destination
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let file = tempfile::NamedTempFile::new_in(directory).map_err(TelegramError::File)?;
+            client.download_media(&media, file.path()).await?;
+            file.persist(destination)
+                .map_err(|error| TelegramError::File(error.error))?;
+            Ok(())
+        }
+    }
+
+    fn downloadable_media(
+        &self,
+        channel: &EntityId,
+        id: &EntityId,
+        revealed: Option<i64>,
+    ) -> impl Future<Output = Result<Media>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let channel = channel.clone();
+        let id = id.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let message = find_message(&client, peer, &id).await?;
+            match message.media() {
+                Some(Media::Photo(photo))
+                    if photo_access(&photo, revealed) && photo.size().is_some() =>
+                {
+                    Ok(Media::Photo(photo))
+                }
+                Some(Media::Document(document))
+                    if document_access(&document, revealed) && document.size().is_some() =>
+                {
+                    Ok(Media::Document(document))
+                }
+                _ => Err(TelegramError::MediaUnavailable),
+            }
+        }
+    }
+
+    pub async fn edit_message(
+        &self,
+        channel: &EntityId,
+        message: &EntityId,
+        text: &str,
+    ) -> Result<()> {
+        let peer = self.peer_ref(channel).await?;
+        let message = self.own_message(peer, message).await?;
+        self.client.edit_message(peer, message.id(), text).await?;
+        Ok(())
+    }
+
+    pub fn next_pin(
+        &self,
+        channel: EntityId,
+        current: EntityId,
+    ) -> impl Future<Output = Result<Option<ChatMessage>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let own = self.account.id();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            for offset in [parse_message(peer.id, &current)?, 0] {
+                let mut pins = client
+                    .search_messages(peer)
+                    .filter(tl::enums::MessagesFilter::InputMessagesFilterPinned)
+                    .offset_id(offset)
+                    .limit(1);
+                if let Some(msg) = pins.next().await?
+                    && let Some(row) = message_model(&msg, own)
+                {
+                    return Ok(Some(row));
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    pub fn pinned_message(
+        &self,
+        channel: &EntityId,
+    ) -> impl Future<Output = Result<Option<ChatMessage>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let channel = channel.clone();
+        let own_id = self.account.id();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            // messages.getMessages(InputMessagePinned) has no peer field for DMs or basic groups.
+            if let Some(filter) = pinned_search_filter(peer.id) {
+                let result = client
+                    .search_messages(peer)
+                    .filter(filter)
+                    .limit(1)
+                    .next()
+                    .await?;
+                return Ok(result.and_then(|message| message_model(&message, own_id)));
+            }
+            match client.get_pinned_message(peer).await {
+                Ok(message) => Ok(message.and_then(|message| message_model(&message, own_id))),
+                Err(error) if missing_pin(&error) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        }
+    }
+
+    pub async fn pin_message(
+        &self,
+        channel: &EntityId,
+        message: &EntityId,
+        notify: bool,
+    ) -> Result<()> {
+        let peer = self.peer_ref(channel).await?;
+        let id = parse_message(peer.id, message)?;
+        if notify {
+            // The grammers helper always pins silently.
+            self.client
+                .invoke(&tl::functions::messages::UpdatePinnedMessage {
+                    silent: false,
+                    unpin: false,
+                    pm_oneside: false,
+                    peer: peer.into(),
+                    id,
+                })
+                .await?;
+        } else {
+            self.client.pin_message(peer, id).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn unpin_all_messages(&self, channel: &EntityId) -> Result<()> {
+        self.client
+            .unpin_all_messages(peer_ref(&self.session, channel).await?)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn unpin_message(&self, channel: &EntityId, message: &EntityId) -> Result<()> {
+        let peer = self.peer_ref(channel).await?;
+        self.client
+            .unpin_message(peer, parse_message(peer.id, message)?)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn forward_messages(
+        &self,
+        from_channel: &EntityId,
+        message_ids: &[EntityId],
+        to_channel: &EntityId,
+    ) -> Result<Vec<TelegramMessage>> {
+        if message_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let source = self.peer_ref(from_channel).await?;
+        let ids = message_ids
+            .iter()
+            .map(|id| parse_message(source.id, id))
+            .collect::<Result<Vec<_>>>()?;
+        let destination = self.peer_ref(to_channel).await?;
+        let messages = self
+            .client
+            .forward_messages(destination, &ids, source)
+            .await?;
+        Ok(messages
+            .iter()
+            .flatten()
+            .filter_map(|message| describe(message, self.account.id()))
+            .collect())
+    }
+
+    pub async fn toggle_reaction(
+        &self,
+        channel: &EntityId,
+        message: &EntityId,
+        emoji: &str,
+        add: bool,
+    ) -> Result<Vec<MessageReaction>> {
+        let peer = self.peer_ref(channel).await?;
+        let message = find_message(&self.client, peer, message).await?;
+        let current = message_reactions(&message);
+        let mut reactions = current.map_or_else(Vec::new, reaction_models);
+        let mut chosen: Vec<_> = current
+            .into_iter()
+            .flat_map(|reactions| &reactions.results)
+            .filter_map(
+                |tl::enums::ReactionCount::Count(reaction)| match reaction.reaction {
+                    tl::enums::Reaction::Emoji(_) | tl::enums::Reaction::CustomEmoji(_) => {
+                        Some((reaction.chosen_order?, reaction.reaction.clone()))
+                    }
+                    _ => None,
+                },
+            )
+            .collect();
+        chosen.sort_by_key(|(order, _)| *order);
+        let mut chosen: Vec<_> = chosen.into_iter().map(|(_, reaction)| reaction).collect();
+        let index = chosen
+            .iter()
+            .position(|reaction| emoji_matches(reaction, emoji));
+        match (add, index) {
+            (true, None) => chosen.push(tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
+                emoticon: emoji.to_owned(),
+            })),
+            (false, Some(index)) => {
+                chosen.remove(index);
+            }
+            _ => return Ok(reactions),
+        }
+
+        match self
+            .client
+            .send_reactions(peer, message.id(), chosen.clone())
+            .await
+        {
+            Err(error) if add && chosen.len() > 1 && error.is("REACTIONS_TOO_MANY") => {
+                chosen.remove(0);
+                self.client
+                    .send_reactions(peer, message.id(), chosen.clone())
+                    .await?;
+            }
+            result => result?,
+        }
+        for reaction in &mut reactions {
+            let selected = chosen
+                .iter()
+                .any(|item| emoji_matches(item, &reaction.emoji));
+            match (reaction.chosen, selected) {
+                (true, false) => reaction.count = reaction.count.saturating_sub(1),
+                (false, true) => reaction.count = reaction.count.saturating_add(1),
+                _ => {}
+            }
+            reaction.chosen = selected;
+        }
+        if add && !reactions.iter().any(|item| same_emoji(&item.emoji, emoji)) {
+            reactions.push(MessageReaction {
+                emoji: emoji.into(),
+                count: 1,
+                chosen: true,
+            });
+        }
+        reactions.retain(|reaction| reaction.count > 0);
+        Ok(reactions)
+    }
+
+    /// Removes an outgoing message for both sides of the conversation.
+    pub async fn delete_message(&self, channel: &EntityId, message: &EntityId) -> Result<()> {
+        let peer = self.peer_ref(channel).await?;
+        let message = self.own_message(peer, message).await?;
+        self.client.delete_messages(peer, &[message.id()]).await?;
+        // grammers' non-channel delete response advances the cursor without message IDs.
+        if peer.id.kind() != PeerKind::Channel
+            && let Some(events) = self.events.upgrade()
+        {
+            let _ = events.send(TelegramEvent::MessageDeleted {
+                channel: Some(peer_id(peer.id)),
+                messages: vec![message_id(None, message.id())],
+            });
+        }
+        Ok(())
+    }
+
+    /// Saves the update cursor and waits for the network task to stop.
+    pub async fn shutdown(self) -> Result<()> {
+        let _ = self.stop_updates.send(());
+        self.update_task.await?
+    }
+
+    async fn peer_ref(&self, channel: &EntityId) -> Result<PeerRef> {
+        peer_ref(&self.session, channel).await
+    }
+
+    async fn own_message(&self, peer: PeerRef, message: &EntityId) -> Result<Message> {
+        let message = find_message(&self.client, peer, message).await?;
+        if !message.outgoing() {
+            return Err(TelegramError::NotOwnMessage);
+        }
+        Ok(message)
+    }
+}
+
+fn schedule_time(at: i64, now: std::time::SystemTime) -> Result<std::time::SystemTime> {
+    use std::time::{Duration, UNIX_EPOCH};
+    if !(1..i64::from(i32::MAX - 1)).contains(&at) {
+        return Err(TelegramError::ScheduleTime);
+    }
+    let date = UNIX_EPOCH + Duration::from_secs(at as u64);
+    if date.duration_since(now).unwrap_or_default() < Duration::from_secs(60) {
+        return Err(TelegramError::ScheduleTime);
+    }
+    Ok(date)
+}
+
+fn photo_access(photo: &Photo, revealed: Option<i64>) -> bool {
+    photo.raw.photo.is_some()
+        && photo.ttl_seconds().is_none()
+        && photo.is_spoiler().then(|| photo.id()) == revealed
+}
+
+fn document_access(document: &grammers_client::media::Document, revealed: Option<i64>) -> bool {
+    document.raw.document.is_some()
+        && document.raw.ttl_seconds.is_none()
+        && document.is_spoiler().then(|| document.id()) == revealed
+}
+
+fn image_document(document: &grammers_client::media::Document) -> bool {
+    matches!(
+        document.mime_type(),
+        Some("image/jpeg" | "image/png" | "image/webp")
+    )
+}
+
+async fn download_photo_bytes(
+    client: &Client,
+    media: &impl Downloadable,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    if media.size().is_some_and(|size| size > limit) {
+        return Err(TelegramError::PhotoTooLarge);
+    }
+    let mut bytes = Vec::new();
+    let mut download = client.iter_download(media);
+    while let Some(chunk) = download.next().await? {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(TelegramError::PhotoTooLarge);
+        }
+        bytes.extend(chunk);
+    }
+    if bytes.is_empty() {
+        return Err(TelegramError::MediaUnavailable);
+    }
+    Ok(bytes)
+}
+
+async fn post_photo(client: &Client, photo: &Photo) -> Option<Vec<u8>> {
+    media_thumb(client, photo.thumbs()).await
+}
+
+async fn media_thumb(client: &Client, thumbs: Vec<PhotoSize>) -> Option<Vec<u8>> {
+    const MAX_BYTES: usize = 256 * 1024;
+    let thumb = thumbs
+        .into_iter()
+        .filter(|thumb| {
+            let dimensions = match thumb {
+                PhotoSize::Size(size) => (size.width, size.height),
+                PhotoSize::Progressive(size) => (size.width, size.height),
+                PhotoSize::Cached(size) => (size.width, size.height),
+                PhotoSize::Stripped(_) => (40, 40),
+                _ => return false,
+            };
+            (1..=640).contains(&dimensions.0)
+                && (1..=640).contains(&dimensions.1)
+                && (1..=MAX_BYTES).contains(&thumb.size())
+        })
+        .max_by_key(PhotoSize::size)?;
+    let mut download = client.iter_download(&thumb).chunk_size(32 * 1024);
+    let mut bytes = Vec::new();
+    while let Some(chunk) = download.next().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_BYTES {
+            return None;
+        }
+        bytes.extend(chunk);
+    }
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+async fn find_message(client: &Client, peer: PeerRef, message: &EntityId) -> Result<Message> {
+    let id = parse_message(peer.id, message)?;
+    client
+        .get_messages_by_id(peer, &[id])
+        .await?
+        .pop()
+        .flatten()
+        .filter(|message| !matches!(message.raw, tl::enums::Message::Empty(_)))
+        .ok_or(TelegramError::MessageNotFound)
+}
+
+async fn load_dialogs(
+    client: Client,
+    account: UnifiedUser,
+    own_id: PeerId,
+    fetch_folders: bool,
+) -> Result<TelegramDialogs> {
+    let mut filters = if fetch_folders {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            client.invoke(&tl::functions::messages::GetDialogFilters {}),
+        )
+        .await
+        {
+            Ok(Ok(tl::enums::messages::DialogFilters::Filters(result))) => Some(
+                result
+                    .filters
+                    .into_iter()
+                    .filter_map(|filter| folder_rule(filter, own_id))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let mut bots = HashSet::new();
+    let mut states = HashMap::new();
+    let mut presence = HashMap::new();
+    let mut snapshot = StateSnapshot::default();
+    let mut user_ids = HashSet::new();
+    let mut channel_ids = HashSet::new();
+    user_ids.insert(account.id.clone());
+    snapshot.users.push(account.clone());
+
+    let mut dialogs = client.iter_dialogs();
+    let participants_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut pin_index = 0;
+    while let Some(dialog) = dialogs.next().await? {
+        let Some((mut channel, read)) = dialog_model(&dialog, pin_index) else {
+            continue;
+        };
+        if !channel_ids.insert(channel.id.clone()) {
+            continue;
+        }
+        if let tl::enums::Dialog::Dialog(raw) = &dialog.raw {
+            let tl::enums::PeerNotifySettings::Settings(notify) = &raw.notify_settings;
+            states.insert(
+                channel.id.clone(),
+                DialogState {
+                    read_outbox_max_id: raw.read_outbox_max_id,
+                    folder_id: raw.folder_id.unwrap_or(0),
+                    mute_until: notify.mute_until.unwrap_or(0),
+                    subscribers: match dialog.peer() {
+                        Peer::Channel(channel) => channel.raw.participants_count,
+                        _ => None,
+                    },
+                    can_post: matches!(dialog.peer(), Peer::Channel(channel)
+                        if channel.raw.creator || channel.admin_rights().is_some_and(|rights| rights.post_messages)),
+                    photo_id: Some(match dialog.peer() {
+                        Peer::User(user) => user.photo().map(|photo| photo.photo_id),
+                        Peer::Group(group) => group.photo().map(|photo| photo.photo_id),
+                        Peer::Channel(channel) => channel.photo().map(|photo| photo.photo_id),
+                        Peer::Community(community) => community.photo().map(|photo| photo.photo_id),
+                    }.unwrap_or_default()),
+                },
+            );
+        }
+        if channel.position.is_some() {
+            pin_index += 1;
+        }
+        if let Some(filters) = &mut filters {
+            for (folder, rule) in filters {
+                if rule
+                    .as_ref()
+                    .is_some_and(|rule| matches_folder(rule, &dialog))
+                {
+                    folder.matching.insert(channel.id.clone());
+                }
+            }
+        }
+        if let Peer::User(user) = dialog.peer() {
+            if user.is_bot() {
+                bots.insert(channel.id.clone());
+            }
+            channel.participants.push(account.id.clone());
+            if user.id() != own_id {
+                presence.insert(channel.id.clone(), UserPresence::from(user.status()));
+                channel.participants.push(peer_id(user.id()));
+                add_user(&mut snapshot, &mut user_ids, user);
+            } else {
+                channel.name = "Избранное".into();
+            }
+        } else if dialog.peer_id().kind() == PeerKind::Chat
+            && tokio::time::Instant::now() < participants_deadline
+        {
+            let mut participants = client.iter_participants(dialog.peer_id().to_ambient_ref());
+            let mut ids = HashSet::new();
+            for _ in 0..20 {
+                match tokio::time::timeout_at(participants_deadline, participants.next()).await {
+                    Ok(Ok(Some(participant))) => {
+                        let id = peer_id(participant.user.id());
+                        if ids.insert(id.clone()) {
+                            channel.participants.push(id);
+                            add_user(&mut snapshot, &mut user_ids, &participant.user);
+                        }
+                    }
+                    Ok(Ok(None)) | Ok(Err(_)) | Err(_) => break,
+                }
+            }
+        }
+        if let Some(last) = dialog
+            .last_message
+            .as_ref()
+            .and_then(|msg| describe(msg, own_id))
+        {
+            if let Some(author) = last.author
+                && user_ids.insert(author.id.clone())
+            {
+                snapshot.users.push(author);
+            }
+            snapshot.recent_messages.push(last.chat.message);
+        }
+        snapshot.channels.push(channel);
+        snapshot.read_states.push(read);
+    }
+    if !channel_ids.contains(&account.id) {
+        snapshot.channels.push(saved_channel(account.id));
+    }
+    Ok(TelegramDialogs {
+        snapshot,
+        folders: filters.map(|filters| filters.into_iter().map(|(folder, _)| folder).collect()),
+        bots,
+        states,
+        presence,
+    })
+}
+
+fn folder_rule(
+    filter: tl::enums::DialogFilter,
+    own_id: PeerId,
+) -> Option<(DialogFolder, Option<tl::types::DialogFilter>)> {
+    use tl::enums::{DialogFilter, InputPeer, TextWithEntities};
+    let to_id = |peer: &InputPeer| input_peer_id(peer, Some(own_id)).map(peer_id);
+    let (id, title, pinned, included, excluded, exclude_read, rule) = match &filter {
+        DialogFilter::Filter(rule) => (
+            rule.id,
+            &rule.title,
+            &rule.pinned_peers,
+            &rule.include_peers,
+            rule.exclude_peers
+                .iter()
+                .filter_map(to_id)
+                .collect::<HashSet<_>>(),
+            rule.exclude_read,
+            Some(rule.clone()),
+        ),
+        DialogFilter::Chatlist(rule) => (
+            rule.id,
+            &rule.title,
+            &rule.pinned_peers,
+            &rule.include_peers,
+            HashSet::new(),
+            false,
+            None,
+        ),
+        DialogFilter::Default => return None,
+    };
+    let TextWithEntities::Entities(title) = title;
+    let pinned: Vec<_> = pinned
+        .iter()
+        .filter_map(to_id)
+        .filter(|id| !excluded.contains(id))
+        .collect();
+    let included = included
+        .iter()
+        .filter_map(to_id)
+        .filter(|id| !excluded.contains(id))
+        .chain(pinned.iter().cloned())
+        .collect();
+    Some((
+        DialogFolder {
+            shared: rule.is_none(),
+            id,
+            title: title.text.clone(),
+            pinned,
+            included,
+            matching: HashSet::new(),
+            exclude_read,
+        },
+        rule,
+    ))
+}
+
+fn input_peer_id(peer: &tl::enums::InputPeer, own_id: Option<PeerId>) -> Option<PeerId> {
+    use tl::enums::InputPeer;
+    match peer {
+        InputPeer::PeerSelf => own_id,
+        InputPeer::Chat(peer) => PeerId::chat(peer.chat_id),
+        InputPeer::User(peer) => PeerId::user(peer.user_id),
+        InputPeer::Channel(peer) => PeerId::channel(peer.channel_id),
+        InputPeer::UserFromMessage(peer) => PeerId::user(peer.user_id),
+        InputPeer::ChannelFromMessage(peer) => PeerId::channel(peer.channel_id),
+        InputPeer::Empty => None,
+    }
+}
+
+fn matches_folder(rule: &tl::types::DialogFilter, dialog: &grammers_client::peer::Dialog) -> bool {
+    let self_id = match dialog.peer() {
+        Peer::User(user) if user.is_self() => Some(user.id()),
+        _ => None,
+    };
+    if rule
+        .exclude_peers
+        .iter()
+        .any(|peer| input_peer_id(peer, self_id) == Some(dialog.peer_id()))
+    {
+        return false;
+    }
+    if let tl::enums::Dialog::Dialog(raw) = &dialog.raw {
+        let tl::enums::PeerNotifySettings::Settings(settings) = &raw.notify_settings;
+        if rule.exclude_archived && raw.folder_id == Some(1)
+            || rule.exclude_muted
+                && settings.mute_until.is_some_and(|until| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    i64::from(until) > now as i64
+                })
+        {
+            return false;
+        }
+    }
+    match dialog.peer() {
+        Peer::User(user) if user.is_bot() => rule.bots,
+        Peer::User(user) if user.contact() => rule.contacts,
+        Peer::User(_) => rule.non_contacts,
+        Peer::Group(_) | Peer::Community(_) => rule.groups,
+        Peer::Channel(_) => rule.broadcasts,
+    }
+}
+
+async fn peer_ref(session: &FileSession, channel: &EntityId) -> Result<PeerRef> {
+    let id = parse_peer(channel)?;
+    if id.kind() == PeerKind::Chat {
+        return Ok(id.to_ambient_ref());
+    }
+    session
+        .peer_ref(id)
+        .await
+        .map_err(|error| TelegramError::SessionStorage(Box::new(error)))?
+        .ok_or(TelegramError::UnknownPeer)
+}
+
+fn add_user(snapshot: &mut StateSnapshot, user_ids: &mut HashSet<EntityId>, user: &User) {
+    let user = user_model(user);
+    if user_ids.insert(user.id.clone()) {
+        snapshot.users.push(user);
+    }
+}
+
+fn describe(message: &Message, own_id: PeerId) -> Option<TelegramMessage> {
+    let chat = message_model(message, own_id)?;
+    let author = message
+        .sender()
+        .or_else(|| {
+            message
+                .peer()
+                .filter(|peer| peer_id(peer.id()) == chat.message.author)
+        })
+        .filter(|peer| peer_id(peer.id()) == chat.message.author)
+        .map(|peer| match peer {
+            Peer::User(user) => user_model(user),
+            peer => UnifiedUser {
+                id: peer_id(peer.id()),
+                display_name: peer.name().unwrap_or("Telegram").to_owned(),
+                avatar_url: None,
+            },
+        });
+    Some(TelegramMessage {
+        chat,
+        author,
+        text: message.text().to_owned(),
+        reactions_partial: message_reactions(message).is_some_and(|reactions| reactions.min),
+    })
+}
+
+fn convert_update(update: Update, own_id: PeerId) -> Option<TelegramEvent> {
+    match update {
+        Update::NewMessage(message) => {
+            describe(&message, own_id).map(|message| TelegramEvent::NewMessage(Arc::new(message)))
+        }
+        Update::MessageEdited(message) => describe(&message, own_id)
+            .map(|message| TelegramEvent::MessageEdited(Arc::new(message))),
+        Update::MessageDeleted(update) if !update.messages().is_empty() => {
+            let peer = update.channel_id().and_then(PeerId::channel);
+            Some(TelegramEvent::MessageDeleted {
+                channel: peer.map(peer_id),
+                messages: update
+                    .into_messages()
+                    .into_iter()
+                    .map(|id| message_id(peer, id))
+                    .collect(),
+            })
+        }
+        Update::Raw(update) => convert_raw_update(update.raw),
+        _ => None,
+    }
+}
+
+fn convert_raw_update(update: tl::enums::Update) -> Option<TelegramEvent> {
+    match update {
+        tl::enums::Update::ReadHistoryOutbox(update) => Some(dialog_change(
+            PeerId::from(update.peer),
+            DialogChange::Outbox(update.max_id),
+        )),
+        tl::enums::Update::ReadChannelOutbox(update) => PeerId::channel(update.channel_id)
+            .map(|peer| dialog_change(peer, DialogChange::Outbox(update.max_id))),
+        tl::enums::Update::UserTyping(update) => {
+            let user = PeerId::user(update.user_id)?;
+            typing_event(user, user, update.action)
+        }
+        tl::enums::Update::ChatUserTyping(update) => typing_event(
+            PeerId::chat(update.chat_id)?,
+            PeerId::from(update.from_id),
+            update.action,
+        ),
+        tl::enums::Update::ChannelUserTyping(update) => typing_event(
+            PeerId::channel(update.channel_id)?,
+            PeerId::from(update.from_id),
+            update.action,
+        ),
+        tl::enums::Update::UserStatus(update) => Some(TelegramEvent::UserStatus(
+            peer_id(PeerId::user(update.user_id)?),
+            UserPresence::from(&update.status),
+        )),
+        tl::enums::Update::FolderPeers(update) => Some(TelegramEvent::DialogStateChanged(
+            update
+                .folder_peers
+                .into_iter()
+                .map(|tl::enums::FolderPeer::Peer(folder)| {
+                    (
+                        peer_id(PeerId::from(folder.peer)),
+                        DialogChange::Folder(folder.folder_id),
+                    )
+                })
+                .collect(),
+        )),
+        tl::enums::Update::NotifySettings(update) => {
+            let tl::enums::NotifyPeer::Peer(peer) = update.peer else {
+                return Some(TelegramEvent::DialogsChanged);
+            };
+            let tl::enums::PeerNotifySettings::Settings(settings) = update.notify_settings;
+            Some(dialog_change(
+                PeerId::from(peer.peer),
+                DialogChange::MuteUntil(settings.mute_until.unwrap_or(0)),
+            ))
+        }
+        tl::enums::Update::MessageReactions(update) => {
+            let peer = PeerId::from(update.peer);
+            let tl::enums::MessageReactions::Reactions(reactions) = update.reactions;
+            Some(TelegramEvent::ReactionsChanged {
+                channel: peer_id(peer),
+                message: message_id(Some(peer), update.msg_id),
+                reactions: reaction_models(&reactions),
+                partial: reactions.min,
+            })
+        }
+        tl::enums::Update::PinnedMessages(update) => Some(TelegramEvent::PinnedChanged(peer_id(
+            PeerId::from(update.peer),
+        ))),
+        tl::enums::Update::PinnedChannelMessages(update) => {
+            PeerId::channel(update.channel_id).map(|id| TelegramEvent::PinnedChanged(peer_id(id)))
+        }
+        tl::enums::Update::DialogFilter(_)
+        | tl::enums::Update::DialogFilterOrder(_)
+        | tl::enums::Update::DialogPinned(_)
+        | tl::enums::Update::PinnedDialogs(_)
+        | tl::enums::Update::DialogFilters
+        | tl::enums::Update::DialogUnreadMark(_) => Some(TelegramEvent::DialogsChanged),
+        _ => None,
+    }
+}
+
+fn dialog_change(peer: PeerId, change: DialogChange) -> TelegramEvent {
+    TelegramEvent::DialogStateChanged(vec![(peer_id(peer), change)])
+}
+
+fn typing_event(
+    channel: PeerId,
+    user: PeerId,
+    action: tl::enums::SendMessageAction,
+) -> Option<TelegramEvent> {
+    use tl::enums::SendMessageAction;
+    let active = match action {
+        SendMessageAction::SendMessageTypingAction => true,
+        SendMessageAction::SendMessageCancelAction => false,
+        _ => return None,
+    };
+    Some(TelegramEvent::Typing {
+        channel: peer_id(channel),
+        user: peer_id(user),
+        active,
+    })
+}
+
+fn pinned_search_filter(id: PeerId) -> Option<tl::enums::MessagesFilter> {
+    (id.kind() != PeerKind::Channel).then_some(tl::enums::MessagesFilter::InputMessagesFilterPinned)
+}
+
+#[test]
+fn private_and_basic_group_pins_require_peer_scoped_search() {
+    for peer in [PeerId::user(42).unwrap(), PeerId::chat(42).unwrap()] {
+        assert!(matches!(
+            pinned_search_filter(peer),
+            Some(tl::enums::MessagesFilter::InputMessagesFilterPinned)
+        ));
+    }
+    assert!(pinned_search_filter(PeerId::channel(42).unwrap()).is_none());
+}
+
+fn missing_pin(error: &InvocationError) -> bool {
+    // get_pinned_message always asks for InputMessage::Pinned. Some peers
+    // return an empty ID error instead of an empty list when there is no pin.
+    error.is("PINNED_MESSAGE_ID_INVALID") || error.is("MESSAGE_IDS_EMPTY")
+}
+
+fn same_emoji(a: &str, b: &str) -> bool {
+    a.trim_end_matches('\u{fe0f}') == b.trim_end_matches('\u{fe0f}')
+}
+
+fn emoji_matches(reaction: &tl::enums::Reaction, emoji: &str) -> bool {
+    matches!(reaction, tl::enums::Reaction::Emoji(value) if same_emoji(&value.emoticon, emoji))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schedule_cannot_wrap_or_fall_back_to_immediate_delivery() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        assert!(schedule_time(160, now).is_ok());
+        for at in [
+            -1,
+            0,
+            99,
+            159,
+            i64::from(i32::MAX - 1),
+            i64::from(i32::MAX),
+            i64::MAX,
+        ] {
+            assert!(schedule_time(at, now).is_err());
+        }
+    }
+
+    #[test]
+    fn history_thumbnail_handles_are_scoped_single_use_and_expire() {
+        let channel = peer_id(PeerId::chat(42).unwrap());
+        let other = peer_id(PeerId::chat(43).unwrap());
+        let id = message_id(None, 7);
+        let mut cache = HistoryThumbs::default();
+        let now = std::time::Instant::now();
+        cache
+            .entries
+            .push_back((channel.clone(), id.clone(), now, vec![]));
+        assert!(cache.take(&other, &id).is_none());
+        assert!(cache.take(&channel, &id).is_some());
+        assert!(cache.take(&channel, &id).is_none());
+        cache.entries.push_back((
+            channel.clone(),
+            id.clone(),
+            now - std::time::Duration::from_secs(61),
+            vec![],
+        ));
+        assert!(cache.take(&channel, &id).is_none());
+    }
+
+    #[test]
+    fn photo_spoiler_requires_exact_reveal_and_rejects_expiring_media() {
+        let photo = |spoiler, ttl_seconds| {
+            let media = tl::types::MessageMediaPhoto {
+                spoiler,
+                ttl_seconds,
+                photo: Some(tl::types::PhotoEmpty { id: -7 }.into()),
+                live_photo: false,
+                video: None,
+            };
+            let Some(Media::Photo(photo)) = Media::from_raw(media.into()) else {
+                panic!()
+            };
+            photo
+        };
+        assert!(photo_access(&photo(false, None), None));
+        assert!(!photo_access(&photo(true, None), None));
+        assert!(!photo_access(&photo(true, None), Some(-8)));
+        assert!(photo_access(&photo(true, None), Some(-7)));
+        assert!(!photo_access(&photo(true, Some(5)), Some(-7)));
+    }
+
+    #[test]
+    fn treats_an_empty_pin_as_missing_without_hiding_other_rpc_errors() {
+        let rpc = |name: &str| {
+            InvocationError::Rpc(grammers_mtsender::RpcError::from(tl::types::RpcError {
+                error_code: 400,
+                error_message: name.to_owned(),
+            }))
+        };
+        assert!(missing_pin(&rpc("MESSAGE_IDS_EMPTY")));
+        assert!(missing_pin(&rpc("PINNED_MESSAGE_ID_INVALID")));
+        assert!(!missing_pin(&rpc("CHANNEL_PRIVATE")));
+    }
+
+    #[test]
+    fn raw_read_typing_and_folder_updates_use_their_dialog_peer() {
+        let user = PeerId::user(7).unwrap();
+        let group = PeerId::chat(42).unwrap();
+        let raw_user = tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 });
+        let typing = tl::enums::Update::ChatUserTyping(tl::types::UpdateChatUserTyping {
+            chat_id: 42,
+            from_id: raw_user.clone(),
+            action: tl::enums::SendMessageAction::SendMessageTypingAction,
+        });
+        assert!(
+            matches!(convert_raw_update(typing), Some(TelegramEvent::Typing {
+            channel, user: author, active: true,
+        }) if channel == peer_id(group) && author == peer_id(user))
+        );
+        let read = tl::enums::Update::ReadHistoryOutbox(tl::types::UpdateReadHistoryOutbox {
+            peer: raw_user.clone(),
+            max_id: 10,
+            pts: 1,
+            pts_count: 1,
+        });
+        assert!(
+            matches!(convert_raw_update(read), Some(TelegramEvent::DialogStateChanged(changes))
+            if changes == [(peer_id(user), DialogChange::Outbox(10))])
+        );
+        let archive = tl::enums::Update::FolderPeers(tl::types::UpdateFolderPeers {
+            folder_peers: vec![tl::enums::FolderPeer::Peer(tl::types::FolderPeer {
+                peer: raw_user,
+                folder_id: 1,
+            })],
+            pts: 2,
+            pts_count: 1,
+        });
+        assert!(
+            matches!(convert_raw_update(archive), Some(TelegramEvent::DialogStateChanged(changes))
+            if changes == [(peer_id(user), DialogChange::Folder(1))])
+        );
+        let status = tl::enums::Update::UserStatus(tl::types::UpdateUserStatus {
+            user_id: 7,
+            status: tl::enums::UserStatus::Online(tl::types::UserStatusOnline { expires: 100 }),
+        });
+        assert!(
+            matches!(convert_raw_update(status), Some(TelegramEvent::UserStatus(id, UserPresence::OnlineUntil(100)))
+            if id == peer_id(user))
+        );
+    }
+
+    #[test]
+    fn persists_dialog_state_and_does_not_move_read_receipts_backwards() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("telegram.session");
+        let peer = PeerId::user(42).unwrap();
+        let mut state = DialogState::default();
+        state.apply(DialogChange::Outbox(50));
+        state.apply(DialogChange::Outbox(45));
+        state.apply(DialogChange::Folder(1));
+        state.apply(DialogChange::MuteUntil(500));
+        let session = FileSession::open(path.clone()).unwrap();
+        session
+            .replace_dialog_states(HashMap::from([(peer, state)]))
+            .unwrap();
+        drop(session);
+        let session = FileSession::open(path).unwrap();
+        let saved = session.dialog_states().unwrap()[&peer];
+        assert_eq!(saved.read_outbox_max_id, 50);
+        assert!(saved.archived() && saved.muted(400));
+        assert!(!saved.muted(500));
+        session.clear_account().unwrap();
+        assert!(session.dialog_states().unwrap().is_empty());
+    }
+
+    #[test]
+    fn raw_reaction_update_keeps_unicode_counts_and_chooses_by_order_flag() {
+        let count = |reaction, chosen_order, count| {
+            tl::enums::ReactionCount::Count(tl::types::ReactionCount {
+                reaction,
+                count,
+                chosen_order,
+            })
+        };
+        let peer = PeerId::channel(42).unwrap();
+        let update = tl::enums::Update::MessageReactions(tl::types::UpdateMessageReactions {
+            peer: tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 42 }),
+            msg_id: 7,
+            top_msg_id: None,
+            saved_peer_id: None,
+            reactions: tl::enums::MessageReactions::Reactions(tl::types::MessageReactions {
+                min: true,
+                can_see_list: false,
+                reactions_as_tags: false,
+                results: vec![
+                    count(
+                        tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
+                            emoticon: "👍".into(),
+                        }),
+                        Some(0),
+                        3,
+                    ),
+                    count(tl::enums::Reaction::Paid, None, 10),
+                    count(
+                        tl::enums::Reaction::CustomEmoji(tl::types::ReactionCustomEmoji {
+                            document_id: 10,
+                        }),
+                        Some(1),
+                        2,
+                    ),
+                ],
+                recent_reactions: None,
+                top_reactors: None,
+            }),
+        });
+        let Some(TelegramEvent::ReactionsChanged {
+            channel,
+            message,
+            reactions,
+            partial,
+        }) = convert_raw_update(update)
+        else {
+            panic!("reaction update")
+        };
+        assert_eq!(channel, peer_id(peer));
+        assert_eq!(message, message_id(Some(peer), 7));
+        assert!(partial);
+        assert_eq!(
+            reactions,
+            [MessageReaction {
+                emoji: "👍".into(),
+                chosen: true,
+                count: 3
+            }]
+        );
+    }
+
+    #[test]
+    fn raw_pin_and_unpin_updates_identify_the_chat() {
+        let group = convert_raw_update(tl::enums::Update::PinnedMessages(
+            tl::types::UpdatePinnedMessages {
+                pinned: true,
+                peer: tl::enums::Peer::Chat(tl::types::PeerChat { chat_id: 42 }),
+                messages: vec![7],
+                pts: 1,
+                pts_count: 1,
+            },
+        ));
+        let channel = convert_raw_update(tl::enums::Update::PinnedChannelMessages(
+            tl::types::UpdatePinnedChannelMessages {
+                pinned: false,
+                channel_id: 42,
+                messages: vec![7],
+                pts: 2,
+                pts_count: 1,
+            },
+        ));
+        assert!(
+            matches!(group, Some(TelegramEvent::PinnedChanged(id)) if id == peer_id(PeerId::chat(42).unwrap()))
+        );
+        assert!(
+            matches!(channel, Some(TelegramEvent::PinnedChanged(id)) if id == peer_id(PeerId::channel(42).unwrap()))
+        );
+    }
+}

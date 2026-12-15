@@ -1,0 +1,716 @@
+use std::{
+    fs,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, SyncSender},
+    thread::JoinHandle,
+};
+
+use makepad_widgets::ToUISender;
+#[cfg(feature = "telegram")]
+use prism_core::model::MessageReaction;
+#[cfg(any(feature = "discord-login", feature = "telegram"))]
+use prism_core::model::UnifiedUser;
+use prism_core::{
+    events::{EventBus, PrismEvent},
+    model::{ChatMessage, EntityId, ReadState, StateSnapshot},
+    storage::{MessageHit, StorageEngine},
+};
+use prism_discord::local::LocalSession;
+
+#[cfg(feature = "discord-login")]
+mod network;
+#[cfg(feature = "telegram")]
+mod telegram;
+#[cfg(feature = "telegram")]
+pub(super) use telegram::{
+    LoginCommand as TelegramCommand, LoginStep as TelegramStep, LoginUpdate as TelegramLogin,
+};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Service {
+    #[default]
+    Discord,
+    #[cfg(feature = "telegram")]
+    Telegram,
+}
+
+impl Service {
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+type ChatResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[cfg(feature = "telegram")]
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct MediaDraft {
+    pub extra: Vec<(prism_telegram::MediaSource, String)>,
+    pub size_bytes: u64,
+    pub source: prism_telegram::MediaSource,
+    pub filename: String,
+    pub as_photo: bool,
+    pub can_send_as_photo: bool,
+}
+
+pub enum Request {
+    SetModule(Service, bool),
+    Cache(bool),
+    #[cfg(feature = "telegram")]
+    Select(Service),
+    #[cfg(feature = "telegram")]
+    Telegram(TelegramCommand),
+    #[cfg(feature = "telegram")]
+    EditText(EntityId, EntityId),
+    #[cfg(feature = "telegram")]
+    DialogPhoto(u64, EntityId),
+    #[cfg(feature = "telegram")]
+    Translate(u64, EntityId, EntityId),
+    #[cfg(feature = "telegram")]
+    ReplyOriginal(u64, EntityId, EntityId, EntityId),
+    #[cfg(feature = "telegram")]
+    PostPreview(u64, EntityId, EntityId, Option<i64>, Option<i64>),
+    #[cfg(feature = "telegram")]
+    SavedGifs(u64),
+    #[cfg(feature = "telegram")]
+    StickerPacks(u64),
+    #[cfg(feature = "telegram")]
+    PackStickers(u64, String),
+    #[cfg(feature = "telegram")]
+    PackPreview(u64, prism_telegram::PackSticker),
+    #[cfg(feature = "telegram")]
+    SendSticker(ChatMessage, prism_telegram::PackSticker),
+    #[cfg(feature = "telegram")]
+    Schedule(ChatMessage, Option<MediaDraft>, i64),
+    #[cfg(feature = "telegram")]
+    Quiet(ChatMessage, Option<MediaDraft>),
+    #[cfg(feature = "telegram")]
+    NextPin(EntityId, EntityId),
+    #[cfg(feature = "telegram")]
+    SendMedia(ChatMessage, MediaDraft),
+    #[cfg(feature = "telegram")]
+    FullPhoto(u64, EntityId, EntityId, Option<i64>),
+    #[cfg(all(feature = "telegram", not(target_os = "android")))]
+    DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
+    #[cfg(feature = "discord-login")]
+    Session(Option<Box<(prism_discord::DiscordClient, prism_discord::Ready)>>),
+    Open(u64, EntityId, Option<EntityId>),
+    #[cfg(feature = "telegram")]
+    OlderHistory(u64, EntityId, EntityId),
+    #[cfg(feature = "telegram")]
+    Pin {
+        channel: EntityId,
+        message: EntityId,
+        notify: bool,
+    },
+    #[cfg(feature = "telegram")]
+    Unpin {
+        channel: EntityId,
+        message: EntityId,
+    },
+    #[cfg(feature = "telegram")]
+    Forward {
+        from_channel: EntityId,
+        messages: Vec<EntityId>,
+        to_channel: EntityId,
+    },
+    #[cfg(feature = "telegram")]
+    ToggleReaction {
+        channel: EntityId,
+        message: EntityId,
+        emoji: String,
+        add: bool,
+    },
+    Search(u64, String, Option<EntityId>),
+    MessageEdits(u64, EntityId),
+    Send(ChatMessage),
+    Edit(EntityId, EntityId, String),
+    Delete(EntityId, EntityId),
+    Typing(EntityId, bool),
+    #[cfg(feature = "telegram")]
+    EditFolder(prism_telegram::FolderEdit),
+    #[cfg(feature = "telegram")]
+    SwapFolders(i32, i32),
+    #[cfg(feature = "telegram")]
+    PinDialog(EntityId, Option<i32>, bool),
+    #[cfg(feature = "telegram")]
+    DeleteDialog(EntityId),
+    #[cfg(feature = "telegram")]
+    UnpinAll(EntityId),
+    #[cfg(feature = "telegram")]
+    ClearMentions(EntityId),
+    #[cfg(feature = "telegram")]
+    MuteChat(EntityId, bool),
+    #[cfg(feature = "telegram")]
+    ArchiveChat(EntityId, bool),
+}
+
+pub enum Response {
+    Cache(ChatResult<u64>),
+    ModuleStatus(String),
+    Ready(Box<StateSnapshot>),
+    Opened(
+        u64,
+        Option<EntityId>,
+        ChatResult<(Vec<ChatMessage>, ReadState)>,
+    ),
+    #[cfg(feature = "telegram")]
+    HistorySynced(u64),
+    #[cfg(feature = "telegram")]
+    OlderHistory(u64, EntityId, ChatResult<(Vec<ChatMessage>, bool)>),
+    #[cfg(feature = "telegram")]
+    Pinned(u64, EntityId, Option<ChatMessage>),
+    #[cfg(feature = "telegram")]
+    ReactionsChanged(EntityId, EntityId, Vec<MessageReaction>),
+    #[cfg(feature = "telegram")]
+    ReactionToggled(EntityId, EntityId, ChatResult<Vec<MessageReaction>>),
+    Search(u64, ChatResult<Vec<MessageHit>>),
+    MessageEdits(u64, ChatResult<Vec<(i64, String)>>),
+    Saved(EntityId, EntityId, ChatResult<Option<ChatMessage>>),
+    Typing(EntityId, EntityId, bool),
+    Status(String),
+    #[cfg(any(feature = "discord-login", feature = "telegram"))]
+    Users(Vec<UnifiedUser>),
+    #[cfg(feature = "telegram")]
+    Telegram(Box<Response>),
+    #[cfg(feature = "telegram")]
+    TelegramLogin(TelegramLogin),
+    #[cfg(feature = "telegram")]
+    EditText(EntityId, EntityId, ChatResult<String>),
+    #[cfg(feature = "telegram")]
+    DialogRemoved(EntityId),
+    #[cfg(feature = "telegram")]
+    Read(ReadState),
+    #[cfg(feature = "telegram")]
+    DialogPhoto(
+        u64,
+        EntityId,
+        Option<makepad_widgets::image_cache::ImageBuffer>,
+    ),
+    #[cfg(feature = "telegram")]
+    Translation(u64, ChatResult<String>),
+    #[cfg(feature = "telegram")]
+    ReplyOriginal(u64, EntityId, Option<prism_core::model::UnifiedMessage>),
+    #[cfg(feature = "telegram")]
+    PostPreview(u64, EntityId, Option<i64>, Option<DecodedPostPreview>),
+    #[cfg(feature = "telegram")]
+    FullPhoto(u64, ChatResult<makepad_widgets::image_cache::ImageBuffer>),
+    #[cfg(feature = "telegram")]
+    StickerPacks(u64, ChatResult<Vec<prism_telegram::StickerPack>>),
+    #[cfg(feature = "telegram")]
+    PackStickers(u64, ChatResult<Vec<prism_telegram::PackSticker>>),
+    #[cfg(feature = "telegram")]
+    PackPreview(u64, i64, Option<makepad_widgets::image_cache::ImageBuffer>),
+    #[cfg(feature = "telegram")]
+    TelegramMediaReset,
+    #[cfg(all(feature = "telegram", not(target_os = "android")))]
+    FileSaved(EntityId, ChatResult<PathBuf>),
+    #[cfg(feature = "telegram")]
+    DialogPreview(EntityId, Option<prism_core::model::UnifiedMessage>),
+    #[cfg(feature = "telegram")]
+    Dialogs(Box<StateSnapshot>),
+    #[cfg(feature = "telegram")]
+    DialogFilters(
+        Vec<prism_telegram::DialogFolder>,
+        std::collections::HashSet<EntityId>,
+    ),
+    #[cfg(feature = "telegram")]
+    TelegramDialogStates(
+        std::collections::HashMap<EntityId, prism_telegram::DialogState>,
+        std::collections::HashMap<EntityId, prism_telegram::UserPresence>,
+    ),
+    #[cfg(feature = "telegram")]
+    TelegramDialogChanged(EntityId, prism_telegram::DialogState),
+    #[cfg(feature = "telegram")]
+    TelegramPresence(EntityId, prism_telegram::UserPresence),
+}
+
+#[cfg(feature = "telegram")]
+pub(super) struct DecodedPostPreview {
+    pub image: Option<makepad_widgets::image_cache::ImageBuffer>,
+    pub link: Option<prism_telegram::LinkPreview>,
+}
+
+pub(super) fn modules(profile: &Path) -> [bool; 2] {
+    let disabled = fs::read_to_string(profile.join("disabled-modules")).unwrap_or_default();
+    ["discord", "telegram"].map(|name| !disabled.lines().any(|line| line == name))
+}
+
+pub fn start(output: ToUISender<Response>, enabled: [bool; 2]) -> SyncSender<Request> {
+    start_worker(output, profile(), enabled).0
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview"))]
+pub(super) fn start_at(
+    output: ToUISender<Response>,
+    profile: PathBuf,
+) -> (SyncSender<Request>, JoinHandle<()>) {
+    start_worker(output, profile, [true; 2])
+}
+
+fn start_worker(
+    output: ToUISender<Response>,
+    profile: PathBuf,
+    mut enabled: [bool; 2],
+) -> (SyncSender<Request>, JoinHandle<()>) {
+    let (send, recv) = mpsc::sync_channel(32);
+    let worker = std::thread::spawn(move || {
+        let bus = EventBus::new(NonZeroUsize::new(32).unwrap());
+        let mut events = bus.subscribe();
+        let open_local = || match LocalSession::open(&profile, seed(), bus.clone()) {
+            Ok(session) => Some(session),
+            Err(error) => {
+                let _ = output.send(Response::Status(error.to_string()));
+                None
+            }
+        };
+        let mut local = enabled[0].then(open_local).flatten();
+        if let Some(local) = &local {
+            let _ = output.send(Response::Ready(Box::new(local.state().clone())));
+        }
+        let mut last_warning = None;
+        #[cfg(feature = "discord-login")]
+        let mut live: Option<network::Live> = None;
+        #[cfg(feature = "telegram")]
+        let mut active = Service::Discord;
+        #[cfg(feature = "telegram")]
+        let mut tg =
+            (enabled[1] && profile.join("telegram/telegram.session").is_file()).then(|| {
+                let worker = telegram::start(profile.join("telegram"), output.clone());
+                worker.send(telegram::Command::WarmUp);
+                worker
+            });
+        loop {
+            #[cfg(feature = "discord-login")]
+            let request = if let Some(live) = &mut live {
+                live.drain(&output);
+                match recv.recv_timeout(std::time::Duration::from_millis(20)) {
+                    Ok(request) => request,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else if let Ok(request) = recv.recv() {
+                request
+            } else {
+                break;
+            };
+            #[cfg(not(feature = "discord-login"))]
+            let Ok(request) = recv.recv() else { break };
+
+            let request = match request {
+                Request::Cache(clear) => {
+                    let _ = output.send(Response::Cache(disk_cache(&profile, clear)));
+                    continue;
+                }
+                Request::SetModule(service, on) => {
+                    enabled[service.index()] = on;
+                    let disabled: String = ["discord", "telegram"]
+                        .into_iter()
+                        .zip(enabled)
+                        .filter(|(_, on)| !on)
+                        .map(|(name, _)| format!("{name}\n"))
+                        .collect();
+                    let temporary = profile.join("disabled-modules.tmp");
+                    if let Err(error) = fs::create_dir_all(&profile)
+                        .and_then(|()| fs::write(&temporary, disabled))
+                        .and_then(|()| fs::rename(&temporary, profile.join("disabled-modules")))
+                    {
+                        let _ = output.send(Response::ModuleStatus(format!(
+                            "Не удалось сохранить настройки модулей: {error}"
+                        )));
+                    }
+                    match service {
+                        Service::Discord => {
+                            if !on {
+                                local = None;
+                                #[cfg(feature = "discord-login")]
+                                {
+                                    live = None;
+                                }
+                            } else if local.is_none() {
+                                local = open_local();
+                                if let Some(local) = &local {
+                                    let _ = output
+                                        .send(Response::Ready(Box::new(local.state().clone())));
+                                }
+                            }
+                        }
+                        #[cfg(feature = "telegram")]
+                        Service::Telegram if !on => {
+                            if let Some(worker) = tg.take() {
+                                worker.shutdown();
+                            }
+                        }
+                        #[cfg(feature = "telegram")]
+                        Service::Telegram => {}
+                    }
+                    continue;
+                }
+                request => request,
+            };
+            #[cfg(feature = "telegram")]
+            let request = match request {
+                Request::Select(Service::Telegram) if enabled[1] => {
+                    active = Service::Telegram;
+                    if tg.as_ref().is_some_and(telegram::Worker::is_closed) {
+                        tg = None;
+                    }
+                    tg.get_or_insert_with(|| {
+                        telegram::start(profile.join("telegram"), output.clone())
+                    })
+                    .send(telegram::Command::Activate);
+                    continue;
+                }
+                Request::Select(Service::Discord) if enabled[0] => {
+                    active = Service::Discord;
+                    if let Some(worker) = &tg {
+                        worker.send(telegram::Command::Deactivate);
+                    }
+                    let Some(local) = &local else { continue };
+                    #[cfg(feature = "discord-login")]
+                    let snapshot = live
+                        .as_ref()
+                        .map_or_else(|| local.state(), |live| live.cache.state());
+                    #[cfg(not(feature = "discord-login"))]
+                    let snapshot = local.state();
+                    if output
+                        .send(Response::Ready(Box::new(snapshot.clone())))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                Request::Select(_) => continue,
+                Request::Telegram(command) if active == Service::Telegram && enabled[1] => {
+                    if tg.as_ref().is_some_and(telegram::Worker::is_closed) {
+                        tg = Some(telegram::start(profile.join("telegram"), output.clone()));
+                    }
+                    if let Some(worker) = &tg {
+                        worker.send(telegram::Command::Login(command));
+                    }
+                    continue;
+                }
+                Request::Telegram(_) => continue,
+                #[cfg(not(target_os = "android"))]
+                Request::DownloadFile(..) if active != Service::Telegram => continue,
+                Request::DialogPhoto(..)
+                | Request::Translate(..)
+                | Request::ReplyOriginal(..)
+                | Request::PostPreview(..)
+                | Request::OlderHistory(..)
+                | Request::Pin { .. }
+                | Request::Unpin { .. }
+                | Request::Forward { .. }
+                | Request::ToggleReaction { .. }
+                | Request::SavedGifs(..)
+                | Request::StickerPacks(..)
+                | Request::PackStickers(..)
+                | Request::PackPreview(..)
+                | Request::SendSticker(..)
+                | Request::Quiet(..)
+                | Request::NextPin(..)
+                | Request::SendMedia(..)
+                | Request::FullPhoto(..)
+                | Request::MuteChat(..)
+                | Request::ClearMentions(..)
+                | Request::UnpinAll(..)
+                | Request::DeleteDialog(..)
+                | Request::PinDialog(..)
+                | Request::SwapFolders(..)
+                | Request::EditFolder(..)
+                | Request::Schedule(..)
+                | Request::ArchiveChat(..)
+                    if active != Service::Telegram =>
+                {
+                    continue;
+                }
+                request => request,
+            };
+            #[cfg(feature = "discord-login")]
+            let request = match request {
+                Request::Session(connection) => {
+                    let Some(local) = &local else { continue };
+                    live = None;
+                    last_warning = None;
+                    if let Some(connection) = connection {
+                        let (client, ready) = *connection;
+                        match network::Live::open(&profile, client, ready, bus.clone()) {
+                            Ok(connected) => live = Some(connected),
+                            Err(error) => {
+                                let _ = output.send(Response::Status(error));
+                            }
+                        }
+                    }
+                    let state = live
+                        .as_ref()
+                        .map_or_else(|| local.state(), |live| live.cache.state());
+                    if output
+                        .send(Response::Ready(Box::new(state.clone())))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                request => request,
+            };
+            #[cfg(feature = "telegram")]
+            if active == Service::Telegram {
+                if let Some(worker) = &tg {
+                    worker.send_chat(request);
+                }
+                continue;
+            }
+            let Some(local) = &mut local else { continue };
+            #[cfg(feature = "discord-login")]
+            let request = match &mut live {
+                Some(live) => {
+                    if live.request(request, &output).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                None => request,
+            };
+            let response = match request {
+                Request::SetModule(..) | Request::Cache(_) => unreachable!(),
+                #[cfg(feature = "discord-login")]
+                Request::Session(_) => unreachable!(),
+                #[cfg(all(feature = "telegram", not(target_os = "android")))]
+                Request::DownloadFile(..) => unreachable!(),
+                #[cfg(feature = "telegram")]
+                Request::Select(_)
+                | Request::Telegram(_)
+                | Request::EditText(..)
+                | Request::DialogPhoto(..)
+                | Request::Translate(..)
+                | Request::ReplyOriginal(..)
+                | Request::PostPreview(..)
+                | Request::OlderHistory(..)
+                | Request::Pin { .. }
+                | Request::Unpin { .. }
+                | Request::Forward { .. }
+                | Request::ToggleReaction { .. }
+                | Request::SavedGifs(..)
+                | Request::StickerPacks(..)
+                | Request::PackStickers(..)
+                | Request::PackPreview(..)
+                | Request::SendSticker(..)
+                | Request::Quiet(..)
+                | Request::NextPin(..)
+                | Request::SendMedia(..)
+                | Request::FullPhoto(..)
+                | Request::MuteChat(..)
+                | Request::ClearMentions(..)
+                | Request::UnpinAll(..)
+                | Request::DeleteDialog(..)
+                | Request::PinDialog(..)
+                | Request::SwapFolders(..)
+                | Request::EditFolder(..)
+                | Request::Schedule(..)
+                | Request::ArchiveChat(..) => unreachable!(),
+                Request::Open(revision, channel, anchor) => {
+                    let result = local
+                        .open_channel(&channel, anchor.as_ref())
+                        .map_err(Into::into);
+                    Some(Response::Opened(revision, anchor, result))
+                }
+                Request::Search(revision, query, scope) => {
+                    debug_assert!(scope.is_none(), "scoped search belongs to Telegram");
+                    Some(Response::Search(
+                        revision,
+                        local.search(&query).map_err(Into::into),
+                    ))
+                }
+                Request::MessageEdits(revision, id) => Some(Response::MessageEdits(
+                    revision,
+                    local.message_edits(&id).map_err(Into::into),
+                )),
+                Request::Send(row) => {
+                    let (id, channel) = (row.message.id.clone(), row.message.channel.clone());
+                    Some(Response::Saved(
+                        id,
+                        channel,
+                        local.send(row).map(Some).map_err(Into::into),
+                    ))
+                }
+                Request::Edit(id, channel, body) => {
+                    let result = local.edit(&id, &body).map(Some).map_err(Into::into);
+                    Some(Response::Saved(id, channel, result))
+                }
+                Request::Delete(id, channel) => {
+                    let result = local.delete(&id).map(|()| None).map_err(Into::into);
+                    Some(Response::Saved(id, channel, result))
+                }
+                Request::Typing(channel, active) => {
+                    local.typing(channel, active);
+                    None
+                }
+            };
+            if response.is_some_and(|response| output.send(response).is_err()) {
+                break;
+            }
+            while let Ok(event) = events.try_recv() {
+                if let PrismEvent::Typing {
+                    channel,
+                    user,
+                    active,
+                } = event
+                    && output
+                        .send(Response::Typing(channel, user, active))
+                        .is_err()
+                {
+                    return;
+                }
+            }
+            if last_warning != local.cache_warning {
+                last_warning = local.cache_warning.clone();
+                if let Some(warning) = &last_warning {
+                    let _ = output.send(Response::Status(warning.clone()));
+                }
+            }
+        }
+    });
+    (send, worker)
+}
+
+pub(super) fn profile() -> PathBuf {
+    if let Some(directory) = std::env::var_os("PRISM_PROFILE_DIR") {
+        return directory.into();
+    }
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_DATA_HOME"));
+    base.map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("Prism")
+        .join("local-chat")
+}
+
+fn disk_cache(profile: &Path, clear: bool) -> ChatResult<u64> {
+    let mut directories = Vec::new();
+    let mut accounts = vec![profile.join("accounts"), profile.join("telegram/accounts")];
+    while let Some(directory) = accounts.pop() {
+        if directory.join("messages.sqlite3").is_file() {
+            directories.push(directory);
+            continue;
+        }
+        for entry in read_cache_dir(&directory)?.into_iter().flatten() {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                accounts.push(entry.path());
+            }
+        }
+    }
+    let mut size = 0;
+    for directory in &directories {
+        if clear {
+            StorageEngine::open(directory, 64 * 1024 * 1024)?.clear_remote_cache()?;
+        }
+        for name in [
+            "state.rkyv",
+            "messages.sqlite3",
+            "messages.sqlite3-wal",
+            "messages.sqlite3-shm",
+        ] {
+            if let Ok(metadata) = fs::metadata(directory.join(name)) {
+                size += metadata.len();
+            }
+        }
+    }
+    for directory in directories.iter().map(PathBuf::as_path).chain([profile]) {
+        for entry in read_cache_dir(&directory.join("media"))?
+            .into_iter()
+            .flatten()
+        {
+            let entry = entry?;
+            let filename = entry.file_name();
+            let Some(key) = filename
+                .to_str()
+                .and_then(|name| name.strip_suffix(".media"))
+            else {
+                continue;
+            };
+            if entry.file_type()?.is_file()
+                && key.len() == 32
+                && key.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                if clear {
+                    match fs::remove_file(entry.path()) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                } else if let Ok(metadata) = entry.metadata() {
+                    size += metadata.len();
+                }
+            }
+        }
+    }
+    Ok(size)
+}
+
+fn read_cache_dir(directory: &Path) -> std::io::Result<Option<fs::ReadDir>> {
+    match fs::read_dir(directory) {
+        Ok(entries) => Ok(Some(entries)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn seed() -> StateSnapshot {
+    #[cfg(feature = "fixture-preview")]
+    {
+        let bytes = include_bytes!("../../../services/prism-discord/tests/sample_ready.json");
+        let prism_discord::GatewayEvent::Ready { data, .. } =
+            prism_discord::decode_gateway(bytes).expect("valid Discord preview fixture")
+        else {
+            panic!("expected Discord READY fixture");
+        };
+        data.to_snapshot()
+    }
+    #[cfg(not(feature = "fixture-preview"))]
+    {
+        use prism_core::model::{ServiceId, UnifiedUser};
+        StateSnapshot {
+            users: vec![UnifiedUser {
+                id: EntityId {
+                    service: ServiceId("discord".into()),
+                    remote: "local".into(),
+                },
+                display_name: "Local".into(),
+                avatar_url: None,
+            }],
+            ..StateSnapshot::default()
+        }
+    }
+}
+
+#[cfg(all(test, feature = "fixture-preview"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_disk_cache_preserves_local_messages_and_session_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path();
+        let mut local = StorageEngine::open(profile, 1024).unwrap();
+        let remote_path = profile.join("accounts/endpoint/123");
+        let mut remote = StorageEngine::open(&remote_path, 1024).unwrap();
+        let message = seed().recent_messages.remove(0);
+        for store in [&mut local, &mut remote] {
+            store.upsert_message(&message).unwrap();
+            store.media().put(1, b"download").unwrap();
+        }
+        let session_path = profile.join("telegram/telegram.session");
+        fs::create_dir_all(session_path.parent().unwrap()).unwrap();
+        fs::write(&session_path, b"session data").unwrap();
+        let before = disk_cache(profile, false).unwrap();
+        let after = disk_cache(profile, true).unwrap();
+        assert!(after < before);
+        assert!(remote.chat_message(&message.id).unwrap().is_none());
+        assert!(local.chat_message(&message.id).unwrap().is_some());
+        assert!(local.media().get(1).unwrap().is_none());
+        assert!(remote.media().get(1).unwrap().is_none());
+        assert_eq!(fs::read(session_path).unwrap(), b"session data");
+    }
+}

@@ -1,0 +1,217 @@
+# AGENTS.md — Руководство по проекту Prism
+
+Этот файл описывает устройство репозитория **Prism**, ключевые архитектурные правила, команды сборки и проверки, а также работу с директорией `sources/`, где лежат эталонные исходники других клиентов.
+
+---
+
+## 1. Что такое Prism
+
+**Prism** — нативный кроссплатформенный клиент на Rust (UI на **Makepad**), объединяющий несколько сервисов в одном приложении.
+На текущем этапе реализованы база ядра, локальное хранилище и два мессенджера:
+- **Telegram** (личный клиент на базе `grammers` 0.12: вход с 2FA, диалоги, папки/фильтры, фото/документы/Lightbox, ответы, правка/удаление, анти-удаление, реакции, закреплённые сообщения, статусы прочтения и набора, Избранное/Архив).
+- **Discord** (клиент личного аккаунта: локальная модель `READY`, REST/Gateway транспорт на `wreq` + `sonic-rs`, нативный экран входа, `mock_discord`, Keyring; доработка дерева каналов, прав, медиа и голоса идёт по `DISCORD_CHECKLIST.md`).
+
+Общий мастер-план развития (включая будущие этапы: Floating Island / оверлей Windows, изолированные профили с анти-докс фильтром, `prism-audio` + Galaxy Buds 3 FE + YouTube, сырые логи + Whisper + MCP, P2P-синк на `iroh + loro`, WASM-плагины и Android) зафиксирован в `PLAN.txt`.
+
+---
+
+## 2. Структура репозитория
+
+```text
+prism/
+├── Cargo.toml                  # Workspace (edition 2024, rust-version 1.98, resolver 3)
+├── Cargo.lock
+├── README.md                   # Документация по архитектуре, TLS и запуску
+├── PLAN.txt                    # Мастер-план по этапам (от базового ядра до плагинов и мобайла)
+├── DISCORD_CHECKLIST.md        # Детальный чеклист по Discord-клиенту
+├── TELEGRAM_METHODS.txt        # Сводка методов grammers 0.12 / Telegram API layer 233
+├── .env.example                # Шаблон переменных окружения (loopback Discord, TG API ID/HASH)
+├── crates/
+│   ├── prism-core/             # Общие модели, ServiceAdapter, EventBus, StorageEngine, Markdown
+│   └── prism-ui/               # Нативный UI на Makepad (окна, шейдеры, чаты, вход, воркеры)
+├── services/
+│   ├── prism-discord/          # Адаптер Discord: REST, Gateway, auth/login, payload, keyring
+│   └── prism-telegram/         # Адаптер Telegram на grammers 0.12
+├── scripts/
+│   └── check-tls-deps.ps1      # Проверка Cargo.lock: только BoringSSL (btls-sys), без openssl-sys
+└── sources/                    # Справочные исходники других клиентов (НЕ часть сборки Prism!)
+    ├── icons/                  # Lucide и Simple Icons, локальные SVG для интерфейса
+    ├── Serein-main/            # Rust-клиент Discord (egui/wgpu)
+    ├── td-master/              # TDLib (C++ библиотека Telegram + TL-схемы)
+    └── tdesktop-dev/           # Telegram Desktop (C++ / Qt)
+```
+
+### Основные крейты Prism
+
+1. **`crates/prism-core`** (`src/lib.rs`)
+   - `model.rs` — унифицированные модели с идентификаторами сервиса (`ServiceId`, `EntityId`, `UnifiedUser`, `UnifiedGuild`, `UnifiedChannel`, `ChannelKind`, `GuildFolder`, `UnifiedMessage`, `StateSnapshot`, `ReadState`, `PresenceStatus`, `RelationshipKind`, `UnifiedAudioTrack`, реакции и др.).
+   - `adapter.rs` — объектобезопасный асинхронный трейт `ServiceAdapter` (`connect`, `disconnect`, `synchronize`, `execute(ServiceAction)`) и `ToolDescriptor` (задел под подтверждаемые действия через MCP).
+   - `events.rs` — `EventBus` на ограниченном `tokio::sync::broadcast` (`PrismEvent`, `ConnectionState`).
+   - `extensions.rs` — трейты-заглушки для будущих модулей без затягивания их зависимостей в ядро: `AudioEngine`, `McpRegistry`, `SyncEngine`, `PluginHost`.
+   - `markdown.rs` — общий разбор Markdown (`pulldown-cmark`).
+   - `storage.rs` + `storage/` (`chat.rs`, `chat.sql`, `anti_delete.sql`, `reactions.sql`, `client_state.rs`, `client_state.sql`, `media.rs`, `schema.sql`) — `StorageEngine` и `MediaCache`.
+
+2. **`crates/prism-ui`** (`src/lib.rs`, `src/main.rs`)
+   - UI на `makepad-widgets 2.0.0 (Git, rev в Cargo.toml)`, `PortalList` для виртуализированных списков. **Вся разметка `script_mod!`, GPU-шейдеры (`PrismMaterial`) и шаблоны виджетов лежат в `src/lib.rs`**, а логика экрана чата — в `chat_ui.rs`.
+   - `chat_ui.rs`, `telegram_ui.rs`, `telegram_media.rs`, `login_ui.rs` — экраны и виджеты чатов, медиа/Lightbox и входа.
+     - **Важно про вставку картинок на Windows (`telegram_media.rs` / `chat_ui.rs`):** в `telegram_media::windows_paste` используется Win32-хук `WH_GETMESSAGE`, который устанавливается в `run()` в потоке Win32 до запуска Makepad 2 и для вставки изображения подменяет `Ctrl+V` на `VK_F12` через защёлку `IMAGE_PASTE` (`take_image_paste()`). Не удаляй обработку `KeyCode::F12` в `chat_ui.rs` как «лишнюю».
+   - `chat_worker.rs` + `chat_worker/{network.rs, telegram.rs}`, `login_worker.rs` — фоновые Tokio-воркеры; обновление UI идёт через `ToUISender<Response>` + `SignalToUI`.
+   - Фичи в `crates/prism-ui/Cargo.toml`:
+     - `default = ["fixture-preview", "telegram"]` — собирается без BoringSSL (используется и для Android-библиотеки).
+     - `fixture-preview` — предпросмотр на данных `services/prism-discord/tests/sample_ready.json`.
+     - `telegram` — интеграция с `prism-telegram`, декодирование картинок (`image`), буфер обмена (`arboard`) и диалог файлов (`rfd`) на десктопе.
+     - `discord-login` — включает нативный экран входа Discord (`prism-discord/transport` + BoringSSL) и модули `chat_worker/network.rs` и `login_worker.rs` (`network`).
+
+3. **`services/prism-discord`**
+   - `device.rs` — хранение cookies устройства в памяти между входом и REST-запросами.
+   - `fingerprint.rs` — свойства клиента для REST и Gateway.
+   - `auth.rs` — чистая (несетевая) логика разбора/валидации входа (с правилами из `Serein`).
+   - `login.rs` — сетевой логин, MFA, проверка сессии (`verify_session`, `/users/@me` + READY).
+   - `rest.rs` — REST-клиент на `wreq` с глобальным и по-маршрутным rate limiter (`X-RateLimit-*`, 429 backoff).
+   - `gateway.rs` — WebSocket Gateway (`Identify`, `Heartbeat`/ACK, `zlib-stream`, `Resume`).
+   - `payload.rs` — разбор JSON (`READY`, каналы, гильдии, сообщения) через `sonic-rs`.
+   - `session.rs` — `TransportConfig`, `SessionKeyring` (Windows Credential Manager / Keychain / Linux keyring) и `zeroize`.
+   - `local.rs` — локальные вспомогательные структуры.
+   - `examples/` — `mock_discord.rs` (локальный стенд на одном порту `127.0.0.1:19090`: сервер делает `socket.peek` и сам роутит REST `/api/v10/` и WebSocket `GET /gateway`, отдельного порта 19091 нет) и `session_keyring.rs`.
+   - `tests/` — `fixture.rs`, `login.rs`, `loopback.rs`, `session_config.rs`, `sample_ready.json`.
+   - Фича `transport` (по умолчанию включена в крейте, но выключена в зависимости `prism-ui` без `discord-login`) подключает `wreq`, `keyring`, `dotenvy`, `tokio`.
+
+4. **`services/prism-telegram`**
+   - Обёртка над `grammers-client` / `grammers-mtsender` / `grammers-session` (`0.12`).
+   - `config.rs` — загрузка `PRISM_TG_API_ID` / `PRISM_TG_API_HASH`.
+   - `session.rs`, `file_session.rs` — `TelegramSession`, шаги авторизации (`LoginState`), файловая сессия.
+     - **Инвариант `FileSession` (`telegram.session`):** этот JSON-файл хранит только `api_id`, `home_dc`, `dc_options`, `peers` (`access_hash`), `updates` (`UpdatesState`) и `dialog_states`, а сами сообщения и медиа лежат отдельно в `StorageEngine` (`accounts/<id>/messages.sqlite3`).
+   - `client.rs` — `TelegramClient`, `TelegramDialogs`, `TelegramMessage`, события, работа с историей, отправкой, медиа, реакциями, закрепами.
+   - `dialog_state.rs` — состояние диалогов (`DialogState`, `DialogChange`, `UserPresence`).
+   - `convert.rs`, `markdown.rs` — конвертация моделей и UTF-16 сущностей в Markdown (`entities_to_markdown`).
+     - **Инвариант ID сообщений (`convert.rs`):** для каналов формат `message:<dialog_id>:<msg_id>`, а для личек и обычных групп — `message:<msg_id>` (без peer), потому что MTProto-апдейты удаления вне каналов приходят только со списком ID без указания чата. Не «унифицируй» этот формат — иначе сломается анти-удаление в личных чатах.
+
+---
+
+## 3. Ключевые архитектурные инварианты
+
+1. **Никакой сети и SQLite в UI-потоке.**
+   Весь ввод-вывод, SQLite и сетевые вызовы выполняются в фоновых воркерах Tokio. UI общается через ограниченные очереди команд (backpressure).
+   - **Фактический транспорт в UI vs `EventBus`:** сейчас реальные воркеры (`chat_worker/telegram.rs` и `chat_worker/network.rs`) отправляют обновления в UI напрямую через `ToUISender<Response>` + `SignalToUI` в обход `EventBus`. Через `EventBus` пока работает только оффлайн-стенд `LocalSession` (и там `chat_worker.rs` читает лишь `PrismEvent::Typing`). При этом `EventBus` — целевой контракт для межсервисных событий, будущих модулей и `activity_log`; при подписке на него в случае `Lagged` нужно перезагружать свежую проекцию/страницу, а не падать.
+2. **Двухуровневое локальное хранилище (`StorageEngine`) — по одному владельцу на профиль.**
+   - **Снимок (`rkyv`)**: навигация и последние сообщения; лимит `MAX_SNAPSHOT_BYTES = 16 MiB`, версионированный заголовок (`PRISM-SNAPSHOT`), запись через временный файл с атомарной заменой, чтение без десериализации через `rkyv::access`. Секреты (токены, параметры Resume) в снимок **не** попадают.
+   - **SQLite (`rusqlite/bundled`)**: WAL-режим, `FTS5` для поиска по сообщениям, триггеры, мягкое удаление (`deleted_at` / `anti_delete.sql`), история правок и реакции.
+   - **Дисковый LRU (`MediaCache`)**: лимит по байтам и верхняя граница по количеству записей (4096).
+3. **Строго BoringSSL, никакого `openssl-sys`.**
+   Для `wreq` используется `btls-sys` (и `webpki-roots`). После любых изменений зависимостей обязательно запускай `./scripts/check-tls-deps.ps1`.
+4. **Безопасность и границы транспорта.**
+   - JSON на сетевой границе разбирается через `sonic-rs`.
+   - Пароли, токены, MFA-коды и тикеты в памяти оборачиваются/зануляются через `zeroize`, в ОС хранятся через `keyring`.
+   - По умолчанию транспорт Discord настроен на loopback (см. `.env.example`); удалённый Discord включается явно через `PRISM_ALLOW_DISCORD_REMOTE=1`.
+   - Не обходить анти-бот/CAPTCHA механизмы и не подменять TLS-отпечатки без явной задачи от пользователя.
+
+---
+
+## 4. Команды сборки, запуска и проверки (Windows / Android)
+
+```powershell
+# Обычный запуск UI (по умолчанию: fixture-preview + telegram, без BoringSSL)
+cargo run --locked -p prism-ui
+
+# Только предпросмотр фикстуры Discord
+cargo run --locked -p prism-ui --features fixture-preview
+
+# Запуск с нативным входом Discord (требует Git, CMake, NASM, libclang / LIBCLANG_PATH)
+cargo run --locked -p prism-ui --features discord-login
+
+# Запуск локального мок-сервера Discord и проверка keyring
+cargo run --locked -p prism-discord --example mock_discord
+cargo run --locked -p prism-discord --example session_keyring -- save loopback
+cargo run --locked -p prism-discord --example session_keyring -- check .env
+
+# Прогон тестов workspace (ВНИМАНИЕ: в prism-ui по умолчанию выключена фича discord-login,
+# поэтому без --all-features модули login_worker.rs (network) и chat_worker/network.rs не компилируются!)
+cargo test --locked --workspace
+
+# Полная проверка prism-ui, включая discord-login (требует CMake, NASM, libclang)
+cargo test --locked -p prism-ui --all-features
+cargo check --locked -p prism-ui --features discord-login
+
+# Проверка TLS-зависимостей (запрет openssl-sys, наличие boring-sys/btls-sys)
+./scripts/check-tls-deps.ps1
+
+# Сборка нативной библиотеки для Android ARM64 (NDK 27.1+, API 29)
+cargo rustc --locked -p prism-ui --lib --target aarch64-linux-android --crate-type cdylib
+```
+
+---
+
+## 5. Папка `sources/` — как ею пользоваться
+
+> **Правило поиска:** при поиске по коду Prism **всегда исключай `sources/`** (например, `--glob '!sources/**'` в `rg` или поиск только по `crates/`, `services/`). Папки `td-master`, `tdesktop-dev` и `Serein-main` огромны — слепой поиск по корню мгновенно забьёт контекст десятками тысяч строк чужого C++/Rust. Внутрь `sources/` заходи только точечно, как в справочник.
+
+Директория `sources/` содержит **эталонные исходники сторонних клиентов**. Они **не входят в workspace Prism** и не компилируются вместе с ним — это локальная база знаний.
+
+**Когда туда смотреть:**
+Если при разработке фичи в Prism непонятно:
+- как устроен протокол, порядок сетевых запросов, формат JSON/TL-ответов или обработка конкретных кодов ошибок;
+- как в оригинале работают сложные клиентские механизмы (расчёт `Permissions` в Discord, `ReadState`/Ack, папки серверов, Voice Gateway, `Pts`/обновления в Telegram, альбомы, цитаты/Reply, фильтры диалогов, `FileReference`, автоподгрузка истории и т.п.);
+- какие граничные случаи нужно учесть;
+
+— **иди в `sources/` и изучай, как соответствующая функция реализована там**.
+Используй `sources/` как референс по алгоритмам и протоколу, перенося логику в архитектуру Prism (`prism-core`, `prism-ui` / Makepad, `sonic-rs`, `wreq`, `grammers`). Не копируй бездумно зависимости или UI-фреймворки из `sources/` (`egui`, `Qt`, `OpenSSL` и т.п.), а при заимствовании отдельных правил из `Serein` сохраняй пометку об источнике (MIT OR Apache-2.0), как это уже сделано для `login.rs`.
+
+### Карта содержимого `sources/`
+
+#### 5.1. `sources/Serein-main/` — нативный Rust-клиент Discord (`egui` + `wgpu`)
+Самый близкий по языку и целям референс для `prism-discord` и будущих Discord-фич:
+- **`AGENTS.md` и `docs/`** — подробная документация по архитектуре и протоколу:
+  - `docs/authentication.md` — поток входа, MFA, капча, обработка 429 (на его основе уже построена часть `prism-discord/src/auth.rs` и `login.rs`).
+  - `docs/discord-compatibility.md`, `docs/architecture.md`, `docs/voice.md`, `docs/storage-policy.md`, `docs/performance.md`, `docs/threat-model.md`.
+- **`crates/discord-protocol/src/`** — структуры wire-протокола и парсинг событий/сущностей:
+  - `ready.rs`, `read_state.rs`, `guild_folders.rs`, `permissions.rs`, `messaging_permissions.rs`, `embeds.rs`, `attachments.rs`, `reactions.rs`, `pins.rs`, `polls.rs`, `threads.rs`, `thread_members.rs`, `forum.rs`, `presence.rs`, `relationships.rs`, `search.rs`, `stickers.rs`, `gifs.rs`, `typing.rs`, `notifications.rs`.
+- **`crates/discord-api/src/`** — REST-запросы к Discord:
+  - `login.rs`, `upload.rs` (и `upload/`), `channel_actions.rs`, `server_actions.rs`, `server_roles.rs`, `server_invites.rs`, `guild_folders.rs`, `group_actions.rs`, `interactions.rs`, `message_options.rs`, `profile_edit.rs`, `user_actions.rs`, `forum.rs`.
+- **`crates/discord-gateway/src/`** — WebSocket Gateway:
+  - `compression.rs`, `channel_events.rs`, `thread_events.rs`, `presence.rs`, `member_search.rs`, `remote_auth.rs` (QR-вход), `voice.rs`, `activity.rs`.
+- **`crates/discord-voice/src/`** — голосовой стек и стриминг:
+  - `transport.rs`, `crypto.rs`, `audio.rs`, `microphone.rs`, `mixer.rs`, `jitter.rs`, `capture.rs`, `screen.rs`, `video*.rs` (приём/декодирование/кодирование видео).
+- **`crates/client-core/src/`** — бизнес-логика клиента:
+  - `permissions.rs` (расчёт битовых масок прав и перезаписей), `channel_list.rs`, `guild_folders.rs`, `read_state.rs`, `replies.rs`, `forwarding.rs`, `reactions.rs`, `polls.rs`, `search.rs`, `auth.rs`, `captcha.rs`, `typing.rs`, `slowmode.rs`.
+- **`crates/deepfilternet/`** — интеграция нейросетевого шумоподавления DeepFilterNet3.
+- **`crates/local-store/`**, **`crates/session-cache/`**, **`crates/ui/`** — кэширование и UI-паттерны.
+
+#### 5.2. `sources/td-master/` — TDLib (официальная C++ библиотека Telegram)
+Лучший источник истины по **протокольной логике, синхронизации, состояниям и TL-схемам Telegram**:
+- **`td/generate/scheme/`** — полные `.tl`-схемы:
+  - `telegram_api.tl` — методы и типы MTProto API Telegram (удобно сверять вместе с `TELEGRAM_METHODS.txt` и типами в `grammers`).
+  - `mtproto_api.tl`, `td_api.tl`, `e2e_api.tl`, `secret_api.tl`.
+- **`td/telegram/`** — реализация всех доменных менеджеров (почти для каждой подсистемы есть пара `FooManager.h` / `FooManager.cpp`):
+  - Диалоги, папки и сообщения: `DialogManager.*`, `DialogFilterManager.*`, `MessagesManager.*`, `MessageQueryManager.*`, `DraftMessageManager.*`, `ForumTopicManager.*`, `SavedMessagesManager.*`.
+  - Авторизация и безопасность: `AuthManager.*`, `PasswordManager.*`, `PrivacyManager.*`, `SecretChatsManager.*`.
+  - Синхронизация и обновления: `UpdatesManager.*`, `PtsManager.h`, `StateManager.*`, `ConfigManager.*`.
+  - Медиа и файлы: `FileReferenceManager.*` (как обновлять протухшие `file_reference`), `DownloadManager.*`, `DocumentsManager.*`, `VideosManager.*`, `VoiceNotesManager.*`, `VideoNotesManager.*`, `AnimationsManager.*`, `StickersManager.*`, `WebPagesManager.*`.
+  - Прочее: `ReactionManager.*`, `PollManager.*`, `NotificationSettingsManager.*`, `OnlineManager.*`, `DialogActionManager.*` (индикаторы набора/записи), `TranscriptionManager.*`, `CallManager.*`, `GroupCallManager.*`.
+
+#### 5.3. `sources/tdesktop-dev/` — Telegram Desktop (C++ / Qt)
+Лучший источник истины по **пользовательским сценариям, UI-поведению и десктопной механике Telegram**:
+- **`Telegram/SourceFiles/AGENTS.md`** — подробный внутренний атлас (`Source atlas`) с картой всех каталогов и ответственностей `tdesktop`.
+- **`Telegram/SourceFiles/api/` и `apiwrap.cpp/.h`** — как клиент собирает и вызывает запросы к Telegram API (`api_chat_filters.*`, `api_cloud_password.*`, `api_chat_participants.*`, `api_bot.*` и др.).
+- **`Telegram/SourceFiles/data/`** — клиентские модели: `Data::Session` (`data_session.*`), пиры (`data_peer*`, `data_user*`, `data_channel*`), треды и фильтры (`data_chat_filters*`, `data_forum*`), медиа (`data_photo*`, `data_document*`, `data_web_page*`), стикеры и реакции (`stickers/`, `data_message_reaction*`).
+- **`Telegram/SourceFiles/dialogs/`** — список диалогов, поиск, архив, папки/фильтры.
+- **`Telegram/SourceFiles/history/` и `history/view/`** — рендеринг истории сообщений, пузыри, ответы/цитаты (`history_view_reply*`, `history_view_rich_quote*`), медиа внутри сообщений (`history/view/media/`), панель ввода (`history/view/controls/`), реакции (`history/view/reactions/`), верхние панели (`history_view_top_bar_widget*`, `history_view_pinned_bar*`).
+- **`Telegram/SourceFiles/media/` и `storage/`** — загрузка/выгрузка файлов, потоковое воспроизведение, кеширование медиа; также рядом в `Telegram/` лежат `lib_lottie/`, `lib_webrtc/`, `lib_ui/` (включая `lib_ui/ui/text/` для работы с текстом и `TextWithEntities`).
+- **`Telegram/SourceFiles/chat_helpers/`** — автодополнение `@`/`#`/`/`, пикеры эмодзи/стикеров/GIF, форматирование ввода.
+- **`Telegram/SourceFiles/window/`** — окна, уведомления (`notifications_*`), переключение чатов и тем (`themes/`).
+
+---
+
+#### 5.4. `sources/icons/` — локальные иконки
+
+- `lucide/<имя>.svg` — контурные иконки для действий и навигации. В соседних JSON есть метаданные, включая авторов и варианты применения.
+- `simpleicons/<имя>.svg` — логотипы сервисов и брендов, например `telegram.svg`.
+- Ищи нужный файл точечно внутри соответствующего набора. Перед использованием проверь условия лицензии и правила бренда. Переноси в ресурсы Prism только выбранные SVG, сохраняя `viewBox` и необходимые атрибуции. Сборка не должна зависеть от наличия `sources/`.
+
+---
+
+## 6. Как подходить к задачам в этом репозитории
+
+1. Перед крупной доработкой сверься с `PLAN.txt` и `DISCORD_CHECKLIST.md`, чтобы не нарушать текущий этап и архитектурные границы.
+2. Если задача касается протокола Discord/Telegram, неочевидной обработки событий или воспроизведения поведения официального/нативного клиента — сначала найди аналогичный узел в `sources/` (`Serein-main`, `td-master`, `tdesktop-dev`) и проверь детали реализации там.
+3. Пиши компактные, неблокирующие изменения: сетевую логику и парсинг держи в `services/prism-*`, общие модели/БД — в `crates/prism-core`, отображение и взаимодействие с Makepad — в `crates/prism-ui`.
+4. После изменений прогоняй `cargo test --locked --workspace` (или таргетированные тесты + проверку UI-сборки) и `./scripts/check-tls-deps.ps1`, если менялись зависимости или `Cargo.lock`.

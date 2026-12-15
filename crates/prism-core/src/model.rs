@@ -1,0 +1,200 @@
+use rkyv::{Archive, Deserialize, Serialize};
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ServiceId(pub String);
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EntityId {
+    pub service: ServiceId,
+    pub remote: String,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UnifiedUser {
+    pub id: EntityId,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UnifiedGuild {
+    pub id: EntityId,
+    pub name: String,
+    pub icon_url: Option<String>,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum ChannelKind {
+    Direct,
+    GroupDirect,
+    Text,
+    Voice,
+    Forum,
+    Announcement,
+    Category,
+    Thread,
+    Other,
+    Stage,
+    PublicThread,
+    PrivateThread,
+    AnnouncementThread,
+    Directory,
+    Media,
+    Unknown(u16),
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UnifiedChannel {
+    pub id: EntityId,
+    pub guild: Option<EntityId>,
+    pub parent: Option<EntityId>,
+    pub name: String,
+    pub kind: ChannelKind,
+    pub participants: Vec<EntityId>,
+    pub position: Option<i32>,
+    pub topic: Option<String>,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct GuildFolder {
+    pub id: EntityId,
+    pub name: Option<String>,
+    pub color_rgb: Option<u32>,
+    pub position: u32,
+    pub guilds: Vec<EntityId>,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum PresenceStatus {
+    Online,
+    Idle,
+    DoNotDisturb,
+    Offline,
+    Unknown,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum RelationshipKind {
+    Friend,
+    Blocked,
+    IncomingRequest,
+    OutgoingRequest,
+    Other,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UserRelationship {
+    pub user: EntityId,
+    pub kind: RelationshipKind,
+    pub presence: PresenceStatus,
+    pub custom_status: Option<String>,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ReadState {
+    pub channel: EntityId,
+    pub last_read_message: Option<EntityId>,
+    pub unread_count: Option<u32>,
+    pub mention_count: u32,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UnifiedAttachment {
+    pub id: EntityId,
+    pub filename: String,
+    pub url: String,
+    pub content_type: Option<String>,
+    pub size_bytes: u64,
+}
+
+/// For newer attachments, optional metadata is stored alongside the stable message schema.
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentDetails {
+    pub attachment: EntityId,
+    pub description: Option<String>,
+    pub proxy_url: Option<String>,
+    pub dimensions: Option<(u32, u32)>,
+    pub duration_ms: Option<u64>,
+    pub waveform: Option<String>,
+    pub ephemeral: bool,
+    pub flags: u64,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UnifiedMessage {
+    pub id: EntityId,
+    pub channel: EntityId,
+    pub author: EntityId,
+    pub sent_at_unix_ms: i64,
+    pub body: String,
+    pub attachments: Vec<UnifiedAttachment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub grouped_id: Option<i64>,
+    pub voice_waveform: Option<Vec<u8>>,
+    pub message: UnifiedMessage,
+    pub reply_to: Option<EntityId>,
+    pub reply_preview: Option<String>,
+    pub edited_at_ms: Option<i64>,
+    pub deleted_at_ms: Option<i64>,
+    pub has_edits: bool,
+    pub reactions: Vec<MessageReaction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MessageReaction {
+    pub emoji: String,
+    pub count: u32,
+    pub chosen: bool,
+}
+
+impl MessageReaction {
+    pub fn preserve_chosen(reactions: &mut [Self], previous: &[Self]) {
+        for reaction in reactions {
+            let emoji = reaction.emoji.trim_end_matches('\u{fe0f}');
+            reaction.chosen |= previous
+                .iter()
+                .any(|old| old.chosen && old.emoji.trim_end_matches('\u{fe0f}') == emoji);
+        }
+    }
+}
+
+impl From<UnifiedMessage> for ChatMessage {
+    fn from(message: UnifiedMessage) -> Self {
+        Self {
+            message,
+            reply_to: None,
+            grouped_id: None,
+            voice_waveform: None,
+            reply_preview: None,
+            edited_at_ms: None,
+            deleted_at_ms: None,
+            has_edits: false,
+            reactions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UnifiedAudioTrack {
+    pub id: EntityId,
+    pub title: String,
+    pub artist: String,
+    pub duration_ms: Option<u64>,
+    pub artwork_url: Option<String>,
+}
+
+/// A reconstructible startup view. Credentials and Gateway session data live elsewhere.
+#[derive(Archive, Serialize, Deserialize, Clone, Default)]
+pub struct StateSnapshot {
+    pub users: Vec<UnifiedUser>,
+    pub guilds: Vec<UnifiedGuild>,
+    pub channels: Vec<UnifiedChannel>,
+    pub guild_folders: Vec<GuildFolder>,
+    pub relationships: Vec<UserRelationship>,
+    pub read_states: Vec<ReadState>,
+    pub attachment_details: Vec<AttachmentDetails>,
+    pub recent_messages: Vec<UnifiedMessage>,
+}

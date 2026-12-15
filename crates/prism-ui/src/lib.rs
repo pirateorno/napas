@@ -1,0 +1,3102 @@
+mod chat_ui;
+mod chat_worker;
+mod login_ui;
+mod login_worker;
+#[cfg(feature = "telegram")]
+mod telegram_media;
+#[cfg(feature = "telegram")]
+mod telegram_ui;
+
+use chat_ui::ChatUi;
+use login_ui::LoginUi;
+pub use makepad_widgets;
+use makepad_widgets::*;
+use prism_core::model::MessageReaction;
+
+script_mod! {
+    use mod.prelude.widgets.*
+    use mod.widgets.*
+    use mod.widgets.ImageFit.*
+    let SmallLabel = Label{
+        padding: 0
+        draw_text +: { color: #9caac2, text_style +: { font_size: 11 } }
+    }
+
+    let StrongLabel = Label{
+        padding: 0
+        draw_text +: { color: #f2f3f5, text_style: theme.font_bold { font_size: 13 } }
+    }
+
+    let PrismMaterial = {
+        glow: fn(p, center, spread, frost) {
+            let q = (p - center) / (spread + vec2(frost, frost));
+            return exp(-dot(q, q));
+        }
+
+        grain: fn(p) {
+            let noise = (Math.random_2d(floor(p * 1.35)) - 0.5) * 0.008;
+            return vec3(noise, noise, noise);
+        }
+
+        backdrop: fn(p, frost) {
+            let graphite = mix(#101421, #090c14, smoothstep(10.0, 940.0, p.y));
+            let sapphire = PrismMaterial.glow(p, vec2(1010.0, 340.0), vec2(365.0, 270.0), frost);
+            let violet = PrismMaterial.glow(p, vec2(1110.0, 560.0), vec2(290.0, 225.0), frost);
+            let teal = PrismMaterial.glow(p, vec2(566.0, 654.0), vec2(308.0, 282.0), frost);
+
+            // A soft curved band runs behind the conversation. Frost widens the light
+            // and reduces its intensity when the same backdrop is seen through glass.
+            let fold = 475.0 + 0.57 * p.y + 92.0 * sin(p.y * 0.004 - 1.1);
+            let band = (p.x - fold) / (156.0 + frost);
+            let wave = exp(-band * band) * (1.0 - smoothstep(340.0, 1100.0, p.y));
+            let clarity = 1.0 - 0.36 * frost / (frost + 64.0);
+            let blue = mix(graphite, #293d76, sapphire * 0.52 * clarity);
+            let indigo = mix(blue, #474184, wave * 0.22 * clarity);
+            let purple = mix(indigo, #41336f, violet * 0.26 * clarity);
+            return mix(purple, #155267, teal * 0.56 * clarity);
+        }
+    }
+
+    let Surface = View{
+        show_bg: true
+        draw_bg +: {
+            pixel: fn() {
+                return PrismMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0);
+            }
+        }
+    }
+
+    let GlassIsland = View{
+        show_bg: true
+        draw_bg +: {
+            corner: uniform(24.0)
+            transmission: uniform(0.68)
+            surface_alpha: uniform(0.85)
+            tint: uniform(#1c2532)
+            edge_light: uniform(0.34)
+            lens_strength: uniform(8.0)
+            frost: uniform(50.0)
+            pixel: fn() {
+                let p = self.pos * self.rect_size;
+                let half_size = max(vec2(0.5, 0.5), (self.rect_size - vec2(1.0, 1.0)) * 0.5);
+                let curve = max(0.0, (min(self.corner, min(self.rect_size.x, self.rect_size.y)) - 1.0) * 0.5);
+                let sdf = Sdf2d.viewport(p);
+                sdf.box(0.5, 0.5, half_size.x * 2.0, half_size.y * 2.0, curve * 0.5);
+
+                // Match the SDF's rounded box to get the outward face or corner normal.
+                let local = p - self.rect_size * 0.5;
+                let q = abs(local) - (half_size - vec2(curve, curve));
+                let corner_normal = max(q, vec2(0.0, 0.0));
+                let corner_length = length(corner_normal);
+                let face = step(q.y, q.x);
+                let direction = mix(vec2(face, 1.0 - face), corner_normal / max(0.001, corner_length), step(0.001, corner_length));
+                let normal = sign(local) * direction;
+                let depth = -sdf.shape;
+                let bevel = clamp(curve * 0.45, 1.5, 6.0);
+                let lens = 1.0 - smoothstep(0.0, bevel, depth);
+                let sample_pos = p - normal * (lens * lens * self.lens_strength);
+                let sample = PrismMaterial.backdrop(self.rect_pos + sample_pos, self.frost);
+                let glass = mix(self.tint.rgb, sample.rgb, self.transmission);
+
+                let diagonal = dot(self.pos, vec2(0.55, 0.45));
+                let upper = pow(max(0.0, dot(normal, vec2(-0.63, -0.78))), 3.0);
+                let lower = pow(max(0.0, dot(normal, vec2(0.63, 0.78))), 3.0);
+                let top_left = upper * (1.0 - smoothstep(0.18, 0.86, diagonal));
+                let bottom_right = lower * smoothstep(0.28, 0.93, diagonal);
+                let rim_light = top_left + bottom_right * 0.83;
+                let sheen = self.edge_light * (rim_light * lens * 0.25 + exp(-p.y * 0.12) * 0.08);
+                let reflection = #c8e5ff;
+                let lit = mix(glass, reflection.rgb, sheen) + PrismMaterial.grain(self.rect_pos + p);
+                // Sdf2d takes straight color here, then premultiplies it with the coverage.
+                sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
+                sdf.stroke(vec4(0.79, 0.90, 1.0, 0.11 + self.edge_light * rim_light), 0.7);
+                return sdf.result;
+            }
+        }
+    }
+
+    let GlassCapsule = GlassIsland{
+        draw_bg +: {
+            corner: 48.0, transmission: 0.56, surface_alpha: 0.77, tint: #202937, edge_light: 0.32
+            lens_strength: 9.0, frost: 26.0
+        }
+    }
+
+    let Receipt = View{
+        width: 18, height: 14, visible: false, show_bg: true
+        draw_bg +: {
+            paired: uniform(0.0)
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                let start = 4.0 - 3.0 * self.paired;
+                sdf.move_to(start, 7.0);
+                sdf.line_to(start + 3.0, 10.0);
+                sdf.line_to(start + 10.0, 3.0);
+                sdf.stroke(#96dcff, 1.45);
+                if self.paired > 0.5 {
+                    sdf.move_to(7.5, 8.5);
+                    sdf.line_to(9.0, 10.0);
+                    sdf.line_to(16.0, 3.0);
+                    sdf.stroke(#96dcff, 1.45);
+                }
+                return sdf.result;
+            }
+        }
+    }
+
+    let IncomingBubble = View{
+        width: Fill, height: Fit, flow: Down, spacing: 8
+        padding: Inset{ left: 11, right: 11, top: 6, bottom: 6 }
+        show_bg: true
+        draw_bg +: {
+            top_color: uniform(#2b3d4f)
+            bottom_color: uniform(#203344)
+            transmission: uniform(0.28)
+            surface_alpha: uniform(0.76)
+            frost: uniform(80.0)
+            left_corner: uniform(3.0)
+            right_corner: uniform(8.0)
+            pixel: fn() {
+                let p = self.pos * self.rect_size;
+                let sdf = Sdf2d.viewport(p);
+                sdf.box_all(
+                    0.5,
+                    0.5,
+                    max(1.0, self.rect_size.x - 1.0),
+                    max(1.0, self.rect_size.y - 1.0),
+                    9.0, 9.0, self.right_corner, self.left_corner
+                );
+                let edge = 1.0 - smoothstep(0.0, 10.0, -sdf.shape);
+                let sample_pos = self.rect_pos + p + vec2(12.0, -8.0) * edge;
+                let sample = PrismMaterial.backdrop(sample_pos, self.frost);
+                let tint = mix(self.top_color.rgb, self.bottom_color.rgb, self.pos.y);
+                let glass = mix(tint, sample.rgb, self.transmission);
+                let highlight = exp(-p.y * 0.19) * (0.44 + 0.56 * (1.0 - self.pos.x));
+                let bounce = exp(-(self.rect_size.y - p.y) * 0.35) * self.pos.x;
+                let reflection = #c5e0f6;
+                let lit = mix(glass, reflection.rgb, highlight * 0.055) + PrismMaterial.grain(self.rect_pos + p);
+                sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
+                sdf.stroke(vec4(0.77, 0.87, 0.98, 0.09 + highlight * 0.16 + bounce * 0.20), 0.7);
+                return sdf.result;
+            }
+        }
+    }
+
+    let LocalBubble = IncomingBubble{
+        draw_bg +: {
+            top_color: #34628b, bottom_color: #295477
+            transmission: 0.09, surface_alpha: 0.98, frost: 34.0
+            left_corner: 9.0, right_corner: 3.0
+        }
+    }
+
+    let Line = SolidView{
+        width: Fill, height: 1
+        draw_bg +: { color: #ffffff0c }
+    }
+
+    let PrismMark = View{
+        width: 40, height: 40
+        show_bg: true
+        draw_bg +: {
+            pixel: fn() {
+                let p = self.pos * 42.0;
+                let sdf = Sdf2d.viewport(p);
+                sdf.box(1.0, 1.0, 40.0, 40.0, 6.5);
+                sdf.fill_keep(mix(#293e63, #172944, self.pos.y));
+                sdf.stroke(mix(#ffffff24, #ffffff06, self.pos.y), 0.5);
+                sdf.move_to(21.0, 9.0);
+                sdf.line_to(32.0, 30.0);
+                sdf.line_to(10.0, 30.0);
+                sdf.close_path();
+                sdf.fill(#85c7ff);
+                sdf.move_to(21.0, 9.0);
+                sdf.line_to(24.0, 24.0);
+                sdf.line_to(10.0, 30.0);
+                sdf.close_path();
+                sdf.fill(#cae7ff);
+                sdf.move_to(24.0, 24.0);
+                sdf.line_to(32.0, 30.0);
+                sdf.line_to(10.0, 30.0);
+                sdf.close_path();
+                sdf.fill(#539fe2);
+                return sdf.result;
+            }
+        }
+    }
+
+    let Avatar = View{
+        width: 44, height: 44
+        flow: Overlay
+        show_bg: true
+        draw_bg +: {
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                let center = self.rect_size * 0.5;
+                sdf.circle(center.x, center.y, min(center.x, center.y) - 0.5);
+                sdf.fill(mix(#344467, #233252, self.pos.y));
+                return sdf.result;
+            }
+        }
+        avatar_fallback := View{
+            width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
+            avatar := StrongLabel{ draw_text +: { color: #e4e7eb, text_style: theme.font_bold { font_size: 12 } } }
+        }
+        avatar_photo := Image{
+            width: Fill, height: Fill, fit: Stretch, visible: false
+            draw_bg +: {
+                pixel: fn() {
+                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                    let center = self.rect_size * 0.5;
+                    sdf.circle(center.x, center.y, min(center.x, center.y) - 0.5);
+                    sdf.fill(self.get_color());
+                    return sdf.result;
+                }
+            }
+        }
+    }
+
+    let MessageText = Html{
+        padding: 0
+        width: Fill, height: Fit
+        font_size: 11.5
+        font_color: #f4f5f7
+        a +: { color: #a6d6ff, hover_color: #d5ebff, pressed_color: #86c5fd }
+    }
+
+    let RoundAction = Button{
+        width: 32, height: 32, margin: 0, padding: 0, label_walk: Walk{ width: 0, height: 0 }
+        draw_bg +: {
+            glyph: uniform(0.0)
+            pixel: fn() {
+                let p = self.pos * self.rect_size;
+                let sdf = Sdf2d.viewport(p);
+                sdf.box(0.5, 0.5, 31.0, 31.0, 5.0);
+                let fill = mix(#b4c7df23, #b4c7df49, max(self.hover, self.focus));
+                sdf.fill_keep(mix(fill, #0d182b77, self.down));
+                sdf.stroke(mix(#b4c7df48, #85c7ff, self.focus), 0.8);
+                if self.glyph > 6.5 {
+                    sdf.circle(16.0,16.0,9.0);
+                    sdf.stroke(#dbe5f1,1.5);
+                    sdf.circle(13.0,14.0,1.1);
+                    sdf.fill(#dbe5f1);
+                    sdf.circle(19.0,14.0,1.1);
+                    sdf.fill(#dbe5f1);
+                    sdf.move_to(12.0,18.0);
+                    sdf.line_to(14.0,20.0);
+                    sdf.line_to(18.0,20.0);
+                    sdf.line_to(20.0,18.0);
+                } else if self.glyph > 5.5 {
+                    sdf.move_to(22.0,15.0);
+                    sdf.line_to(13.0,24.0);
+                    sdf.line_to(9.0,24.0);
+                    sdf.line_to(6.0,21.0);
+                    sdf.line_to(6.0,17.0);
+                    sdf.line_to(17.0,6.0);
+                    sdf.line_to(21.0,6.0);
+                    sdf.line_to(24.0,9.0);
+                    sdf.line_to(24.0,12.0);
+                    sdf.line_to(14.0,22.0);
+                    sdf.line_to(11.0,19.0);
+                    sdf.line_to(19.0,11.0);
+                } else if self.glyph < 0.5 {
+                    sdf.circle(14.0, 14.0, 4.5);
+                    sdf.stroke(#dbe5f1, 0.8);
+                    sdf.move_to(17.5, 17.5);
+                    sdf.line_to(22.0, 22.0);
+                } else if self.glyph < 1.5 {
+                    sdf.move_to(16.0, 10.0);
+                    sdf.line_to(16.0, 22.0);
+                    sdf.move_to(11.0, 17.0);
+                    sdf.line_to(16.0, 22.0);
+                    sdf.line_to(21.0, 17.0);
+                } else if self.glyph < 2.5 {
+                    sdf.move_to(11.5, 11.5);
+                    sdf.line_to(20.5, 20.5);
+                    sdf.move_to(20.5, 11.5);
+                    sdf.line_to(11.5, 20.5);
+                } else if self.glyph < 3.5 {
+                    sdf.move_to(10.0, 12.0);
+                    sdf.line_to(22.0, 12.0);
+                    sdf.move_to(10.0, 16.0);
+                    sdf.line_to(22.0, 16.0);
+                    sdf.move_to(10.0, 20.0);
+                    sdf.line_to(22.0, 20.0);
+                } else if self.glyph > 4.5 {
+                    sdf.move_to(8.0, 23.0);
+                    sdf.line_to(10.0, 17.0);
+                    sdf.line_to(14.0, 14.0);
+                    sdf.line_to(18.0, 14.0);
+                    sdf.line_to(18.0, 10.0);
+                    sdf.line_to(25.0, 16.0);
+                    sdf.line_to(18.0, 22.0);
+                    sdf.line_to(18.0, 18.0);
+                    sdf.line_to(13.0, 19.0);
+                    sdf.line_to(8.0, 23.0);
+                } else {
+                    sdf.move_to(10.0, 12.0);
+                    sdf.line_to(22.0, 12.0);
+                    sdf.move_to(10.0, 20.0);
+                    sdf.line_to(22.0, 20.0);
+                    sdf.stroke(#dbe5f1, 0.8);
+                    sdf.circle(14.0, 12.0, 2.0);
+                    sdf.fill(#dbe5f1);
+                    sdf.circle(18.0, 20.0, 2.0);
+                    sdf.fill(#dbe5f1);
+                }
+                sdf.stroke(#dbe5f1, 0.8);
+                return sdf.result;
+            }
+        }
+        draw_text +: { get_color: fn() { return #00000000; } }
+    }
+
+    let ModuleCard = GlassIsland{
+        width: Fill, height: Fit, flow: Right
+        align: Align{ y: 0.5 }, padding: 18, spacing: 16
+        draw_bg +: { corner: 32.0, tint: #1b2539, transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
+    }
+
+    let SegmentButton = Button{
+        width: Fill, height: 28, margin: 0
+        padding: Inset{ left: 4, right: 4 }
+        draw_bg +: {
+            border_radius: 6.0, border_size: 0.0, color_dither: 0.0
+            color: #303238, color_hover: #3d4047, color_down: #25272b, color_focus: #3d4047
+        }
+        draw_text +: {
+            color: #d3d5d9, color_hover: #ffffff, color_down: #ffffff, color_focus: #ffffff
+            text_style: theme.font_bold { font_size: 11 }
+        }
+    }
+
+    let SelectorButton = SegmentButton{
+        draw_bg +: {
+            selected: instance(0.0)
+            selected_top: uniform(#414349)
+            selected_bottom: uniform(#34363b)
+            corner: uniform(14.0)
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                let radius = max(0.0, (min(self.corner, min(self.rect_size.x, self.rect_size.y)) - 1.0) * 0.25);
+                sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
+                let base = mix(#ffffff00, mix(self.selected_top, self.selected_bottom, self.pos.y), self.selected);
+                let hover = mix(base, #ffffff, self.hover * 0.07);
+                sdf.fill_keep(mix(hover, #00000077, self.down * 0.35));
+                let rim = mix(#ffffff00, #ffffff25, self.selected * (1.0 - self.pos.y));
+                sdf.stroke(mix(rim, #85c7ff, self.focus * (1.0 - self.down)), 0.65);
+                return sdf.result;
+            }
+        }
+        animator +: {
+            selection: {
+                default: @off,
+                off: AnimatorState{
+                    from: {all: Forward {duration: 0.14}}
+                    ease: OutQuad
+                    apply: {draw_bg: {selected: 0.0}}
+                }
+                on: AnimatorState{
+                    from: {all: Forward {duration: 0.14}}
+                    ease: OutQuad
+                    apply: {draw_bg: {selected: 1.0}}
+                }
+            }
+        }
+    }
+
+    let RailButton = SelectorButton{
+        width: Fill, height: 36, align: Align{ x: 0.5, y: 0.80 }
+        draw_bg +: { corner: 12.0, selected_top: #40536b, selected_bottom: #304258 }
+        draw_text +: { text_style: theme.font_regular { font_size: 10 } }
+    }
+
+    let ServiceButton = SelectorButton{
+        width: 118, height: 34
+        draw_bg +: {
+            corner: 34.0, selected_top: #2d4770, selected_bottom: #24385b
+        }
+    }
+
+    let NavItemButton = SelectorButton{
+        height: 36
+        padding: Inset{ left: 12, right: 12 }
+        align: Align{ x: 0.0, y: 0.5 }
+        draw_bg +: { corner: 16.0, selected_top: #324964, selected_bottom: #273e55 }
+        draw_text +: {
+            text_style: theme.font_regular { font_size: 12 }
+        }
+    }
+
+    let ChatAction = Button{
+        height: 24, margin: 0
+        padding: Inset{ left: 8, right: 8 }
+        draw_bg +: { pixel: fn() { return #00000000; } }
+        draw_text +: {
+            color: #9caac2, color_hover: #b8ddff, color_down: #85c7ff, color_focus: #85c7ff
+            text_style +: { font_size: 11 }
+        }
+    }
+
+    let StickerTile = View{
+        width: Fill, height: 80, flow: Overlay, event_order: EventOrder.Up
+        sticker_art := Image{ visible: false, width: Fill, height: Fill, fit: Smallest }
+        sticker_send := ChatAction{ width: Fill, height: Fill, text: "", draw_text +: { text_style +: { font_size: 18 } } }
+    }
+
+    let ReplyQuote = Button{
+        width: Fill, height: 24, margin: 0
+        align: Align{ y: 0.5 }
+        padding: Inset{ left: 8, right: 8 }
+        draw_bg +: {
+            border_radius: 4.0, border_size: 0.0, color_dither: 0.0
+            color: #00000032, color_hover: #0000004a, color_down: #00000060, color_focus: #0000004a
+        }
+        draw_text +: {
+            color: #d1e6f9, color_hover: #f3f7fa, color_down: #ffffff, color_focus: #f3f7fa
+            text_style +: { font_size: 11 }
+        }
+    }
+
+    let MessageQuote = RoundedView{
+        width: Fill, height: 46, flow: Overlay, visible: false
+        draw_bg +: { color: #0b1c3377, border_radius: 3.5 }
+        View{
+            width: Fill, height: Fill, flow: Right, spacing: 8, padding: Inset{ right: 8 }
+            RoundedView{
+                width: 3, height: Fill
+                draw_bg +: { color: #71c5ff, border_radius: 1.0 }
+            }
+            View{
+                width: Fill, height: Fill, flow: Down, align: Align{ y: 0.5 }, spacing: 2
+                quote_author := StrongLabel{ width: Fill, draw_text +: { color: #92d6ff, text_style +: { font_size: 10.5 } } }
+                quote_body := SmallLabel{ width: Fill, draw_text +: { color: #dceafa, text_style +: { font_size: 10.5 } } }
+            }
+        }
+        original := ChatAction{ width: Fill, height: Fill, text: "" }
+    }
+
+    let AlbumTile = View{
+        flow: Overlay, event_order: EventOrder.Up, show_bg: true, draw_bg +: { color: #22354b }
+        art := Image{width: Fill, height: Fill, fit: Biggest}
+        open_photo := ChatAction{width: Fill, height: Fill, text: ""}
+    }
+
+    let MessageMedia = View{
+        visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+        reveal_media := ChatAction{
+            visible: false, width: Fill, height: 80, text: "Спойлер · Показать"
+            draw_bg +: { pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, 10.0);
+                sdf.fill(mix(#334966, #425e80, self.hover));
+                return sdf.result;
+            } }
+            draw_text +: { color: #ecf3ff }
+        }
+        mosaic := View{
+            visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 3
+            photo_0 := AlbumTile{}
+            photo_1 := AlbumTile{}
+            photo_2 := AlbumTile{}
+            photo_3 := AlbumTile{}
+            photo_4 := AlbumTile{}
+            photo_5 := AlbumTile{}
+            photo_6 := AlbumTile{}
+            photo_7 := AlbumTile{}
+            photo_8 := AlbumTile{}
+            photo_9 := AlbumTile{}
+        }
+        post_photo_frame := View{
+            visible: false, width: Fill, height: Fit, flow: Overlay, event_order: EventOrder.Up
+            post_photo := Image{ width: Fill, height: Fill, fit: Stretch }
+            post_photo_open := ChatAction{ width: Fill, height: Fill, text: "" }
+        }
+        document_card := GlassIsland{
+            visible: false, width: Fill, height: Fit, flow: Right, spacing: 6
+            padding: Inset{ left: 9, right: 5, top: 5, bottom: 5 }, align: Align{ y: 0.5 }
+            draw_bg +: { corner: 12.0, tint: #263c51, transmission: 0.36, surface_alpha: 0.82 }
+            View{
+                width: Fill, height: Fit, flow: Down, spacing: 3
+                document_name := StrongLabel{ width: Fill, flow: Right }
+                document_size := SmallLabel{ width: Fill }
+            }
+            document_save := ChatAction{ text: "Скачать", height: 30 }
+        }
+        post_link := GlassIsland{
+            visible: false, width: Fill, height: Fit
+            flow: Right, padding: 8, spacing: 8
+            draw_bg +: { corner: 16.0, tint: #2d4c60, transmission: 0.36, surface_alpha: 0.77 }
+            View{
+                width: Fill, height: Fit, flow: Down, spacing: 2
+                post_link_site := SmallLabel{ width: Fill, draw_text +: { color: #a9dafa } }
+                post_link_title := ReplyQuote{
+                    align: Align{ x: 0.0, y: 0.5 }, padding: 0
+                    draw_bg +: { color: #00000000, color_hover: #ffffff10 }
+                    draw_text +: { text_style: theme.font_bold { font_size: 12 } }
+                }
+                post_link_summary := SmallLabel{ width: Fill, flow: Right{wrap: true} }
+            }
+            post_link_photo := Image{
+                visible: false, width: 68, height: 68, fit: Smallest
+            }
+        }
+    }
+
+    let PillInput = TextInput{
+        margin: 0
+        draw_bg +: {
+            color: #10131f, color_hover: #17181b, color_empty: #10131f
+            color_focus: #191a1e, color_down: #191a1e
+            border_radius: 8.0, border_size: 1.0, color_dither: 0.0
+            border_color_1: #34363b, border_color_2: #25262a
+            border_color_1_empty: #34363b, border_color_2_empty: #25262a
+            border_color_1_focus: #85c7ff, border_color_2_focus: #85c7ff
+        }
+        draw_text +: {
+            color: #f2f3f5, color_focus: #ffffff
+            color_empty: #9caac2, color_empty_hover: #c6c9cf, color_empty_focus: #9caac2
+            text_style +: { font_size: 12 }
+        }
+    }
+
+    let SearchInput = PillInput{
+        height: 32, width: Fill
+        padding: Inset{ left: 32, right: 12, top: 8, bottom: 8 }
+        empty_text: "Поиск"
+        draw_bg +: {
+            pixel: fn() {
+                let p = self.pos * self.rect_size;
+                let sdf = Sdf2d.viewport(p);
+                let radius = max(0.0, (min(self.rect_size.x, self.rect_size.y) - 1.0) * 0.25);
+                sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
+                sdf.fill_keep(mix(mix(self.color, self.color_hover, self.hover), self.color_focus, self.focus));
+                sdf.stroke(mix(#ffffff18, #85c7ff, self.focus), 0.6);
+                let y = self.rect_size.y * 0.5;
+                sdf.circle(15.0, y - 1.0, 4.0);
+                sdf.stroke(#9caac2, 0.75);
+                sdf.move_to(18.0, y + 2.0);
+                sdf.line_to(21.0, y + 5.0);
+                sdf.stroke(#9caac2, 0.75);
+                return sdf.result;
+            }
+        }
+    }
+
+    let SendButton = Button{
+        width: 36, height: 36, margin: 0, padding: 0
+        text: ""
+        draw_bg +: {
+            color: #358ad5, color_hover: #519fe7, color_down: #277ab9, color_focus: #489aec
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                let center = self.rect_size * 0.5;
+                sdf.circle(center.x, center.y, min(center.x, center.y) - 0.75 - self.down * 0.75);
+                let color = mix(mix(self.color, self.color_focus, self.focus), self.color_hover, self.hover);
+                sdf.fill_keep(mix(mix(color, self.color_down, self.down), #42464d, self.disabled));
+                sdf.stroke(mix(#ffffff00, #ffffff, self.focus * (1.0 - self.disabled)), 0.8);
+                sdf.move_to(9.0, 10.0);
+                sdf.line_to(28.0, 18.0);
+                sdf.line_to(12.0, 16.5);
+                sdf.close_path();
+                sdf.fill(#ffffff);
+                sdf.move_to(12.0, 19.5);
+                sdf.line_to(28.0, 18.0);
+                sdf.line_to(9.0, 26.0);
+                sdf.close_path();
+                sdf.fill(#ffffff);
+                return sdf.result;
+            }
+        }
+        draw_text +: {
+            color: #101923, color_hover: #101923, color_down: #101923, color_focus: #101923
+            color_disabled: #bec2c8
+            text_style: theme.font_bold { font_size: 16 }
+        }
+    }
+
+    let MessageMenuOverlay = #(MessageMenuOverlay::register_widget(vm)){}
+
+    let ReactionChip = SelectorButton{
+        width: Fit, height: 25, margin: 0, padding: Inset{ left: 8, right: 8 }
+        draw_bg +: {
+            corner: 24.0, selected_top: #466e9a, selected_bottom: #304b71
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 6.0);
+                let base = mix(#a6cfff29, mix(self.selected_top, self.selected_bottom, self.pos.y), self.selected);
+                sdf.fill_keep(mix(base, #d1e6ff, self.hover * 0.11));
+                sdf.stroke(mix(#aecfff35, #a5d1ff, self.selected), 0.65);
+                return sdf.result;
+            }
+        }
+        draw_text +: { color: #ecf5ff, color_disabled: #cad5e4, text_style +: { font_size: 12 } }
+    }
+
+    let ReactionStrip = #(ReactionStrip::register_widget(vm)){
+        width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 4
+        chip: ReactionChip{}
+    }
+
+    let QuickReaction = ReactionChip{
+        width: Fill, height: 28, padding: 0
+        draw_text +: { text_style +: { font_size: 14 } }
+    }
+
+    let MessageMenuItem = Button{
+        width: Fill, height: 32, margin: 0
+        align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 10, right: 8 }
+        draw_bg +: {
+            border_radius: 3.0, border_size: 0.0, color_dither: 0.0
+            color: #ffffff00, color_hover: #c7ddf52b, color_focus: #c7ddf52b
+            color_down: #c7ddf543, color_disabled: #ffffff00
+        }
+        draw_text +: {
+            color: #e8eff8, color_hover: #ffffff, color_focus: #ffffff, color_down: #ffffff
+            color_disabled: #a9b6c47a
+            text_style: theme.font_regular { font_size: 12 }
+        }
+    }
+
+    startup() do #(App::script_component(vm)){
+        ui: Root{
+            main_window := Window{
+                window +: { inner_size: vec2(1140, 760), title: "Prism" }
+                pass +: { clear_color: #10131f }
+                caption_bar +: {
+                    draw_bg +: { color: #10131f }
+                    caption_label +: { label +: { text: "Prism" } }
+                }
+                body +: {
+                    workspace := View{
+                    width: Fill, height: Fill, flow: Overlay, event_order: EventOrder.Up
+                    View{
+                    width: Fill, height: Fill, flow: Down
+                    Surface{
+                        width: Fill, height: 56, flow: Right
+                        padding: Inset{ left: 18, right: 12, top: 4, bottom: 4 }
+                        spacing: 4, align: Align{ y: 0.5 }
+                        PrismMark{ width: 30, height: 30 }
+                        StrongLabel{ text: "Prism", margin: Inset{ left: 6, right: 24 }, draw_text +: { text_style +: { font_size: 15 } } }
+                        home_service := ServiceButton{ text: "Главная" }
+                        discord_service := ServiceButton{ text: "Discord" }
+                        telegram_service := ServiceButton{ text: "Telegram", visible: false }
+                    }
+                    View{
+                    width: Fill, height: Fill, flow: Overlay
+                    chat_root := Surface{
+                        width: Fill, height: Fill
+                        flow: Right
+                        padding: 0
+                        spacing: 1
+
+                        navigation := GlassIsland{
+                            width: Fit, height: Fill, flow: Right
+                            draw_bg +: { corner: 2.0, tint: #19232f, transmission: 0.07, surface_alpha: 1.0, edge_light: 0.02 }
+
+                            telegram_rail := SolidView{
+                                visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: #0e1722 }
+                                padding: Inset{ top: 14, bottom: 14 }, spacing: 10
+                                View{
+                                    width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
+                                    View{
+                                        width: 34, height: 34, flow: Overlay
+                                        telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_bg +: { glyph: 3.0 } }
+                                        profile_avatar := Avatar{ width: Fill, height: Fill, visible: false }
+                                    }
+                                    account_badge := SmallLabel{ draw_text +: { text_style +: { font_size: 10 } } }
+                                }
+                                saved_messages := RailButton{
+                                    visible: false, height: 36, text: "★"
+                                    align: Align{ x: 0.5, y: 0.5 }
+                                }
+                                folder_list := PortalList{
+                                    width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
+                                    scroll_bar +: { bar_size: 0.0 }
+                                    RailFolder := View{
+                                        width: Fill, height: 62, flow: Overlay
+                                        folder_pick := RailButton{
+                                            height: 62, align: Align{ x: 0.5, y: 0.82 }
+                                            draw_bg +: { corner: 24.0, selected_top: #26405b, selected_bottom: #20374f }
+                                            draw_text +: { text_style +: { font_size: 9 } }
+                                        }
+                                        folder_glyph := View{
+                                            width: Fill, height: 35, align: Align{ x: 0.5, y: 1.0 }
+                                            folder_symbol := View{
+                                                width: 24, height: 24, show_bg: true
+                                                draw_bg +: {
+                                                    glyph: uniform(0.0)
+                                                    accent: uniform(#8196ab)
+                                                    pixel: fn() {
+                                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                                        if self.glyph > 1.5 {
+                                                            sdf.box(3.0, 7.0, 18.0, 14.0, 1.2);
+                                                            sdf.fill(self.accent);
+                                                            sdf.box(2.0, 4.0, 20.0, 4.0, 0.8);
+                                                            sdf.fill(self.accent);
+                                                            sdf.box(9.0, 11.0, 6.0, 2.0, 0.5);
+                                                            sdf.fill(#182636);
+                                                        } else if self.glyph > 0.5 {
+                                                            sdf.box(1.0, 3.0, 21.0, 15.0, 3.5);
+                                                            sdf.fill(self.accent);
+                                                            sdf.move_to(5.0, 14.0);
+                                                            sdf.line_to(13.0, 16.0);
+                                                            sdf.line_to(4.0, 22.0);
+                                                            sdf.close_path();
+                                                            sdf.fill(self.accent);
+                                                        } else {
+                                                            sdf.box(2.0, 4.0, 9.0, 8.0, 1.4);
+                                                            sdf.fill(self.accent);
+                                                            sdf.box(2.0, 7.0, 20.0, 13.0, 1.4);
+                                                            sdf.fill(self.accent);
+                                                        }
+                                                        return sdf.result;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        View{
+                                            width: Fill, height: 44, padding: Inset{ right: 3, top: 2 }
+                                            align: Align{ x: 1.0, y: 0.0 }
+                                            folder_badge := RoundedView{
+                                                width: Fit, height: 17, padding: Inset{ left: 4, right: 4 }
+                                                align: Align{ x: 0.5, y: 0.5 }
+                                                draw_bg +: { color: #55adf4, border_radius: 5.0, border_size: 1.0, border_color: #101a26 }
+                                                folder_count := StrongLabel{ draw_text +: { color: #ffffff, text_style +: { font_size: 10.5 } } }
+                                            }
+                                        }
+                                    }
+                                }
+                                View{
+                                    width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
+                                    rail_settings := RoundAction{ text: "Настройки", draw_bg +: { glyph: 4.0 } }
+                                    telegram_logout := ChatAction{ text: "Выйти", visible: false }
+                                }
+                            }
+
+                            View{
+                                width: 366, height: Fill, flow: Down
+                                padding: Inset{ bottom: 6 }, spacing: 0
+
+                                View{
+                                    visible: false
+                                    service_title := StrongLabel{ text: "Чаты" }
+                                }
+                                View{
+                                    width: Fill, height: 56, padding: Inset{left: 6, right: 6}, align: Align{y: 0.5}
+                                    show_bg: true, draw_bg +: { color: #0e1722 }
+                                    search_box := GlassCapsule{
+                                        width: Fill, height: 36, flow: Right, align: Align{ y: 0.5 }
+                                        padding: Inset{ left: 12, right: 8 }, spacing: 4
+                                        draw_bg +: { tint: #24324a, transmission: 0.24, surface_alpha: 0.88, edge_light: 0.18 }
+                                        View{
+                                            width: 16, height: 16, show_bg: true
+                                            draw_bg +: {
+                                                pixel: fn() {
+                                                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                                    sdf.circle(6.0, 6.0, 4.0);
+                                                    sdf.stroke(#b7c7db, 0.75);
+                                                    sdf.move_to(9.0, 9.0);
+                                                    sdf.line_to(14.0, 14.0);
+                                                    sdf.stroke(#b7c7db, 0.75);
+                                                    return sdf.result;
+                                                }
+                                            }
+                                        }
+                                        search := SearchInput{
+                                            width: Fill, empty_text: "Поиск"
+                                            draw_bg +: { pixel: fn() { return #00000000; } }
+                                        }
+                                        scope_toggle := ChatAction{ text: "Все чаты", height: 28, visible: false }
+                                    }
+                                }
+                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: #263444 } }
+                                folder_controls := View{
+                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }, spacing: 4, visible: false
+                                    folder_name := SmallLabel{ width: Fill }
+                                    folder_edit := ChatAction{ text: "Править", height: 28 }
+                                    folder_up := ChatAction{ text: "↑ Выше", height: 28 }
+                                    folder_down := ChatAction{ text: "↓ Ниже", height: 28 }
+                                }
+                                folder_editor := GlassIsland{
+                                    width: Fill, height: Fit, flow: Down, spacing: 5, visible: false, padding: 6
+                                    folder_rename_row := View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4
+                                        folder_title := SearchInput{ width: Fill, empty_text: "Название" }
+                                        folder_rename := ChatAction{ text: "Переименовать" }
+                                    }
+                                    folder_member := ChatAction{ text: "Добавить чат" }
+                                    folder_delete_row := View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 5, visible: false
+                                        SmallLabel{ text: "Удалить папку? Чаты останутся." }
+                                        folder_delete_confirm := ChatAction{ text: "Подтвердить удаление" }
+                                    }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4
+                                        folder_cancel := ChatAction{ text: "Отмена" }
+                                        folder_delete := ChatAction{ text: "Удалить папку…" }
+                                    }
+                                }
+                                discord_tabs := GlassIsland{
+                                    width: Fill, height: Fit, flow: Down
+                                    padding: 4, spacing: 4
+                                    draw_bg +: { corner: 18.0, surface_alpha: 0.77 }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4
+                                        guild_tab := SelectorButton{ text: "Серверы" }
+                                        dm_tab := SelectorButton{ text: "ЛС" }
+                                    }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4
+                                        group_tab := SelectorButton{ text: "Группы" }
+                                        friend_tab := SelectorButton{ text: "Друзья" }
+                                    }
+                                }
+                                nav_list := PortalList{
+                                    width: Fill, height: Fill
+                                    reuse_items: true
+                                    NavRow := View{
+                                        width: Fill, height: 36, flow: Overlay
+                                        nav_pick := NavItemButton{}
+                                    }
+                                    DialogRow := View{
+                                        width: Fill, height: 62, flow: Overlay
+                                        nav_pick := NavItemButton{
+                                            height: 62, text: ""
+                                            draw_bg +: { corner: 24.0, selected_top: #2d4c69, selected_bottom: #284561 }
+                                            draw_text +: { get_color: fn() { return #00000000; } }
+                                        }
+                                        View{
+                                            width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }
+                                            padding: Inset{ left: 8, right: 8 }, spacing: 8
+                                            Avatar{}
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 2
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                    nav_title := StrongLabel{ width: Fill, flow: Right, draw_text +: { text_style +: { font_size: 11 } } }
+                                                }
+                                                nav_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: #94a9bf, text_style +: { font_size: 10.5 } } }
+                                            }
+                                            View{
+                                                width: Fit, height: 40, flow: Down, align: Align{ x: 1.0 }, spacing: 4
+                                                padding: Inset{ top: 2 }
+                                                View{
+                                                    width: Fit, height: 16, flow: Right, spacing: 2, align: Align{ y: 0.5 }
+                                                    nav_pin := View{
+                                                        width: 10, height: 12, show_bg: true, visible: false
+                                                        draw_bg +: {
+                                                            pixel: fn() {
+                                                                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                                                sdf.move_to(3.0, 2.0);
+                                                                sdf.line_to(7.0, 2.0);
+                                                                sdf.line_to(6.0, 3.0);
+                                                                sdf.line_to(6.0, 5.0);
+                                                                sdf.line_to(8.0, 7.0);
+                                                                sdf.line_to(2.0, 7.0);
+                                                                sdf.line_to(4.0, 5.0);
+                                                                sdf.line_to(4.0, 3.0);
+                                                                sdf.close_path();
+                                                                sdf.move_to(5.0, 7.0);
+                                                                sdf.line_to(5.0, 11.0);
+                                                                sdf.stroke(#a1b9d0, 0.7);
+                                                                return sdf.result;
+                                                            }
+                                                        }
+                                                    }
+                                                    nav_sent := Receipt{}
+                                                    nav_read := Receipt{ draw_bg +: { paired: 1.0 } }
+                                                    nav_time := SmallLabel{ draw_text +: { text_style +: { font_size: 10 } } }
+                                                }
+                                                nav_badge := RoundedView{
+                                                    width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
+                                                    padding: Inset{ left: 6, right: 6 }
+                                                    draw_bg +: { color: #368fd3, border_radius: 5.0 }
+                                                    nav_count := StrongLabel{ draw_text +: { color: #e1f0ff, text_style +: { font_size: 10.5 } } }
+                                                }
+                                                nav_muted_badge := RoundedView{
+                                                    width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
+                                                    padding: Inset{ left: 6, right: 6 }
+                                                    draw_bg +: { color: #50657b, border_radius: 5.0 }
+                                                    nav_muted_count := StrongLabel{ draw_text +: { color: #ccd0d6, text_style +: { font_size: 10.5 } } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                discord_account := GlassIsland{
+                                    width: Fill, height: 32, flow: Right
+                                    padding: Inset{ left: 8, right: 4 }, spacing: 4, align: Align{ y: 0.5 }
+                                    draw_bg +: { corner: 8.0 }
+                                    discord_account_badge := SmallLabel{ width: Fill, text: "Local", draw_text +: { color: #d3d5d9 } }
+                                    logout := ChatAction{ text: "Выйти", visible: false }
+                                }
+                            }
+                        }
+
+                        conversation := GlassIsland{
+                            width: Fill, height: Fill, flow: Down, event_order: EventOrder.Up, new_batch: true
+                            draw_bg +: { corner: 1.0, transmission: 0.87, surface_alpha: 0.76, tint: #0e1824, edge_light: 0.02, frost: 38.0 }
+
+                            chat_top := View{
+                                width: Fill, height: Fit, flow: Down, spacing: 4
+                                margin: 0
+                                chat_header := View{
+                                    width: Fill, height: 56, flow: Right
+                                    align: Align{ y: 0.5 }, cursor: Default
+                                    padding: Inset{ left: 12, right: 12 }, spacing: 12
+                                    show_bg: true, draw_bg +: { color: #0e1722 }
+                                    nav_toggle := ChatAction{ text: "Меню", visible: false }
+                                    channel_icon := Avatar{ width: 40, height: 40 }
+                                    View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 2
+                                        channel_title := StrongLabel{ width: Fill, text: "general", draw_text +: { text_style: theme.font_bold { font_size: 12 } } }
+                                        channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: #849bb2, text_style +: { font_size: 10 } } }
+                                    }
+                                    focus_search := RoundAction{ text: "Поиск" }
+                                    latest := RoundAction{ text: "К новым", visible: false, draw_bg +: { glyph: 1.0 } }
+                                    clear_search := RoundAction{ text: "Сбросить поиск", visible: false, draw_bg +: { glyph: 2.0 } }
+                                    dialog_options_toggle := ChatAction{ text: "⋯", width: 28, height: 32, visible: false, draw_text +: { text_style +: { font_size: 16 } } }
+                                }
+                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: #263444 } }
+                                dialog_options := GlassIsland{
+                                    visible: false, width: Fill, height: Fit, flow: Right{wrap: true}
+                                    padding: 4, spacing: 6
+                                    draw_bg +: { corner: 12.0, tint: #21374d, transmission: 0.33, surface_alpha: 0.84 }
+                                    pin_dialog := ChatAction{ text: "Закрепить чат", height: 30 }
+                                    mute_dialog := ChatAction{ text: "Выключить уведомления", height: 30 }
+                                    remove_dialog := ChatAction{ text: "Удалить диалог…", height: 30 }
+                                    remove_prompt := View{
+                                        width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 6, visible: false
+                                        remove_warning := SmallLabel{ width: Fill, flow: Right{wrap: true} }
+                                        cancel_remove := ChatAction{ text: "Отмена", height: 30 }
+                                        confirm_remove := ChatAction{ text: "Подтвердить", height: 30, draw_text +: { color: #ff978b } }
+                                    }
+                                    unpin_all := ChatAction{ text: "Открепить все…", height: 30, visible: false }
+                                    clear_mentions := ChatAction{ text: "Прочитать упоминания", height: 30, visible: false }
+                                    archive_dialog := ChatAction{ text: "В архив", height: 30 }
+                                    folder_create_row := View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 5
+                                        folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
+                                        folder_create := ChatAction{ text: "Создать с этим чатом" }
+                                    }
+                                }
+                                pinned_bar := GlassIsland{
+                                    visible: false, width: Fill, height: 40, flow: Right
+                                    padding: Inset{ left: 12, right: 6 }, align: Align{ y: 0.5 }, spacing: 6
+                                    View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: #55adff} }
+                                    draw_bg +: { corner: 12.0, tint: #21374d, transmission: 0.33, surface_alpha: 0.84 }
+                                    View{
+                                        width: Fill, height: Fill, flow: Overlay, event_order: EventOrder.Up, clip_x: true
+                                        View{
+                                            width: Fill, height: Fill, flow: Down, align: Align{ y: 0.5 }, spacing: 2
+                                            SmallLabel{ text: "Закреплённое сообщение", draw_text +: { color: #a6d6ff } }
+                                            pinned_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: #e8eff8 } }
+                                        }
+                                        pinned_jump := ChatAction{ width: Fill, height: Fill, text: "" }
+                                    }
+                                    pinned_next := ChatAction{ text: "↓", width: 30, height: 30 }
+                                    pinned_unpin := ChatAction{ text: "×", width: 30, height: 30 }
+                                }
+                            }
+
+                            chat := PortalList{
+                                width: Fill, height: Fill
+                                margin: Inset{ left: 0, right: 0, top: 0, bottom: 0 }
+                                clip_x: true, clip_y: true
+                                reuse_items: true
+                                capture_overload: false
+                                auto_tail: true
+                                align_top_when_empty: false
+                                SearchRow := View{
+                                    width: Fill, height: Fit, padding: Inset{ left: 16, right: 16, top: 6 }
+                                    result := NavItemButton{ height: 38 }
+                                }
+                                FriendRow := View{
+                                    width: Fill, height: Fit, padding: Inset{ left: 18, right: 18, top: 5, bottom: 5 }
+                                    IncomingBubble{
+                                        spacing: 3
+                                        friend := StrongLabel{}
+                                        presence := SmallLabel{}
+                                    }
+                                }
+                                MessageRow := View{
+                                    width: Fill, height: Fit, flow: Down
+                                    date_line := View{
+                                        width: Fill, height: Fit, align: Align{ x: 0.5 }, visible: false
+                                        padding: Inset{ top: 8, bottom: 4 }
+                                        GlassCapsule{
+                                            width: Fit, height: 24, align: Align{ y: 0.5 }
+                                            padding: Inset{ left: 12, right: 12 }
+                                            draw_bg +: { tint: #364759, transmission: 0.27, surface_alpha: 0.69, edge_light: 0.37 }
+                                            date_text := SmallLabel{ draw_text +: { color: #e6edf7 } }
+                                        }
+                                    }
+                                    message_lane := View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 8
+                                        padding: Inset{ left: 20, top: 4, bottom: 4, right: 20 }
+                                        avatar_slot := View{
+                                            width: 32, height: Fit
+                                            sender_avatar := Avatar{ width: 32, height: 32 }
+                                        }
+                                        message_column := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            author_header := View{
+                                                width: Fit, height: Fit, visible: false
+                                                author := StrongLabel{}
+                                            }
+                                            bubble := IncomingBubble{
+                                                spacing: 4
+                                                post_header := View{
+                                                    width: Fill, height: Fit, visible: false
+                                                    post_author := SmallLabel{ width: Fill, draw_text +: { color: #b2d7fa } }
+                                                }
+                                                quote := MessageQuote{}
+                                                media := MessageMedia{}
+                                                message_body := View{
+                                                    width: Fill, height: Fit
+                                                    message := MessageText{}
+                                                }
+                                                reactions := ReactionStrip{}
+                                                metadata := View{
+                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 3
+                                                    details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
+                                                }
+                                            }
+                                        }
+                                        share_post := RoundAction{ visible: false, text: "Переслать", draw_bg +: { glyph: 5.0 } }
+                                    }
+                                }
+                                AlbumContinuation := View{width: Fill, height: 0.01}
+                                LocalRow := View{
+                                    width: Fill, height: Fit, flow: Down
+                                    date_line := View{
+                                        width: Fill, height: Fit, align: Align{ x: 0.5 }, visible: false
+                                        padding: Inset{ top: 8, bottom: 4 }
+                                        GlassCapsule{
+                                            width: Fit, height: 24, align: Align{ y: 0.5 }
+                                            padding: Inset{ left: 12, right: 12 }
+                                            draw_bg +: { tint: #364759, transmission: 0.27, surface_alpha: 0.69, edge_light: 0.37 }
+                                            date_text := SmallLabel{ draw_text +: { color: #e6edf7 } }
+                                        }
+                                    }
+                                    message_lane := View{
+                                        width: Fill, height: Fit, flow: Right, align: Align{ x: 1.0 }
+                                        padding: Inset{ left: 20, top: 4, bottom: 4, right: 20 }
+                                        own_slot := View{
+                                            visible: false, width: 32, height: Fit
+                                            own_avatar := Avatar{ width: 32, height: 32 }
+                                        }
+                                        message_column := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 1.0 }
+                                            bubble := LocalBubble{
+                                                spacing: 4
+                                                quote := MessageQuote{}
+                                                media := MessageMedia{}
+                                                message_body := View{
+                                                    width: Fill, height: Fit
+                                                    message := MessageText{}
+                                                }
+                                                reactions := ReactionStrip{}
+                                                metadata := View{
+                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 3
+                                                    details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
+                                                    sent_check := Receipt{}
+                                                    read_check := Receipt{ draw_bg +: { paired: 1.0 } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            View{
+                                width: Fill, height: Fit, flow: Down
+                                chat_footer := View{
+                                    width: Fill, height: Fit, flow: Down, cursor: Default
+                                    View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 4
+                                        padding: Inset{ left: 18, right: 18, top: 4 }
+                                        status := SmallLabel{ width: Fill }
+                                        forward_picker := GlassIsland{
+                                            visible: false, width: Fill, height: 208, flow: Down
+                                            padding: 10, spacing: 6
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                                StrongLabel{ width: Fill, text: "Переслать в чат" }
+                                                cancel_forward := ChatAction{ text: "Отмена" }
+                                            }
+                                            forward_dialogs := PortalList{
+                                                width: Fill, height: Fill
+                                                clip_x: true, clip_y: true, reuse_items: true
+                                                ForwardDialog := View{
+                                                    width: Fill, height: Fit
+                                                    forward_to := MessageMenuItem{}
+                                                }
+                                            }
+                                        }
+                                        edit_history := GlassIsland{
+                                            visible: false, width: Fill, height: 160, flow: Down
+                                            padding: 10, spacing: 6
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                                message_detail_title := StrongLabel{ width: Fill, text: "История правок" }
+                                                close_edit_history := ChatAction{ text: "Закрыть" }
+                                            }
+                                            edit_history_scroll := ScrollYView{
+                                                width: Fill, height: Fill, flow: Down
+                                                edit_history_body := SmallLabel{
+                                                    width: Fill, height: Fit
+                                                    flow: Right{wrap: true}
+                                                }
+                                            }
+                                        }
+                                        typing_indicator := View{
+                                            width: Fill, height: Fit, visible: false
+                                            typing := SmallLabel{ draw_text +: { color: #a6d6ff } }
+                                        }
+                                        compose_context := View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 8, visible: false, align: Align{ y: 0.5 }
+                                            compose_title := SmallLabel{ width: Fill, draw_text +: { color: #a6d6ff } }
+                                            cancel_compose := ChatAction{ text: "Отмена" }
+                                        }
+                                        attachment_draft := GlassIsland{
+                                            visible: false, width: Fill, height: Fit, flow: Right, spacing: 5
+                                            padding: Inset{ left: 10, right: 5, top: 4, bottom: 4 }, align: Align{ y: 0.5 }
+                                            draw_bg +: { corner: 12.0, tint: #263c51, transmission: 0.36, surface_alpha: 0.82 }
+                                            attachment_name := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: #e0efff } }
+                                            attachment_mode := ChatAction{ text: "Как файл" }
+                                            attachment_remove := ChatAction{ text: "×", width: 30 }
+                                        }
+                                    }
+
+                                    read_only_bar := View{
+                                        visible: false, width: Fill, height: 44, align: Align{ x: 0.5, y: 0.5 }
+                                        SmallLabel{ text: "Канал только для чтения" }
+                                    }
+                                    send_options := GlassIsland{
+                                        width: Fill, height: Fit, visible: false, flow: Right{wrap: true}, align: Align{x: 1.0}, padding: 6, spacing: 6
+                                        quiet_send := ChatAction{text: "Отправить без звука", height: 32}
+                                        schedule_toggle := ChatAction{text: "Запланировать…", height: 32}
+                                    }
+                                    schedule_bar := View{
+                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 6
+                                        padding: Inset{ left: 12, right: 12 }
+                                        SmallLabel{ text: "Местное время" }
+                                        schedule_date := SearchInput{ width: 196, empty_text: "ДД.ММ.ГГГГ ЧЧ:ММ" }
+                                        schedule_cancel := ChatAction{text: "Отмена"}
+                                        schedule_submit := ChatAction{ text: "Запланировать", height: 32 }
+                                    }
+                                    composer := View{
+                                        width: Fill, height: Fit
+                                        padding: Inset{ left: 12, top: 6, bottom: 10, right: 12 }
+                                        GlassCapsule{
+                                            width: Fill, height: Fit, flow: Right
+                                            padding: Inset{ left: 8, right: 8, top: 4, bottom: 4 }
+                                            spacing: 8, align: Align{ y: 0.5 }
+                                            draw_bg +: { tint: #233342, transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
+                                            attach_file := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 6.0 } }
+                                            draft := TextInput{
+                                                width: Fill, height: 40, margin: 0
+                                                padding: Inset{ left: 8, right: 8, top: 11, bottom: 11 }
+                                                empty_text: "Сообщение…"
+                                                draw_bg +: { pixel: fn() { return #00000000; } }
+                                                draw_text +: {
+                                                    color: #f2f3f5, color_focus: #ffffff
+                                                    color_empty: #9caac2, color_empty_hover: #c6c9cf, color_empty_focus: #9caac2
+                                                    text_style +: { font_size: 12.5 }
+                                                }
+                                            }
+                                            choose_sticker := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 7.0 } }
+                                            send := SendButton{}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        stickers := SolidView{
+                            width: 298, height: Fill, flow: Down, spacing: 8, padding: 10, visible: false
+                            show_bg: true, draw_bg +: {color: #17212b}
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 2
+                                tab_emoji := SelectorButton{text: "Эмодзи", width: Fill, height: 36}
+                                tab_packs := SelectorButton{text: "Стикеры", width: Fill, height: 36}
+                                tab_gifs := SelectorButton{text: "GIF", width: Fill, height: 36}
+                                stickers_close := ChatAction{text: "×", width: 30, height: 36}
+                            }
+                            emoji_panel := View{
+                                visible: false, width: Fill, height: Fill
+                                emoji_grid := PortalList{
+                                    width: Fill, height: Fill
+                                    EmojiRow := View{
+                                        width: Fill, height: 42, flow: Right
+                                        emoji_0 := ChatAction{width: Fill, height: 42, padding: 0, draw_text +: {text_style +: {font_size: 17}}}
+                                        emoji_1 := ChatAction{width: Fill, height: 42, padding: 0, draw_text +: {text_style +: {font_size: 17}}}
+                                        emoji_2 := ChatAction{width: Fill, height: 42, padding: 0, draw_text +: {text_style +: {font_size: 17}}}
+                                        emoji_3 := ChatAction{width: Fill, height: 42, padding: 0, draw_text +: {text_style +: {font_size: 17}}}
+                                        emoji_4 := ChatAction{width: Fill, height: 42, padding: 0, draw_text +: {text_style +: {font_size: 17}}}
+                                        emoji_5 := ChatAction{width: Fill, height: 42, padding: 0, draw_text +: {text_style +: {font_size: 17}}}
+                                        emoji_6 := ChatAction{width: Fill, height: 42, padding: 0, draw_text +: {text_style +: {font_size: 17}}}
+                                    }
+                                }
+                            }
+                            picker_media := View{
+                                width: Fill, height: Fill, flow: Down, spacing: 8
+                                View{
+                                    width: Fill, height: Fit, flow: Right, align: Align{y: 0.5}
+                                    pack_prev := ChatAction{ text: "‹", width: 30 }
+                                    pack_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
+                                    pack_next := ChatAction{ text: "›", width: 30 }
+                                }
+                                sticker_tiles := PortalList{
+                                    width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
+                                    PackHeading := View{
+                                        width: Fill, height: 36, align: Align{y: 0.5}
+                                        title := SmallLabel{width: Fill, flow: Right}
+                                    }
+                                    StickerRow := View{
+                                        width: Fill, height: 84, flow: Right, spacing: 4
+                                        sticker_a := StickerTile{}
+                                        sticker_b := StickerTile{}
+                                        sticker_c := StickerTile{}
+                                    }
+                                }
+                                sticker_info := SmallLabel{width: Fill, flow: Right{wrap: true}}
+                            }
+                        }
+                    }
+
+                    telegram_screen := Surface{
+                        visible: false
+                        width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
+                        GlassIsland{
+                            width: 354, height: Fit, flow: Down, padding: 20, spacing: 10
+                            StrongLabel{ text: "Вход в Telegram", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
+                            telegram_api := View{
+                                width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
+                                telegram_api_id := PillInput{ width: Fill, height: 36, empty_text: "API ID" }
+                                telegram_api_hash := PillInput{ width: Fill, height: 36, empty_text: "API hash", is_password: true }
+                            }
+                            telegram_phone_row := View{
+                                width: Fill, height: Fit, visible: false
+                                telegram_phone := PillInput{ width: Fill, height: 36, empty_text: "+380…" }
+                            }
+                            telegram_code_row := View{
+                                width: Fill, height: Fit, visible: false
+                                telegram_code := PillInput{ width: Fill, height: 36, empty_text: "Код подтверждения", is_password: true }
+                            }
+                            telegram_password_row := View{
+                                width: Fill, height: Fit, visible: false
+                                telegram_password := PillInput{ width: Fill, height: 36, empty_text: "Облачный пароль", is_password: true }
+                            }
+                            telegram_status := SmallLabel{ width: Fill }
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                telegram_submit := SegmentButton{ text: "Продолжить", height: 34 }
+                                telegram_back := ChatAction{ text: "Назад в чаты" }
+                            }
+                        }
+                    }
+
+                    login_screen := Surface{
+                        visible: false
+                        width: Fill, height: Fill
+                        align: Align{ x: 0.5, y: 0.5 }
+                        GlassIsland{
+                            width: 380, height: Fit, flow: Down
+                            padding: 24, spacing: 10
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                PrismMark{}
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 3
+                                    StrongLabel{ text: "Вход в Discord", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
+                                    SmallLabel{ text: "Подключение из .env" }
+                                }
+                            }
+                            login_ack := CheckBox{ text: "Это мой аккаунт, вхожу сам" }
+                            credentials_form := View{
+                                width: Fill, height: Fit, flow: Down, spacing: 8
+                                login_name := PillInput{ width: Fill, height: 36, empty_text: "Email или телефон" }
+                                login_password := PillInput{ width: Fill, height: 36, empty_text: "Пароль", is_password: true }
+                                login_submit := SegmentButton{ text: "Войти", height: 34 }
+                            }
+                            mfa_form := View{
+                                visible: false
+                                width: Fill, height: Fit, flow: Down, spacing: 8
+                                SmallLabel{ width: Fill, text: "Код двухфакторной аутентификации" }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 4
+                                    mfa_totp := SegmentButton{ text: "Приложение" }
+                                    mfa_sms := SegmentButton{ text: "SMS" }
+                                    mfa_backup := SegmentButton{ text: "Резервный" }
+                                }
+                                mfa_code := PillInput{ width: Fill, height: 36, empty_text: "Код" }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 4
+                                    mfa_submit := SegmentButton{ text: "Подтвердить" }
+                                    mfa_send_sms := SegmentButton{ text: "Отправить SMS" }
+                                }
+                            }
+                            login_cancel := ChatAction{ text: "Назад", visible: false }
+                            Line{}
+                            token_input := PillInput{ width: Fill, height: 36, empty_text: "Или вставьте токен сессии", is_password: true }
+                            token_submit := SegmentButton{ text: "Войти по токену", height: 30 }
+                            login_status := SmallLabel{ width: Fill }
+                            login_preview := ChatAction{ text: "Локальный просмотр без входа" }
+                        }
+                    }
+                    home_screen := Surface{
+                        visible: false, width: Fill, height: Fill
+                        home_scroll := ScrollYView{
+                            width: Fill, height: Fill, flow: Down, align: Align{ x: 0.5 }
+                            home_panel := View{
+                            width: Fill, height: Fit, flow: Down
+                            padding: Inset{ top: 36, bottom: 32, left: 24, right: 24 }, spacing: 12
+                            StrongLabel{ text: "Главная", margin: Inset{ bottom: 4 }, draw_text +: { text_style: theme.font_bold { font_size: 26 } } }
+                            SmallLabel{ text: "ПРИЛОЖЕНИЯ", draw_text +: { color: #92b2e6, text_style: theme.font_bold { font_size: 10 } } }
+                            ModuleCard{
+                                View{
+                                    width: 44, height: 44, show_bg: true
+                                    draw_bg +: {
+                                        pixel: fn() {
+                                            let sdf = Sdf2d.viewport(self.pos * 44.0);
+                                            sdf.box(0.5, 0.5, 43.0, 43.0, 6.5);
+                                            sdf.fill(mix(#868aff, #5255d9, self.pos.y));
+                                            sdf.box(9.0, 14.0, 26.0, 16.0, 4.0);
+                                            sdf.fill(#ffffff);
+                                            sdf.circle(13.0, 27.0, 4.5);
+                                            sdf.fill(#ffffff);
+                                            sdf.circle(31.0, 27.0, 4.5);
+                                            sdf.fill(#ffffff);
+                                            sdf.circle(17.0, 22.0, 2.6);
+                                            sdf.fill(#6266e9);
+                                            sdf.circle(27.0, 22.0, 2.6);
+                                            sdf.fill(#6266e9);
+                                            return sdf.result;
+                                        }
+                                    }
+                                }
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 5
+                                    StrongLabel{ text: "Discord" }
+                                    profile_discord := SmallLabel{ width: Fill }
+                                }
+                                discord_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: #3680ce } }
+                            }
+                            telegram_module := ModuleCard{
+                                View{
+                                    width: 44, height: 44, show_bg: true
+                                    draw_bg +: {
+                                        pixel: fn() {
+                                            let sdf = Sdf2d.viewport(self.pos * 44.0);
+                                            sdf.box(0.5, 0.5, 43.0, 43.0, 6.5);
+                                            sdf.fill(mix(#55c7fa, #1987db, self.pos.y));
+                                            sdf.move_to(7.0, 22.0);
+                                            sdf.line_to(35.0, 11.0);
+                                            sdf.line_to(15.0, 25.0);
+                                            sdf.close_path();
+                                            sdf.fill(#ffffff);
+                                            sdf.move_to(15.0, 25.0);
+                                            sdf.line_to(35.0, 11.0);
+                                            sdf.line_to(17.0, 32.0);
+                                            sdf.close_path();
+                                            sdf.fill(#bbdfff);
+                                            sdf.move_to(19.0, 25.0);
+                                            sdf.line_to(35.0, 11.0);
+                                            sdf.line_to(30.0, 33.0);
+                                            sdf.close_path();
+                                            sdf.fill(#ffffff);
+                                            return sdf.result;
+                                        }
+                                    }
+                                }
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 5
+                                    StrongLabel{ text: "Telegram" }
+                                    profile_telegram_row := View{
+                                        width: Fill, height: Fit
+                                        profile_telegram := SmallLabel{ width: Fill }
+                                    }
+                                }
+                                telegram_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: #3680ce } }
+                            }
+                            SmallLabel{ text: "ХРАНИЛИЩЕ", margin: Inset{ top: 20 }, draw_text +: { color: #92b2e6, text_style: theme.font_bold { font_size: 10 } } }
+                            ModuleCard{
+                                flow: Down, align: Align{ y: 0.0 }, spacing: 16
+                                View{
+                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                    View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 5
+                                        StrongLabel{ text: "Дисковый кэш" }
+                                        cache_size := SmallLabel{ text: "Вычисляю размер…" }
+                                    }
+                                    clear_cache := SegmentButton{ width: 106, text: "Очистить", height: 34 }
+                                }
+                                Line{}
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 5
+                                    StrongLabel{ text: "Папка профиля" }
+                                    profile_path := SmallLabel{ width: Fill }
+                                }
+                            }
+                            home_status := SmallLabel{ width: Fill }
+                            }
+
+                        }
+                    }
+
+                    }
+                    }
+                    message_overlay := MessageMenuOverlay{
+                        content: View{
+                            width: Fill, height: Fill, flow: Overlay
+                            quick_reactions := GlassIsland{
+                                width: 208, height: 36, flow: Right, visible: false
+                                padding: 4, spacing: 3
+                                draw_bg +: { corner: 18.0, transmission: 0.30, surface_alpha: 0.90, tint: #253447, edge_light: 0.57 }
+                                react_fire := QuickReaction{ text: "🔥" }
+                                react_heart := QuickReaction{ text: "❤️" }
+                                react_like := QuickReaction{ text: "👍" }
+                                react_laugh := QuickReaction{ text: "😁" }
+                                react_cry := QuickReaction{ text: "😭" }
+                                react_shock := QuickReaction{ text: "🤯" }
+                            }
+                            message_menu := GlassIsland{
+                                width: 208, height: Fit, flow: Down, visible: false
+                                padding: 8, spacing: 4
+                                draw_bg +: { corner: 20.0, transmission: 0.30, surface_alpha: 0.86, tint: #253447, edge_light: 0.57 }
+                                menu_reply := MessageMenuItem{ text: "Ответить" }
+                                menu_copy := MessageMenuItem{ text: "Копировать текст" }
+                                menu_translate := MessageMenuItem{ text: "Перевести на русский", visible: false }
+                                menu_history := MessageMenuItem{ text: "История правок", visible: false }
+                                menu_pin := MessageMenuItem{ text: "Закрепить", visible: false }
+                                menu_forward := MessageMenuItem{ text: "Переслать", visible: false }
+                                menu_edit := MessageMenuItem{ text: "Изменить" }
+                                menu_delete := MessageMenuItem{
+                                    text: "Удалить"
+                                    draw_text +: { color: #ffc1be, color_hover: #ffdad6, color_focus: #ffdad6, color_down: #ffdad6 }
+                                }
+                            }
+                            lightbox := View{
+                                visible: false, width: Fill, height: Fill, flow: Down
+                                padding: Inset{ top: 14, left: 20, right: 20, bottom: 20 }, spacing: 12
+                                show_bg: true
+                                draw_bg +: { pixel: fn() { return #090f19f2; } }
+                                lightbox_toolbar := GlassIsland{
+                                    width: Fill, height: 42, flow: Right, spacing: 8
+                                    padding: Inset{ left: 12, right: 6 }, align: Align{ y: 0.5 }, spacing: 6
+                                    View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: #55adff} }
+                                    draw_bg +: { corner: 16.0, tint: #273951, transmission: 0.38, surface_alpha: 0.87 }
+                                    lightbox_status := SmallLabel{ width: Fill, flow: Right }
+                                    lightbox_save := ChatAction{ text: "Сохранить как…", height: 32 }
+                                    lightbox_close := ChatAction{ text: "Закрыть", height: 32 }
+                                }
+                                View{
+                                    width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
+                                    lightbox_image := Image{ width: Fill, height: Fill, fit: Smallest }
+                                }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Script, ScriptHook, Widget)]
+struct ReactionStrip {
+    #[uid]
+    uid: WidgetUid,
+    #[source]
+    source: ScriptObjectRef,
+    #[walk]
+    walk: Walk,
+    #[layout]
+    layout: Layout,
+    #[rust]
+    #[redraw]
+    #[area]
+    area: Area,
+    #[rust]
+    #[visible]
+    visible: bool,
+    #[live]
+    chip: ScriptObjectRef,
+    #[rust]
+    buttons: Vec<WidgetRef>,
+    #[rust]
+    reactions: Vec<MessageReaction>,
+    #[rust]
+    interactive: bool,
+}
+
+impl ReactionStrip {
+    fn update(&mut self, cx: &mut Cx, reactions: &[MessageReaction], interactive: bool) {
+        if self.reactions == reactions && self.interactive == interactive {
+            return;
+        }
+        self.reactions = reactions.to_vec();
+        self.interactive = interactive;
+        self.visible = !reactions.is_empty();
+        self.buttons.resize_with(reactions.len(), || {
+            cx.with_vm(|vm| WidgetRef::script_from_value(vm, self.chip.as_object().into()))
+        });
+        for (button, reaction) in self.buttons.iter().zip(reactions) {
+            button.set_text(cx, &format!("{} {}", reaction.emoji, reaction.count));
+            let button = button.as_button();
+            button.set_enabled(cx, interactive);
+            chat_ui::set_selected(cx, button, reaction.chosen, Animate::No);
+        }
+    }
+
+    #[cfg(feature = "telegram")]
+    fn clicked(&self, actions: &Actions) -> Option<&str> {
+        self.interactive.then_some(())?;
+        self.buttons
+            .iter()
+            .zip(&self.reactions)
+            .find(|(button, _)| button.as_button().clicked(actions))
+            .map(|(_, reaction)| reaction.emoji.as_str())
+    }
+}
+
+impl Widget for ReactionStrip {
+    fn handle_event(&mut self, cx: &mut Cx, event: &Event, scope: &mut Scope) {
+        if self.interactive {
+            for button in &self.buttons {
+                button.handle_event(cx, event, scope);
+            }
+        }
+    }
+
+    fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, walk: Walk) -> DrawStep {
+        cx.begin_turtle(walk, self.layout);
+        for button in &self.buttons {
+            button.draw_all(cx, scope);
+        }
+        cx.end_turtle_with_area(&mut self.area);
+        DrawStep::done()
+    }
+}
+
+#[derive(Script, ScriptHook, Widget)]
+struct MessageMenuOverlay {
+    #[uid]
+    uid: WidgetUid,
+    #[source]
+    source: ScriptObjectRef,
+    #[live]
+    #[find]
+    #[area]
+    content: View,
+    #[redraw]
+    #[live]
+    draw_list: DrawList2d,
+    #[walk]
+    walk: Walk,
+}
+
+impl Widget for MessageMenuOverlay {
+    fn handle_event(&mut self, cx: &mut Cx, event: &Event, scope: &mut Scope) {
+        self.content.handle_event(cx, event, scope);
+    }
+
+    fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, _walk: Walk) -> DrawStep {
+        // This list is composited above the window and never advances the workspace turtle.
+        self.draw_list.begin_overlay_reuse(cx);
+        cx.begin_root_turtle_for_pass(Layout::flow_overlay());
+        self.content.draw_all(cx, scope);
+        cx.end_pass_sized_turtle();
+        self.draw_list.end(cx);
+        DrawStep::done()
+    }
+}
+
+app_main!(App);
+
+// Makepad 2 reserves the OS main thread for its platform event loop.
+#[cfg(not(target_os = "android"))]
+pub fn run() {
+    #[cfg(all(windows, feature = "telegram"))]
+    let _paste_hook = telegram_media::windows_paste::Hook::install();
+    main();
+}
+
+#[derive(Script, ScriptHook)]
+pub struct App {
+    #[live]
+    ui: WidgetRef,
+    #[rust]
+    chat: ChatUi,
+    #[rust]
+    login: LoginUi,
+}
+
+#[cfg(test)]
+fn test_app(cx: &mut Cx) -> App {
+    cx.with_vm(|vm| {
+        let value = App::script_mod(vm);
+        App::script_from_value(vm, value)
+    })
+}
+
+#[cfg(windows)]
+fn initial_window(cx: &mut Cx, ui: &WidgetRef) {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::{
+            HiDpi::GetDpiForSystem,
+            WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW},
+        },
+    };
+    let mut work = RECT::default();
+    // SPI_GETWORKAREA writes one RECT in physical screen coordinates.
+    if unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0) } == 0
+    {
+        return;
+    }
+    let scale = unsafe { GetDpiForSystem() }.max(96) as f32 / 96.0;
+    let width = (work.right - work.left) as f32;
+    let height = (work.bottom - work.top) as f32;
+    let size = vec2(
+        (width / scale * 0.9).min(1240.0),
+        (height / scale * 0.89).min(820.0),
+    );
+    let position = vec2(
+        work.left as f32 + (width - size.x * scale) * 0.5,
+        work.top as f32 + (height - size.y * scale) * 0.5,
+    );
+    let mut window = ui.widget(cx, ids!(main_window));
+    script_apply_eval!(cx,window,{window +: {position: #(position),inner_size: #(size)}});
+}
+
+impl AppMain for App {
+    fn script_mod(vm: &mut ScriptVm) -> ScriptValue {
+        makepad_widgets::script_mod(vm);
+        self::script_mod(vm)
+    }
+    fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
+        #[cfg(windows)]
+        if matches!(event, Event::Startup) {
+            initial_window(cx, &self.ui);
+        }
+        if let Event::Draw(event) = event {
+            let mut draw = CxDraw::new(cx, event);
+            self.draw_chat(&mut Cx2d::new(&mut draw));
+            return;
+        }
+        #[cfg(feature = "telegram")]
+        if self.telegram_media_event(cx, event) {
+            return;
+        }
+        if self.message_menu_event(cx, event) {
+            return;
+        }
+        self.login_event(cx, event);
+        self.chat_event(cx, event);
+        self.ui.handle_event(cx, event, &mut Scope::empty());
+        #[cfg(all(windows, feature = "telegram"))]
+        telegram_media::windows_paste::set_draft_focused(self.attachment_target(cx));
+    }
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview"))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use makepad_widgets::{button::ButtonAction, text_input::TextInputAction};
+    use prism_core::{model::ServiceId, storage::StorageEngine};
+
+    use super::*;
+
+    fn wait_for(app: &mut App, cx: &mut Cx, ready: impl Fn(&App, &Cx) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready(app, cx) {
+            assert!(
+                Instant::now() < deadline,
+                "UI worker timed out: {}",
+                app.ui.label(cx, ids!(status)).text()
+            );
+            app.handle_event(cx, &Event::Signal);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn makepad_first_frame() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        cx.with_vm(|vm| vm.capture_errors());
+        let mut app = crate::test_app(&mut cx);
+        assert_draws(&mut app, &mut cx);
+    }
+
+    fn assert_draws(app: &mut App, cx: &mut Cx) {
+        app.handle_event(
+            cx,
+            &Event::Draw(DrawEvent {
+                redraw_all: true,
+                ..Default::default()
+            }),
+        );
+        let errors = cx.with_vm(|vm| vm.take_errors());
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn chat_signal_yields_before_draining_a_burst() {
+        use crate::chat_worker::Response;
+
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let sender = app.chat.incoming.sender();
+        for index in 0..128 {
+            assert!(
+                sender
+                    .send(Response::ModuleStatus(index.to_string()))
+                    .is_ok()
+            );
+        }
+
+        app.handle_event(&mut cx, &Event::Signal);
+        let status = app.ui.label(&cx, ids!(home_status)).text();
+        assert!(status.parse::<usize>().is_ok_and(|value| value < 127));
+        wait_for(&mut app, &mut cx, |app, _cx| {
+            app.ui.label(_cx, ids!(home_status)).text() == "127"
+        });
+    }
+
+    fn click(app: &mut App, cx: &mut Cx, widget: WidgetRef, group: Option<(WidgetUid, WidgetUid)>) {
+        assert!(!widget.is_empty());
+        let actions = cx.capture_actions(|cx| {
+            let emit = |cx: &mut Cx| {
+                cx.widget_action(
+                    widget.widget_uid(),
+                    ButtonAction::Clicked(KeyModifiers::default()),
+                )
+            };
+            if let Some((list, row)) = group {
+                cx.group_widget_actions(list, row, emit);
+            } else {
+                emit(cx);
+            }
+        });
+        app.handle_event(cx, &Event::Actions(actions));
+    }
+
+    fn change_input(app: &mut App, cx: &mut Cx, input: &[LiveId], text: &str) {
+        let input = app.ui.text_input(cx, input);
+        input.set_text(cx, text);
+        let actions = cx.capture_actions(|cx| {
+            cx.widget_action(input.widget_uid(), TextInputAction::Changed(text.into()));
+        });
+        app.handle_event(cx, &Event::Actions(actions));
+    }
+
+    #[test]
+    fn home_tab_shows_settings_and_hides_disabled_module() {
+        use crate::chat_worker::{Request, Service};
+        use makepad_widgets::check_box::CheckBoxAction;
+
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let (sender, requests) = std::sync::mpsc::sync_channel(8);
+        app.chat.outgoing = Some(sender);
+        let home = app.ui.widget(&cx, ids!(home_service));
+        click(&mut app, &mut cx, home, None);
+        assert!(app.ui.view(&cx, ids!(home_screen)).visible());
+        assert!(!app.ui.view(&cx, ids!(chat_root)).visible());
+        assert!(matches!(requests.try_recv(), Ok(Request::Cache(false))));
+
+        let toggle = app.ui.check_box(&cx, ids!(discord_enabled));
+        assert!(toggle.active(&cx));
+        let actions = cx.capture_actions(|cx| {
+            cx.widget_action(toggle.widget_uid(), CheckBoxAction::Change(false));
+        });
+        app.handle_event(&mut cx, &Event::Actions(actions));
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::SetModule(Service::Discord, false))
+        ));
+        assert!(!app.ui.button(&cx, ids!(discord_service)).visible());
+        assert!(app.ui.view(&cx, ids!(home_screen)).visible());
+    }
+
+    #[cfg(feature = "telegram")]
+    #[test]
+    fn telegram_switches_service_and_reconciles_the_server_message_id() {
+        telegram_chat_scenario(false);
+    }
+
+    #[cfg(feature = "telegram")]
+    #[test]
+    fn telegram_photo_frame() {
+        telegram_chat_scenario(true);
+    }
+
+    #[cfg(feature = "telegram")]
+    fn telegram_chat_scenario(draw_photo: bool) {
+        use std::sync::mpsc;
+
+        use ::image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+        use prism_core::model::{
+            ChannelKind, ChatMessage, EntityId, ReadState, StateSnapshot, UnifiedChannel,
+            UnifiedMessage, UnifiedUser,
+        };
+
+        use crate::chat_worker::{
+            Request, Response, Service, TelegramCommand, TelegramLogin, TelegramStep,
+        };
+
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let (send, requests) = mpsc::sync_channel(16);
+        let output = app.chat.incoming.sender();
+        let deliver = |app: &mut App, cx: &mut Cx, response| {
+            output
+                .send(Response::Telegram(Box::new(response)))
+                .ok()
+                .unwrap();
+            app.handle_event(cx, &Event::Signal);
+        };
+        app.chat.outgoing = Some(send);
+        let tg = app.ui.widget(&cx, ids!(telegram_service));
+        click(&mut app, &mut cx, tg, None);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::Select(Service::Telegram))
+        ));
+        assert!(app.ui.view(&cx, ids!(telegram_screen)).visible());
+        let fields = [
+            (TelegramStep::Credentials, ids!(telegram_api)),
+            (TelegramStep::Phone, ids!(telegram_phone_row)),
+            (TelegramStep::Code, ids!(telegram_code_row)),
+            (TelegramStep::Password, ids!(telegram_password_row)),
+        ];
+        for (step, _) in fields {
+            deliver(
+                &mut app,
+                &mut cx,
+                Response::TelegramLogin(TelegramLogin {
+                    step,
+                    text: "".into(),
+                }),
+            );
+            for (field_step, field) in fields {
+                assert_eq!(app.ui.view(&cx, field).visible(), step == field_step);
+            }
+        }
+
+        let id = |remote: &str| EntityId {
+            service: ServiceId("telegram".into()),
+            remote: remote.into(),
+        };
+        let account = UnifiedUser {
+            id: id("1"),
+            display_name: "Мира".into(),
+            avatar_url: None,
+        };
+        let peer = UnifiedUser {
+            id: id("2"),
+            display_name: "Илья".into(),
+            avatar_url: None,
+        };
+        let channel = UnifiedChannel {
+            id: peer.id.clone(),
+            guild: None,
+            parent: None,
+            name: peer.display_name.clone(),
+            kind: ChannelKind::Direct,
+            participants: vec![account.id.clone(), peer.id.clone()],
+            position: None,
+            topic: None,
+        };
+        let channel_id = channel.id.clone();
+        let broadcast = UnifiedChannel {
+            id: id("-1000000000123"),
+            name: "Новости".into(),
+            kind: ChannelKind::Announcement,
+            ..channel.clone()
+        };
+        let broadcast_id = broadcast.id.clone();
+        let saved = UnifiedChannel {
+            id: account.id.clone(),
+            name: "Избранное".into(),
+            ..channel.clone()
+        };
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Ready(Box::new(StateSnapshot {
+                users: vec![account, peer.clone()],
+                channels: vec![broadcast, channel, saved],
+                ..StateSnapshot::default()
+            })),
+        );
+        assert!(!app.ui.view(&cx, ids!(telegram_screen)).visible());
+        assert!(!app.ui.view(&cx, ids!(discord_tabs)).visible());
+        assert_eq!(
+            app.ui.button(&cx, ids!(telegram_service)).text(),
+            "Telegram"
+        );
+        assert_eq!(app.ui.label(&cx, ids!(service_title)).text(), "Чаты");
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Илья");
+        let Ok(Request::Open(revision, selected, None)) = requests.try_recv() else {
+            panic!("opens a Telegram chat")
+        };
+        assert_eq!(selected, channel_id);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::TelegramPresence(
+                channel_id.clone(),
+                prism_telegram::UserPresence::OnlineUntil(i32::MAX),
+            ),
+        );
+        assert_eq!(app.ui.label(&cx, ids!(channel_context)).text(), "Онлайн");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Typing(channel_id.clone(), peer.id.clone(), true),
+        );
+        assert_eq!(app.ui.label(&cx, ids!(typing)).text(), "Илья печатает…");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Typing(channel_id.clone(), peer.id.clone(), false),
+        );
+        assert!(!app.ui.view(&cx, ids!(typing_indicator)).visible());
+
+        let schedule = app.ui.widget(&cx, ids!(schedule_toggle));
+        click(&mut app, &mut cx, schedule, None);
+        assert!(app.ui.view(&cx, ids!(schedule_bar)).visible());
+        assert!(!app.ui.button(&cx, ids!(send)).visible());
+        let submit = app.ui.widget(&cx, ids!(schedule_submit));
+        app.ui
+            .text_input(&cx, ids!(draft))
+            .set_text(&mut cx, "Позже");
+        let date = app.ui.text_input(&cx, ids!(schedule_date));
+        let future = date.text();
+        date.set_text(&mut cx, "01.01.2000 00:00");
+        click(&mut app, &mut cx, submit.clone(), None);
+        assert!(requests.try_recv().is_err());
+        date.set_text(&mut cx, &future);
+        click(&mut app, &mut cx, submit.clone(), None);
+        let Ok(Request::Schedule(row, None, _)) = requests.try_recv() else {
+            panic!("scheduled text")
+        };
+        assert_eq!(row.message.body, "Позже");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(row.message.id, channel_id.clone(), Err("offline".into())),
+        );
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "Позже");
+        click(&mut app, &mut cx, submit, None);
+        let Ok(Request::Schedule(row, None, _)) = requests.try_recv() else {
+            panic!("retry")
+        };
+        app.ui
+            .text_input(&cx, ids!(draft))
+            .set_text(&mut cx, "Новый текст");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(row.message.id, channel_id.clone(), Ok(None)),
+        );
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "Новый текст");
+        app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "");
+        assert!(!app.ui.view(&cx, ids!(schedule_bar)).visible());
+        let scope = app.ui.widget(&cx, ids!(scope_toggle));
+        assert_eq!(scope.text(), "Все чаты");
+        change_input(&mut app, &mut cx, ids!(search), "текст");
+        click(&mut app, &mut cx, scope.clone(), None);
+        assert_eq!(scope.text(), "Этот чат");
+        let Ok(Request::Search(local, query, Some(target))) = requests.try_recv() else {
+            panic!("scoped search")
+        };
+        assert_eq!(target, channel_id);
+        assert_eq!(query, "текст");
+        click(&mut app, &mut cx, scope.clone(), None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::Search(global, _, None)) if global > local)
+        );
+        assert_eq!(scope.text(), "Все чаты");
+        change_input(&mut app, &mut cx, ids!(search), "");
+        let options = app.ui.widget(&cx, ids!(dialog_options_toggle));
+        click(&mut app, &mut cx, options.clone(), None);
+        let create = app.ui.widget(&cx, ids!(folder_create));
+        click(&mut app, &mut cx, create.clone(), None);
+        assert!(requests.try_recv().is_err());
+        change_input(&mut app, &mut cx, ids!(folder_new_name), "Задачи");
+        click(&mut app, &mut cx, create, None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::EditFolder(prism_telegram::FolderEdit::Create(name, id))) if name == "Задачи" && id == channel_id)
+        );
+        click(&mut app, &mut cx, options.clone(), None);
+        let pin_chat = app.ui.widget(&cx, ids!(pin_dialog));
+        assert_eq!(pin_chat.text(), "Закрепить чат");
+        click(&mut app, &mut cx, pin_chat.clone(), None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::PinDialog(id, None, true)) if id == channel_id)
+        );
+        let before_pin = app.chat.snapshot.clone();
+        let mut snapshot = before_pin.clone();
+        snapshot
+            .channels
+            .iter_mut()
+            .find(|c| c.id == channel_id)
+            .unwrap()
+            .position = Some(0);
+        deliver(&mut app, &mut cx, Response::Dialogs(Box::new(snapshot)));
+        click(&mut app, &mut cx, options.clone(), None);
+        assert_eq!(pin_chat.text(), "Открепить чат");
+        click(&mut app, &mut cx, pin_chat, None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::PinDialog(id, None, false)) if id == channel_id)
+        );
+        deliver(&mut app, &mut cx, Response::Dialogs(Box::new(before_pin)));
+        click(&mut app, &mut cx, options.clone(), None);
+        let mentions = app.ui.widget(&cx, ids!(clear_mentions));
+        assert!(!mentions.visible());
+        let mut read_mentions = ReadState {
+            channel: channel_id.clone(),
+            last_read_message: None,
+            unread_count: Some(5),
+            mention_count: 2,
+        };
+        deliver(&mut app, &mut cx, Response::Read(read_mentions.clone()));
+        assert!(mentions.visible());
+        click(&mut app, &mut cx, mentions.clone(), None);
+        assert!(matches!(requests.try_recv(), Ok(Request::ClearMentions(id)) if id == channel_id));
+        assert_eq!(app.chat.snapshot.read_states[0].mention_count, 2);
+        read_mentions.mention_count = 0;
+        deliver(&mut app, &mut cx, Response::Read(read_mentions));
+        click(&mut app, &mut cx, options.clone(), None);
+        assert!(!mentions.visible());
+        assert_eq!(app.chat.snapshot.read_states[0].unread_count, Some(5));
+        let mute = app.ui.widget(&cx, ids!(mute_dialog));
+        click(&mut app, &mut cx, mute.clone(), None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::MuteChat(channel, true)) if channel == channel_id)
+        );
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::TelegramDialogChanged(
+                channel_id.clone(),
+                prism_telegram::DialogState {
+                    mute_until: i32::MAX,
+                    ..Default::default()
+                },
+            ),
+        );
+        click(&mut app, &mut cx, options.clone(), None);
+        assert_eq!(mute.text(), "Включить уведомления");
+        click(&mut app, &mut cx, mute, None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::MuteChat(channel, false)) if channel == channel_id)
+        );
+        click(&mut app, &mut cx, options.clone(), None);
+        let archive = app.ui.widget(&cx, ids!(archive_dialog));
+        click(&mut app, &mut cx, archive.clone(), None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::ArchiveChat(channel, true)) if channel == channel_id)
+        );
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::TelegramDialogChanged(
+                channel_id.clone(),
+                prism_telegram::DialogState {
+                    folder_id: 1,
+                    ..Default::default()
+                },
+            ),
+        );
+        click(&mut app, &mut cx, options, None);
+        assert_eq!(archive.text(), "Из архива");
+        click(&mut app, &mut cx, archive, None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::ArchiveChat(channel, false)) if channel == channel_id)
+        );
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::TelegramDialogChanged(channel_id.clone(), Default::default()),
+        );
+        let toggle = app.ui.widget(&cx, ids!(choose_sticker));
+        assert!(toggle.visible());
+        click(&mut app, &mut cx, toggle.clone(), None);
+        assert!(app.ui.view(&cx, ids!(stickers)).visible());
+        let Ok(Request::StickerPacks(rev)) = requests.try_recv() else {
+            panic!("installed packs")
+        };
+        let packs = ["first", "second"].map(|name| prism_telegram::StickerPack {
+            title: name.into(),
+            short_name: name.into(),
+        });
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::StickerPacks(rev, Ok(packs.into())),
+        );
+        let Ok(Request::PackStickers(first, name)) = requests.try_recv() else {
+            panic!("first pack")
+        };
+        assert_eq!(name, "first");
+        // An empty pack should automatically advance without changing the revision.
+        deliver(&mut app, &mut cx, Response::PackStickers(first, Ok(vec![])));
+        let Ok(Request::PackStickers(auto_rev, name)) = requests.try_recv() else {
+            panic!("automatically load the next pack")
+        };
+        assert_eq!(auto_rev, first);
+        assert_eq!(name, "second");
+        let next = app.ui.widget(&cx, ids!(pack_next));
+        click(&mut app, &mut cx, next, None);
+        let Ok(Request::PackStickers(second, name)) = requests.try_recv() else {
+            panic!("second pack")
+        };
+        assert_eq!(name, "second");
+        deliver(&mut app, &mut cx, Response::PackStickers(first, Ok(vec![])));
+        assert_eq!(
+            app.ui.label(&cx, ids!(sticker_info)).text(),
+            "Загружаю набор…"
+        );
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::PackStickers(second, Ok(vec![])),
+        );
+        assert_eq!(
+            app.ui.label(&cx, ids!(sticker_info)).text(),
+            "Нет поддерживаемых стикеров"
+        );
+        click(&mut app, &mut cx, toggle, None);
+        assert!(!app.ui.view(&cx, ids!(stickers)).visible());
+        deliver(&mut app, &mut cx, Response::StickerPacks(rev, Ok(vec![])));
+        assert!(!app.ui.view(&cx, ids!(stickers)).visible());
+        assert!(
+            !app.ui
+                .portal_list(&cx, ids!(sticker_tiles))
+                .item(&mut cx, 0, id!(StickerRow))
+                .widget(&cx, ids!(sticker_a))
+                .button(&cx, ids!(sticker_send))
+                .is_empty()
+        );
+
+        let list = app.ui.portal_list(&cx, ids!(chat));
+        for (index, template) in [id!(MessageRow), id!(LocalRow)].into_iter().enumerate() {
+            let row = list.item(&mut cx, index, template);
+            let lane = row.view(&cx, ids!(message_lane));
+            let lane = lane.borrow().unwrap();
+            assert_eq!(
+                lane.layout.align.x,
+                if template == id!(LocalRow) { 1.0 } else { 0.0 }
+            );
+            assert!(!row.widget(&cx, ids!(post_photo)).is_empty());
+            assert!(!row.widget(&cx, ids!(post_link_title)).is_empty());
+        }
+        let initial: ChatMessage = UnifiedMessage {
+            id: id("message:7"),
+            channel: channel_id.clone(),
+            author: peer.id,
+            sent_at_unix_ms: 1,
+            body: "Привет".into(),
+            attachments: vec![],
+        }
+        .into();
+        let read = ReadState {
+            channel: channel_id.clone(),
+            last_read_message: Some(initial.message.id.clone()),
+            unread_count: Some(0),
+            mention_count: 0,
+        };
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Opened(revision, None, Ok((vec![initial.clone()], read.clone()))),
+        );
+        let mut refreshed = initial;
+        refreshed.message.body = "[Фото]".into();
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Opened(revision, None, Ok((vec![refreshed], read.clone()))),
+        );
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Opened(revision - 1, None, Ok((vec![], read.clone()))),
+        );
+        assert_eq!(app.chat.rows[0].message.body, "[Фото]");
+
+        if draw_photo {
+            // Drawing requests visible media, so keep it separate from the command sequence.
+            cx.with_vm(|vm| vm.capture_errors());
+            assert_draws(&mut app, &mut cx);
+            return;
+        }
+
+        let mut preview = Vec::new();
+        PngEncoder::new(&mut preview)
+            .write_image(&[32, 64, 128, 255], 1, 1, ExtendedColorType::Rgba8)
+            .unwrap();
+        let original = app.chat.rows[0].message.id.clone();
+        let preview_generation = app.chat.photo_generation;
+        let item = list.item(&mut cx, 0, id!(MessageRow));
+        app.chat.rows[0]
+            .message
+            .attachments
+            .push(prism_core::model::UnifiedAttachment {
+                id: id("spoiler:-77:photo"),
+                filename: "photo.jpg".into(),
+                url: String::new(),
+                content_type: Some("image/jpeg".into()),
+                size_bytes: 128,
+            });
+        let row_action = Some((list.widget_uid(), item.widget_uid()));
+        let target_button = item.widget(&cx, ids!(reveal_media));
+        click(&mut app, &mut cx, target_button, row_action);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::PostPreview(
+                preview_generation,
+                original.clone(),
+                Some(-77),
+                Some(crate::chat_worker::DecodedPostPreview {
+                    image: telegram_media::image_buffer(&preview, 640),
+                    link: None,
+                }),
+            ),
+        );
+        app.chat.rows[0].message.attachments[0].id = id("spoiler:-78:photo");
+        let target_button = item.widget(&cx, ids!(post_photo_open));
+        click(&mut app, &mut cx, target_button, row_action);
+        assert!(!app.ui.view(&cx, ids!(lightbox)).visible());
+        assert!(requests.try_recv().is_err());
+        app.chat.rows[0].message.attachments[0].id = id("spoiler:-77:photo");
+        let target_button = item.widget(&cx, ids!(post_photo_open));
+        click(&mut app, &mut cx, target_button, row_action);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::FullPhoto(_, _, _, Some(-77)))
+        ));
+        let close = app.ui.widget(&cx, ids!(lightbox_close));
+        click(&mut app, &mut cx, close, None);
+        app.chat.rows[0].message.attachments.clear();
+        let page = app.chat.rows.clone();
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Opened(revision, None, Ok((page, read))),
+        );
+        // A late preview must preserve the reading position, even before
+        // the next draw has refreshed PortalList's end-of-list state.
+        list.set_tail_range(false);
+        list.set_first_id_and_scroll(0, -78.0);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::PostPreview(
+                preview_generation,
+                original.clone(),
+                None,
+                Some(crate::chat_worker::DecodedPostPreview {
+                    image: telegram_media::image_buffer(&preview, 640),
+                    link: None,
+                }),
+            ),
+        );
+        assert_eq!((list.first_id(), list.scroll_position()), (0, -78.0));
+        let item = list.item(&mut cx, 0, id!(MessageRow));
+        // A recycled photo row must not request HD media for a sticker.
+        app.chat.rows[0]
+            .message
+            .attachments
+            .push(prism_core::model::UnifiedAttachment {
+                id: id("sticker:-42"),
+                filename: "sticker.webp".into(),
+                url: String::new(),
+                content_type: Some("image/webp".into()),
+                size_bytes: 128,
+            });
+        let target_button = item.widget(&cx, ids!(post_photo_open));
+        click(
+            &mut app,
+            &mut cx,
+            target_button,
+            Some((list.widget_uid(), item.widget_uid())),
+        );
+        assert!(!app.ui.view(&cx, ids!(lightbox)).visible());
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        app.chat.rows[0].message.attachments.clear();
+        let target_button = item.widget(&cx, ids!(post_photo_open));
+        click(
+            &mut app,
+            &mut cx,
+            target_button,
+            Some((list.widget_uid(), item.widget_uid())),
+        );
+        assert!(app.ui.view(&cx, ids!(lightbox)).visible());
+        let Ok(Request::FullPhoto(photo_revision, channel, message, None)) = requests.try_recv()
+        else {
+            panic!("loads the full-size photo");
+        };
+        assert_eq!((channel, message), (channel_id.clone(), original.clone()));
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::FullPhoto(
+                photo_revision,
+                Ok(telegram_media::image_buffer(&preview, 4096).unwrap()),
+            ),
+        );
+        let close = app.ui.widget(&cx, ids!(lightbox_close));
+        click(&mut app, &mut cx, close, None);
+        assert!(!app.ui.view(&cx, ids!(lightbox)).visible());
+
+        app.stage_attachment(
+            &mut cx,
+            crate::chat_worker::MediaDraft {
+                extra: vec![],
+                source: prism_telegram::MediaSource::Bytes([1, 2, 3].as_slice().into()),
+                filename: "example.pdf".into(),
+                size_bytes: 3,
+                as_photo: false,
+                can_send_as_photo: false,
+            },
+        );
+        assert!(app.ui.view(&cx, ids!(attachment_draft)).visible());
+        let bounds = Rect {
+            pos: dvec2(0.0, 0.0),
+            size: dvec2(900.0, 640.0),
+        };
+        app.show_message_menu(&mut cx, &original, dvec2(800.0, 500.0), bounds);
+        let reply = app.ui.widget(&cx, ids!(menu_reply));
+        click(&mut app, &mut cx, reply, None);
+        app.ui
+            .text_input(&cx, ids!(draft))
+            .set_text(&mut cx, "Подпись");
+        let clock = app.ui.widget(&cx, ids!(schedule_toggle));
+        click(&mut app, &mut cx, clock.clone(), None);
+        let later = app.ui.widget(&cx, ids!(schedule_submit));
+        click(&mut app, &mut cx, later, None);
+        let Ok(Request::Schedule(scheduled, Some(file), _)) = requests.try_recv() else {
+            panic!("schedule file")
+        };
+        assert_eq!(scheduled.reply_to, Some(original.clone()));
+        assert_eq!(file.filename, "example.pdf");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(
+                scheduled.message.id,
+                channel_id.clone(),
+                Err("offline".into()),
+            ),
+        );
+        assert!(app.ui.view(&cx, ids!(attachment_draft)).visible());
+        click(&mut app, &mut cx, clock, None);
+        let send_button = app.ui.widget(&cx, ids!(send));
+        click(&mut app, &mut cx, send_button, None);
+        let Ok(Request::SendMedia(row, draft)) = requests.try_recv() else {
+            panic!("sends the attached file")
+        };
+        assert_eq!(row.reply_to, Some(original.clone()));
+        assert_eq!(row.message.body, "Подпись");
+        assert_eq!(row.message.attachments[0].size_bytes, 3);
+        assert_eq!(draft.filename, "example.pdf");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(
+                row.message.id,
+                channel_id.clone(),
+                Err("Тестовый сбой отправки".into()),
+            ),
+        );
+        assert!(app.ui.view(&cx, ids!(attachment_draft)).visible());
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "Подпись");
+        let remove = app.ui.widget(&cx, ids!(attachment_remove));
+        click(&mut app, &mut cx, remove, None);
+        assert!(!app.ui.view(&cx, ids!(attachment_draft)).visible());
+
+        let send_button = app.ui.widget(&cx, ids!(send));
+        app.ui
+            .text_input(&cx, ids!(draft))
+            .set_text(&mut cx, "Ответ");
+        click(&mut app, &mut cx, send_button, None);
+        let Ok(Request::Send(mut server)) = requests.try_recv() else {
+            panic!("sends a Telegram draft")
+        };
+        let local = server.message.id.clone();
+        assert!(local.remote.starts_with("local:"));
+        server.message.id = id("message:8");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(local, channel_id.clone(), Ok(Some(server.clone()))),
+        );
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(
+                server.message.id.clone(),
+                channel_id.clone(),
+                Ok(Some(server.clone())),
+            ),
+        );
+        assert_eq!(app.chat.rows.len(), 2);
+        assert_eq!(app.chat.rows[1], server);
+        assert!(app.chat.pending.is_empty());
+        let bounds = Rect {
+            pos: dvec2(0.0, 0.0),
+            size: dvec2(900.0, 640.0),
+        };
+        let cursor = dvec2(800.0, 500.0);
+        app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
+        let translate = app.ui.widget(&cx, ids!(menu_translate));
+        assert!(translate.visible());
+        click(&mut app, &mut cx, translate, None);
+        let Ok(Request::Translate(rev, channel, message)) = requests.try_recv() else {
+            panic!("translate")
+        };
+        assert_eq!(channel, channel_id);
+        assert_eq!(message, server.message.id);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Translation(rev, Ok("Привет".into())),
+        );
+        assert_eq!(app.ui.label(&cx, ids!(edit_history_body)).text(), "Привет");
+        let close = app.ui.widget(&cx, ids!(close_edit_history));
+        click(&mut app, &mut cx, close, None);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Translation(rev, Ok("Поздний ответ".into())),
+        );
+        assert_eq!(app.ui.label(&cx, ids!(edit_history_body)).text(), "");
+        assert_eq!(app.chat.rows[1], server);
+        app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
+        let pin = app.ui.widget(&cx, ids!(menu_pin));
+        click(&mut app, &mut cx, pin, None);
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::Pin { channel, message, notify: false })
+                if channel == channel_id && message == server.message.id
+        ));
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Pinned(revision - 1, channel_id.clone(), Some(server.clone())),
+        );
+        assert!(!app.ui.view(&cx, ids!(pinned_bar)).visible());
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Pinned(revision, channel_id.clone(), Some(server.clone())),
+        );
+        assert!(app.ui.view(&cx, ids!(pinned_bar)).visible());
+        assert_eq!(app.ui.label(&cx, ids!(pinned_preview)).text(), "Ответ");
+        let menu = app.ui.widget(&cx, ids!(dialog_options_toggle));
+        let all = app.ui.widget(&cx, ids!(unpin_all));
+        for _ in 0..2 {
+            click(&mut app, &mut cx, menu.clone(), None);
+            assert!(all.visible());
+            click(&mut app, &mut cx, all.clone(), None);
+            assert!(requests.try_recv().is_err());
+            assert_eq!(all.text(), "Подтвердить открепление всех");
+            click(&mut app, &mut cx, menu.clone(), None);
+        }
+        click(&mut app, &mut cx, menu, None);
+        click(&mut app, &mut cx, all.clone(), None);
+        click(&mut app, &mut cx, all, None);
+        assert!(matches!(requests.try_recv(), Ok(Request::UnpinAll(id)) if id == channel_id));
+        assert!(app.ui.view(&cx, ids!(pinned_bar)).visible());
+        app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
+        assert_eq!(app.ui.button(&cx, ids!(menu_pin)).text(), "Открепить");
+        let unpin = app.ui.widget(&cx, ids!(pinned_unpin));
+        click(&mut app, &mut cx, unpin, None);
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::Unpin { channel, message })
+                if channel == channel_id && message == server.message.id
+        ));
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Pinned(revision, channel_id.clone(), None),
+        );
+        assert!(!app.ui.view(&cx, ids!(pinned_bar)).visible());
+
+        app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
+        // A channel with posting rights is a valid forwarding destination.
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::TelegramDialogChanged(
+                broadcast_id.clone(),
+                prism_telegram::DialogState {
+                    can_post: true,
+                    ..Default::default()
+                },
+            ),
+        );
+        let forward = app.ui.widget(&cx, ids!(menu_forward));
+        click(&mut app, &mut cx, forward, None);
+        assert!(app.ui.view(&cx, ids!(forward_picker)).visible());
+        let dialogs = app.ui.portal_list(&cx, ids!(forward_dialogs));
+        let target = dialogs.item(&mut cx, 0, id!(ForwardDialog));
+        let target_button = target.widget(&cx, ids!(forward_to));
+        click(
+            &mut app,
+            &mut cx,
+            target_button,
+            Some((dialogs.widget_uid(), target.widget_uid())),
+        );
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::Forward { from_channel, messages, to_channel })
+                if from_channel == channel_id && messages == [server.message.id.clone()] && to_channel == broadcast_id
+        ));
+        assert!(!app.ui.view(&cx, ids!(forward_picker)).visible());
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::TelegramDialogChanged(
+                broadcast_id.clone(),
+                prism_telegram::DialogState::default(),
+            ),
+        );
+
+        app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
+        assert!(app.ui.view(&cx, ids!(quick_reactions)).visible());
+        let like = app.ui.widget(&cx, ids!(react_like));
+        click(&mut app, &mut cx, like, None);
+        assert!(!app.ui.view(&cx, ids!(quick_reactions)).visible());
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::ToggleReaction { channel, message, emoji, add: true })
+                if channel == channel_id && message == server.message.id && emoji == "👍"
+        ));
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::ReactionToggled(
+                channel_id.clone(),
+                server.message.id.clone(),
+                Err("Реакция недоступна".into()),
+            ),
+        );
+        assert!(app.chat.rows[1].reactions.is_empty());
+        assert!(
+            app.ui
+                .label(&cx, ids!(status))
+                .text()
+                .contains("Реакция недоступна")
+        );
+
+        let reactions = vec![MessageReaction {
+            emoji: "👍".into(),
+            count: 3,
+            chosen: true,
+        }];
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::ReactionsChanged(
+                channel_id.clone(),
+                server.message.id.clone(),
+                reactions.clone(),
+            ),
+        );
+        assert_eq!(app.chat.rows[1].reactions, reactions);
+        let item = list.item(&mut cx, 1, id!(LocalRow));
+        let strip = item.widget(&cx, ids!(reactions));
+        let chip = {
+            let mut strip = strip.borrow_mut::<ReactionStrip>().unwrap();
+            strip.update(&mut cx, &reactions, true);
+            strip.buttons[0].clone()
+        };
+        assert_eq!(chip.text(), "👍 3");
+        click(
+            &mut app,
+            &mut cx,
+            chip,
+            Some((list.widget_uid(), item.widget_uid())),
+        );
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::ToggleReaction { channel, message, emoji, add: false })
+                if channel == channel_id && message == server.message.id && emoji == "👍"
+        ));
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::ReactionToggled(
+                channel_id.clone(),
+                server.message.id.clone(),
+                Ok(Vec::new()),
+            ),
+        );
+        assert!(app.chat.rows[1].reactions.is_empty());
+
+        server.deleted_at_ms = Some(20);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(
+                server.message.id.clone(),
+                channel_id.clone(),
+                Ok(Some(server.clone())),
+            ),
+        );
+        assert_eq!(app.chat.rows[1], server);
+        assert!(app.chat.snapshot.recent_messages.contains(&server.message));
+        for action in [
+            ids!(menu_reply),
+            ids!(menu_translate),
+            ids!(menu_edit),
+            ids!(menu_pin),
+            ids!(menu_forward),
+            ids!(react_like),
+        ] {
+            app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
+            assert!(!app.ui.view(&cx, ids!(quick_reactions)).visible());
+            let button = app.ui.widget(&cx, action);
+            click(&mut app, &mut cx, button, None);
+            assert!(!app.ui.view(&cx, ids!(compose_context)).visible());
+            assert!(!app.ui.view(&cx, ids!(forward_picker)).visible());
+            assert!(requests.try_recv().is_err());
+        }
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Saved(server.message.id, channel_id, Ok(None)),
+        );
+        assert_eq!(app.chat.rows.len(), 1);
+
+        app.ui
+            .text_input(&cx, ids!(draft))
+            .set_text(&mut cx, "Черновик");
+        let refreshed = Box::new(app.chat.snapshot.clone());
+        deliver(&mut app, &mut cx, Response::Dialogs(refreshed));
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "Черновик");
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Илья");
+        assert_eq!(app.chat.rows.len(), 1);
+
+        let list = app.ui.portal_list(&cx, ids!(chat));
+        let scroll = |app: &mut App, cx: &mut Cx| {
+            let actions = cx.capture_actions(|cx| {
+                cx.widget_action(
+                    list.widget_uid(),
+                    makepad_widgets::portal_list::PortalListAction::Scroll,
+                );
+            });
+            app.handle_event(cx, &Event::Actions(actions));
+        };
+        // Reaching the edge before the first network page finishes must not
+        // require an extra wheel event after HistorySynced.
+        list.set_first_id_and_scroll(0, 13.0);
+        let edge = cx.capture_actions(|cx| {
+            cx.widget_action(
+                list.widget_uid(),
+                makepad_widgets::portal_list::PortalListAction::ReachedStart,
+            );
+        });
+        app.handle_event(&mut cx, &Event::Actions(edge));
+        assert!(requests.try_recv().is_err());
+        deliver(&mut app, &mut cx, Response::HistorySynced(revision));
+        let Ok(Request::OlderHistory(page, peer, before)) = requests.try_recv() else {
+            panic!("requests Telegram history before the first message");
+        };
+        assert_eq!(page, revision);
+        assert_eq!(peer, app.chat.rows[0].message.channel);
+        assert_eq!(before, app.chat.rows[0].message.id);
+        scroll(&mut app, &mut cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+
+        let existing = app.chat.rows[0].clone();
+        let mut older = existing.clone();
+        older.message.id = id("message:6");
+        older.message.sent_at_unix_ms -= 1;
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::OlderHistory(
+                revision - 1,
+                before.clone(),
+                Ok((vec![older.clone()], false)),
+            ),
+        );
+        assert_eq!(app.chat.rows, vec![existing.clone()]);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::OlderHistory(
+                revision,
+                before,
+                Ok((vec![older.clone(), older.clone(), existing.clone()], false)),
+            ),
+        );
+        assert_eq!(app.chat.rows, vec![older, existing]);
+        assert_eq!(list.first_id(), 1);
+        // The first row loses its 8 px edge inset and 3 px group gap.
+        assert_eq!(list.scroll_position(), 24.0);
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::PostPreview(
+                preview_generation,
+                original.clone(),
+                None,
+                Some(crate::chat_worker::DecodedPostPreview {
+                    image: telegram_media::image_buffer(&preview, 640),
+                    link: None,
+                }),
+            ),
+        );
+        assert_eq!((list.first_id(), list.scroll_position()), (1, 24.0));
+        scroll(&mut app, &mut cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+
+        let update = UnifiedMessage {
+            id: id("message:9"),
+            channel: broadcast_id.clone(),
+            author: broadcast_id.clone(),
+            sent_at_unix_ms: 2,
+            body: "Последняя новость".into(),
+            attachments: vec![],
+        };
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::DialogPreview(broadcast_id.clone(), Some(update.clone())),
+        );
+        assert!(app.chat.snapshot.recent_messages.contains(&update));
+        let nav = app.ui.portal_list(&cx, ids!(nav_list));
+        let first = nav.item(&mut cx, 0, id!(DialogRow));
+        let target_button = first.widget(&cx, ids!(nav_pick));
+        click(
+            &mut app,
+            &mut cx,
+            target_button,
+            Some((nav.widget_uid(), first.widget_uid())),
+        );
+        let Ok(Request::Open(revision, selected, None)) = requests.try_recv() else {
+            panic!("opens the destination chat");
+        };
+        assert_eq!(selected, broadcast_id);
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Новости");
+        assert!(!app.ui.view(&cx, ids!(composer)).visible());
+        assert!(app.ui.view(&cx, ids!(read_only_bar)).visible());
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::TelegramDialogChanged(
+                broadcast_id.clone(),
+                prism_telegram::DialogState {
+                    can_post: true,
+                    ..Default::default()
+                },
+            ),
+        );
+        assert!(app.ui.view(&cx, ids!(composer)).visible());
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::Pinned(revision, broadcast_id.clone(), Some(update.clone().into())),
+        );
+        let jump = app.ui.widget(&cx, ids!(pinned_jump));
+        click(&mut app, &mut cx, jump, None);
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::Open(page, channel, Some(message)))
+                if page > revision && channel == broadcast_id && message == update.id
+        ));
+        let options = app.ui.widget(&cx, ids!(dialog_options_toggle));
+        click(&mut app, &mut cx, options.clone(), None);
+        let remove = app.ui.widget(&cx, ids!(remove_dialog));
+        assert_eq!(remove.text(), "Покинуть канал…");
+        click(&mut app, &mut cx, remove.clone(), None);
+        assert!(app.ui.view(&cx, ids!(remove_prompt)).visible());
+        let cancel = app.ui.widget(&cx, ids!(cancel_remove));
+        click(&mut app, &mut cx, cancel, None);
+        assert!(!app.ui.view(&cx, ids!(remove_prompt)).visible());
+        assert!(requests.try_recv().is_err());
+        click(&mut app, &mut cx, remove.clone(), None);
+        let confirm = app.ui.widget(&cx, ids!(confirm_remove));
+        click(&mut app, &mut cx, confirm.clone(), None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::DeleteDialog(channel)) if channel == broadcast_id)
+        );
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Новости");
+        let saved = app.ui.widget(&cx, ids!(saved_messages));
+        click(&mut app, &mut cx, saved, None);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::Open(_, channel, None)) if channel == id("1"))
+        );
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Избранное");
+        deliver(
+            &mut app,
+            &mut cx,
+            Response::DialogRemoved(broadcast_id.clone()),
+        );
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Избранное");
+        assert!(
+            !app.chat
+                .snapshot
+                .channels
+                .iter()
+                .any(|item| item.id == broadcast_id)
+        );
+        click(&mut app, &mut cx, options, None);
+        assert!(!remove.visible());
+        click(&mut app, &mut cx, confirm, None);
+        assert!(requests.try_recv().is_err());
+
+        let logout = app.ui.widget(&cx, ids!(telegram_logout));
+        click(&mut app, &mut cx, logout, None);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::Telegram(TelegramCommand::Logout))
+        ));
+        let back = app.ui.widget(&cx, ids!(telegram_back));
+        click(&mut app, &mut cx, back, None);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::Select(Service::Discord))
+        ));
+        assert!(!app.ui.view(&cx, ids!(telegram_screen)).visible());
+        assert_eq!(app.ui.button(&cx, ids!(discord_service)).text(), "Discord");
+    }
+
+    #[test]
+    fn fixture_ui_round_trips_through_the_chat_worker() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let (sender, worker) =
+            chat_worker::start_at(app.chat.incoming.sender(), directory.path().into());
+        app.chat.outgoing = Some(sender);
+        wait_for(&mut app, &mut cx, |app, _cx| app.chat.rows.len() == 2);
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Илья");
+        cx.with_vm(|vm| vm.capture_errors());
+        assert_draws(&mut app, &mut cx);
+        assert_eq!(app.chat.snapshot.read_states[0].mention_count, 0);
+        let original = app.chat.rows[0].message.id.clone();
+        assert_eq!(app.chat.snapshot.read_states[0].unread_count, Some(0));
+        let chat = app.ui.portal_list(&cx, ids!(chat));
+        let incoming = chat.item(&mut cx, 0, id!(MessageRow));
+        assert!(incoming.widget(&cx, ids!(actions)).is_empty());
+        assert!(!incoming.view(&cx, ids!(author_header)).visible());
+        let bounds = Rect {
+            pos: dvec2(0.0, 0.0),
+            size: dvec2(900.0, 640.0),
+        };
+        let cursor = dvec2(880.0, 620.0);
+        app.show_message_menu(&mut cx, &original, cursor, bounds);
+        assert!(app.ui.view(&cx, ids!(message_menu)).visible());
+        assert_eq!(
+            app.ui
+                .view(&cx, ids!(message_menu))
+                .borrow()
+                .unwrap()
+                .walk
+                .abs_pos,
+            Some(dvec2(668.0, 532.0))
+        );
+        assert!(!app.ui.button(&cx, ids!(menu_edit)).visible());
+        assert!(!app.ui.button(&cx, ids!(menu_delete)).visible());
+        let reply = app.ui.widget(&cx, ids!(menu_reply));
+        click(&mut app, &mut cx, reply, None);
+        assert!(!app.ui.view(&cx, ids!(message_menu)).visible());
+        assert!(app.ui.view(&cx, ids!(compose_context)).visible());
+
+        change_input(&mut app, &mut cx, ids!(draft), "проверочное сообщение");
+        assert!(app.ui.view(&cx, ids!(typing_indicator)).visible());
+        let send = app.ui.widget(&cx, ids!(send));
+        click(&mut app, &mut cx, send.clone(), None);
+        assert!(!app.ui.view(&cx, ids!(typing_indicator)).visible());
+        let pending = app.chat.rows.last().unwrap();
+        let id = pending.message.id.clone();
+        assert_eq!(pending.message.author, app.chat.snapshot.users[0].id);
+        assert_eq!(pending.reply_to.as_ref(), Some(&original));
+        wait_for(&mut app, &mut cx, |app, _cx| {
+            !app.chat.pending.contains_key(&id)
+        });
+        assert!(
+            app.chat
+                .rows
+                .last()
+                .unwrap()
+                .reply_preview
+                .as_deref()
+                .unwrap()
+                .contains("спектр")
+        );
+
+        let sent = chat.item(&mut cx, 2, id!(LocalRow));
+        assert!(sent.widget(&cx, ids!(actions)).is_empty());
+        assert!(sent.widget(&cx, ids!(author_header)).is_empty());
+        app.show_message_menu(&mut cx, &id, cursor, bounds);
+        assert!(app.ui.button(&cx, ids!(menu_edit)).visible());
+        assert!(app.ui.button(&cx, ids!(menu_delete)).visible());
+        let edit = app.ui.widget(&cx, ids!(menu_edit));
+        click(&mut app, &mut cx, edit, None);
+        app.ui
+            .text_input(&cx, ids!(draft))
+            .set_text(&mut cx, "обновлённый текст");
+        click(&mut app, &mut cx, send, None);
+        wait_for(&mut app, &mut cx, |app, _cx| {
+            app.chat
+                .rows
+                .last()
+                .is_some_and(|row| row.edited_at_ms.is_some())
+        });
+        assert_eq!(
+            app.chat.rows.last().unwrap().message.body,
+            "обновлённый текст"
+        );
+        app.show_message_menu(&mut cx, &id, cursor, bounds);
+        assert!(app.ui.button(&cx, ids!(menu_history)).visible());
+        let history = app.ui.widget(&cx, ids!(menu_history));
+        click(&mut app, &mut cx, history, None);
+        wait_for(&mut app, &mut cx, |app, _cx| {
+            app.ui
+                .label(_cx, ids!(edit_history_body))
+                .text()
+                .contains("проверочное сообщение")
+        });
+        assert!(app.ui.view(&cx, ids!(edit_history)).visible());
+        let close = app.ui.widget(&cx, ids!(close_edit_history));
+        click(&mut app, &mut cx, close, None);
+        assert!(!app.ui.view(&cx, ids!(edit_history)).visible());
+
+        change_input(&mut app, &mut cx, ids!(search), "обновлённый текст");
+        wait_for(&mut app, &mut cx, |app, _cx| app.chat.hits.len() == 1);
+        assert_eq!(app.chat.hits[0].id, id);
+        let result = chat.item(&mut cx, 0, id!(SearchRow));
+        let target_button = result.widget(&cx, ids!(result));
+        click(
+            &mut app,
+            &mut cx,
+            target_button,
+            Some((chat.widget_uid(), result.widget_uid())),
+        );
+        wait_for(&mut app, &mut cx, |app, _cx| app.chat.rows.len() == 3);
+        assert!(app.ui.button(&cx, ids!(latest)).visible());
+        let sent = chat.item(&mut cx, 2, id!(LocalRow));
+        let target_button = sent.widget(&cx, ids!(original));
+        click(
+            &mut app,
+            &mut cx,
+            target_button,
+            Some((chat.widget_uid(), sent.widget_uid())),
+        );
+        wait_for(&mut app, &mut cx, |app, _cx| {
+            app.chat
+                .rows
+                .last()
+                .is_some_and(|row| row.message.id == original)
+        });
+        let latest = app.ui.widget(&cx, ids!(latest));
+        click(&mut app, &mut cx, latest, None);
+        wait_for(&mut app, &mut cx, |app, _cx| app.chat.rows.len() == 3);
+
+        app.show_message_menu(&mut cx, &id, cursor, bounds);
+        let delete = app.ui.widget(&cx, ids!(menu_delete));
+        click(&mut app, &mut cx, delete, None);
+        wait_for(&mut app, &mut cx, |app, _cx| app.chat.rows.len() == 2);
+        assert!(
+            app.chat
+                .snapshot
+                .recent_messages
+                .iter()
+                .all(|message| message.id != id)
+        );
+
+        let guilds = app.ui.widget(&cx, ids!(guild_tab));
+        click(&mut app, &mut cx, guilds, None);
+        let nav = app.ui.portal_list(&cx, ids!(nav_list));
+        let folder = nav.item(&mut cx, 0, id!(NavRow));
+        for _ in 0..2 {
+            let target_button = folder.widget(&cx, ids!(nav_pick));
+            click(
+                &mut app,
+                &mut cx,
+                target_button,
+                Some((nav.widget_uid(), folder.widget_uid())),
+            );
+        }
+        let guild = nav.item(&mut cx, 2, id!(NavRow));
+        let target_button = guild.widget(&cx, ids!(nav_pick));
+        click(
+            &mut app,
+            &mut cx,
+            target_button,
+            Some((nav.widget_uid(), guild.widget_uid())),
+        );
+        wait_for(&mut app, &mut cx, |app, _cx| {
+            app.ui.label(_cx, ids!(channel_title)).text() == "ideas"
+        });
+        let groups = app.ui.widget(&cx, ids!(group_tab));
+        click(&mut app, &mut cx, groups, None);
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Дизайн");
+        let friends = app.ui.widget(&cx, ids!(friend_tab));
+        click(&mut app, &mut cx, friends, None);
+        assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Друзья");
+
+        drop(app);
+        worker.join().unwrap();
+        let store = StorageEngine::open(directory.path(), 0).unwrap();
+        assert!(store.search("обновлённый текст", 5).unwrap().is_empty());
+        assert!(store.chat_message(&id).unwrap().is_none());
+        assert_eq!(
+            store
+                .read_client_state(&ServiceId("discord".into()))
+                .unwrap()
+                .read_states[0]
+                .unread_count,
+            Some(0)
+        );
+        assert_eq!(
+            store
+                .read_snapshot(|snapshot| snapshot.recent_messages.len())
+                .unwrap(),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn message_renderer_hides_standalone_spoilers_and_preserves_discord_markup() {
+        use prism_core::markdown;
+        use std::collections::HashSet;
+
+        let source = "**жирный** *курсив* ~~зачёркнутый~~ <t:60:t> [ссылка](https://example.test)\n\n||секрет||\n\n> цитата\n\n```rs\nlet x = 1;\n```";
+        let hidden = markdown::render(source, &HashSet::new(), 120);
+        for part in [
+            "<strong>жирный</strong>",
+            "<em>курсив</em>",
+            "<del>зачёркнутый</del>",
+            "00:01 UTC",
+            "https://example.test",
+            "prism-spoiler:0",
+            "<blockquote>",
+            "<pre>",
+        ] {
+            assert!(hidden.contains(part), "Missing {part}: {hidden}");
+        }
+        assert!(!hidden.contains("секрет"));
+        let revealed = markdown::render(source, &HashSet::from([0]), 120);
+        assert!(revealed.contains("секрет"));
+    }
+}

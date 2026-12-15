@@ -44,6 +44,7 @@ impl Live {
             link_chats: Vec::new(),
             deleted_during_history: None,
             reactions_during_history: None,
+            topics: HashMap::new(),
         })
     }
 
@@ -140,8 +141,10 @@ impl Live {
                 self.store.upsert_message(message)?;
             }
         }
-        self.store.replace_client_state(&service(), &snapshot)?;
         self.snapshot = snapshot;
+        self.relist_topics()?;
+        self.store
+            .replace_client_state(&service(), &self.snapshot)?;
         // Joined link chats are dialogs now; the rest stay listed but are not cached.
         let links = std::mem::take(&mut self.link_chats);
         for channel in links {
@@ -230,6 +233,12 @@ impl Live {
                     Err(error) => Response::Status(format!(
                         "Черновик сохранён только на этом устройстве: {error}"
                     )),
+                }
+            }
+            request @ (Request::ForumTopics(_) | Request::CreateTopic(..)) => {
+                match self.forum_request(request, output).await {
+                    Some(response) => response,
+                    None => return,
                 }
             }
             Request::OpenLink(link) => self.open_link(link, false, output).await,
@@ -595,8 +604,16 @@ impl Live {
         mut partial: bool,
         output: Option<&ToUISender<Response>>,
     ) -> ChatResult<()> {
-        if let Some(row) = self.store.chat_message(id)? {
-            if &row.message.channel != channel || row.deleted_at_ms.is_some() {
+        let row = self.store.chat_message(id)?;
+        // A forum's update names the forum; the message is filed under its topic.
+        let channel = match &row {
+            Some(row) if same_dialog(channel, &row.message.channel) => row.message.channel.clone(),
+            Some(_) => return Ok(()),
+            None => channel.clone(),
+        };
+        let channel = &channel;
+        if let Some(row) = row {
+            if row.deleted_at_ms.is_some() {
                 return Ok(());
             }
             if partial {
@@ -780,13 +797,18 @@ impl Live {
         channel: &EntityId,
         output: Option<&ToUISender<Response>>,
     ) {
-        if !self.has_channel(channel) {
+        // An unlisted topic's message still updates its forum's preview.
+        let listed = self.has_channel(channel)
+            || prism_telegram::split_topic(channel)
+                .is_some_and(|(forum, _)| self.has_channel(&forum));
+        if !listed {
             return;
         }
         let Ok(messages) = self.store.recent_messages(channel, 1) else {
             return;
         };
         let next = messages.into_iter().next();
+        self.remember_topic(channel, Some(next.as_ref()), None);
         let recent = &mut self.snapshot.recent_messages;
         if recent.iter().find(|message| &message.channel == channel) == next.as_ref() {
             return;
@@ -822,6 +844,7 @@ impl Live {
 
     pub(super) fn record_read(&mut self, read: ReadState) -> ChatResult<()> {
         self.store.upsert_read_state(&read)?;
+        self.remember_topic(&read.channel.clone(), None, Some(&read));
         self.reads_during_refresh.insert(read.channel.clone());
         if let Some(entry) = self
             .snapshot
@@ -919,13 +942,19 @@ impl Live {
                     && row.edited_at_ms.is_none()
                     && row.message.author != self.client.account().id
                     && self.channel.as_ref() != Some(channel)
-                    && self.has_channel(channel)
                 {
-                    let mut read = self.read_state(channel);
-                    read.unread_count = Some(read.unread_count.unwrap_or(0).saturating_add(1));
-                    self.record_read(read.clone())?;
-                    if let Some(output) = output {
-                        publish(output, Response::Read(read));
+                    // A topic's message also counts for its forum in the chat list.
+                    let forum = prism_telegram::split_topic(channel).map(|(forum, _)| forum);
+                    for unread in std::iter::once(channel).chain(forum.as_ref()) {
+                        if !self.has_channel(unread) {
+                            continue;
+                        }
+                        let mut read = self.read_state(unread);
+                        read.unread_count = Some(read.unread_count.unwrap_or(0).saturating_add(1));
+                        self.record_read(read.clone())?;
+                        if let Some(output) = output {
+                            publish(output, Response::Read(read));
+                        }
                     }
                 }
             }
@@ -939,7 +968,7 @@ impl Live {
                     };
                     if channel
                         .as_ref()
-                        .is_some_and(|channel| *channel != row.message.channel)
+                        .is_some_and(|channel| !same_dialog(channel, &row.message.channel))
                     {
                         continue;
                     }

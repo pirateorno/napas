@@ -221,7 +221,7 @@ impl Session for FileSession {
     }
 
     fn updates_state(&self) -> BoxFuture<'_, io::Result<UpdatesState>> {
-        Box::pin(async move { Ok(self.state()?.updates.clone()) })
+        Box::pin(async move { Ok(catch_up_state(&self.state()?.updates)) })
     }
 
     fn set_update_state(&self, update: UpdateState) -> BoxFuture<'_, io::Result<()>> {
@@ -249,6 +249,22 @@ impl Session for FileSession {
     }
 }
 
+/// Channels whose missed updates are fetched one by one at startup.
+const CATCH_UP_CHANNELS: usize = 16;
+
+/// The update state grammers starts from. grammers asks for the difference of
+/// every channel it knows, one request after another, before it hands over a
+/// single live update: with hundreds of channels new messages arrive a minute
+/// late. Only the channels that changed last are caught up; the dialog refresh
+/// that follows every connect brings the latest message of all the others.
+fn catch_up_state(updates: &UpdatesState) -> UpdatesState {
+    let mut state = updates.clone();
+    // `set_update_state` moves a channel to the end whenever its pts changes.
+    let skip = state.channels.len().saturating_sub(CATCH_UP_CHANNELS);
+    state.channels.drain(..skip);
+    state
+}
+
 fn is_self(peer: &PeerInfo) -> bool {
     matches!(
         peer,
@@ -257,4 +273,24 @@ fn is_self(peer: &PeerInfo) -> bool {
             ..
         }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catches_up_only_the_channels_that_changed_last() {
+        let mut updates = UpdatesState {
+            pts: 7,
+            ..UpdatesState::default()
+        };
+        updates.channels = (0..40).map(|id| ChannelState { id, pts: 1 }).collect();
+        let state = catch_up_state(&updates);
+        assert_eq!(state.pts, 7);
+        let kept: Vec<_> = state.channels.iter().map(|channel| channel.id).collect();
+        assert_eq!(kept, (24..40).collect::<Vec<_>>());
+        updates.channels.truncate(3);
+        assert_eq!(catch_up_state(&updates).channels.len(), 3);
+    }
 }

@@ -171,15 +171,14 @@ impl TelegramClient {
         let reply = row.reply_to.clone();
         async move {
             let peer = peer_ref(&session, &channel).await?;
-            let reply = reply
-                .as_ref()
-                .map(|id| parse_message(peer.id, id))
-                .transpose()?;
+            let reply = crate::convert::reply_target(peer.id, &channel, reply.as_ref())?;
             let input = InputMessage::new()
                 .media(sticker.document().to_raw_input_media())
                 .reply_to(reply);
             let message = client.send_message(peer, input).await?;
-            message_model(&message, own_id).ok_or(TelegramError::MessageNotFound)
+            message_model(&message, own_id)
+                .map(|row| crate::convert::in_topic(row, &channel))
+                .ok_or(TelegramError::MessageNotFound)
         }
     }
 }

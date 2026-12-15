@@ -36,8 +36,10 @@ use history::*;
 mod live;
 mod media;
 mod replies;
+mod topics;
 use media::*;
 use replies::*;
+use topics::same_dialog;
 
 const PAGE: usize = 50;
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(8);
@@ -726,6 +728,8 @@ struct Live {
     link_chats: Vec<prism_core::model::UnifiedChannel>,
     deleted_during_history: Option<HashSet<EntityId>>,
     reactions_during_history: Option<HashMap<EntityId, (Vec<MessageReaction>, bool)>>,
+    /// Listed forum topics by forum: dialog refreshes only bring the forums.
+    topics: HashMap<EntityId, Vec<prism_telegram::ForumTopic>>,
 }
 
 fn publish(output: &ToUISender<Response>, response: Response) {

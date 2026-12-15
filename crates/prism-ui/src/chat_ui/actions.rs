@@ -13,6 +13,12 @@ impl App {
         else {
             return;
         };
+        // A forum has no history of its own: it lists its topics instead.
+        #[cfg(feature = "telegram")]
+        if self.chat.is_forum(&id) {
+            self.show_forum(cx, id, false);
+            return;
+        }
         let tab = if self.chat.is_telegram() {
             Tab::All
         } else {
@@ -133,6 +139,10 @@ impl App {
                     self.switch_tab(cx, Tab::Guilds);
                     self.status(cx, "В сервере нет доступных текстовых каналов");
                 }
+            }
+            #[cfg(feature = "telegram")]
+            Destination::Channel(channel) if self.chat.is_forum(&channel) => {
+                self.show_forum(cx, channel, true);
             }
             Destination::Channel(channel) => self.open_chat(cx, channel, None),
         }
@@ -403,6 +413,9 @@ impl App {
         }
         if !self.chat.dialog_options {
             return false;
+        }
+        if prism_telegram::split_topic(&channel).is_some() {
+            return self.topic_actions(cx, actions, &channel);
         }
         let state = self.chat.dialog_state(&channel);
         let request = if self.chat.remove_dialog.as_ref() == Some(&channel) {

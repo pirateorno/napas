@@ -161,6 +161,7 @@ impl App {
                     self.chat.tab = Tab::All;
                     self.chat.folder = TelegramFolder::All;
                     self.chat.folders.clear();
+                    self.chat.reset_forums();
                     self.chat.bots.clear();
                     self.chat.telegram_dialogs.clear();
                     self.chat.presence.clear();
@@ -220,6 +221,7 @@ impl App {
             #[cfg(feature = "telegram")]
             Response::Dialogs(state) => {
                 self.chat.snapshot = *state;
+                self.chat.relist_open_forums();
                 self.chat.rebuild_navigation();
                 if !self.chat.snapshot.users.is_empty() {
                     self.show_telegram(cx, false);
@@ -601,6 +603,11 @@ impl App {
                 self.chat.rebuild_navigation();
             }
             #[cfg(feature = "telegram")]
+            reply @ (Response::ForumTopicsFailed(..) | Response::TopicCreated(_)) => {
+                self.forum_response(cx, reply);
+                return;
+            }
+            #[cfg(feature = "telegram")]
             reply @ (Response::StickerPacks(..)
             | Response::PackStickers(..)
             | Response::PackPreview(..)) => {
@@ -609,6 +616,7 @@ impl App {
             }
             #[cfg(feature = "telegram")]
             Response::TelegramMediaReset => {
+                self.chat.forget_topic_requests();
                 self.chat.photo_generation += 1;
                 self.chat.pending_photos.clear();
                 self.chat.pending_previews.clear();

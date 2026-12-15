@@ -9,7 +9,7 @@ publish.workspace = true
 default = ["fixture-preview", "telegram"]
 fixture-preview = []
 telegram = [
-    "dep:prism-telegram", "dep:image", "dep:flate2", "dep:rasterlottie",
+    "dep:prism-telegram", "dep:image", "dep:flate2", "dep:rasterlottie", "dep:serde_json",
     "dep:rusty_vp9", "dep:webm-iterable", "dep:arboard", "dep:rfd", "dep:makepad-opus",
     "dep:makepad-audio-decode", "dep:makepad-video", "tokio/rt", "tokio/time",
 ]
@@ -21,6 +21,8 @@ rusty_vp9 = { version = "0.3", optional = true }
 webm-iterable = { version = "0.7.1", optional = true }
 flate2 = { version = "1", optional = true }
 rasterlottie = { version = "0.3", default-features = false, optional = true }
+# Strips Lottie features rasterlottie cannot draw (already pulled in by rasterlottie).
+serde_json = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"], optional = true }
 makepad-widgets.workspace = true

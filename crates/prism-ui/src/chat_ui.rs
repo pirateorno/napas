@@ -33,6 +33,8 @@ use crate::{
 #[cfg(feature = "telegram")]
 mod folders;
 #[cfg(feature = "telegram")]
+mod forums;
+#[cfg(feature = "telegram")]
 mod schedule;
 #[cfg(feature = "telegram")]
 mod stickers;
@@ -364,6 +366,12 @@ pub struct ChatUi {
     presence: HashMap<EntityId, prism_telegram::UserPresence>,
     #[cfg(feature = "telegram")]
     dialog_options: bool,
+    /// Forums whose topics are listed under them in the chat list.
+    #[cfg(feature = "telegram")]
+    forums_open: HashSet<EntityId>,
+    /// Forums whose topic list was asked for and has not failed since.
+    #[cfg(feature = "telegram")]
+    topics_requested: HashSet<EntityId>,
     #[cfg(feature = "telegram")]
     confirm_unpin_all: bool,
     #[cfg(feature = "telegram")]
@@ -488,7 +496,8 @@ impl ChatUi {
 
     #[cfg(feature = "telegram")]
     fn avatar_photo(&mut self, peer: &EntityId) -> Option<Texture> {
-        if !self.is_telegram() {
+        // Topics have no photo of their own: they show their title's initial.
+        if !self.is_telegram() || prism_telegram::split_topic(peer).is_some() {
             return None;
         }
         if let Some(photo) = self.photos.get(peer) {
@@ -585,7 +594,9 @@ impl ChatUi {
             Direct => {
                 !archived && channel.kind == ChannelKind::Direct && !self.bots.contains(&channel.id)
             }
-            Groups => !archived && channel.kind == ChannelKind::GroupDirect,
+            Groups => {
+                !archived && matches!(channel.kind, ChannelKind::GroupDirect | ChannelKind::Forum)
+            }
             Bots => !archived && self.bots.contains(&channel.id),
             Custom(id) => self
                 .folders
@@ -684,11 +695,18 @@ impl ChatUi {
 
     fn rebuild_navigation(&mut self) {
         self.nav.clear();
-        let mut latest: HashMap<&EntityId, &UnifiedMessage> = HashMap::new();
+        let mut latest: HashMap<EntityId, &UnifiedMessage> = HashMap::new();
         for message in &self.snapshot.recent_messages {
-            let last = latest.entry(&message.channel).or_insert(message);
-            if last.sent_at_unix_ms <= message.sent_at_unix_ms {
-                *last = message;
+            // A topic's latest message is also its forum's latest.
+            #[cfg(feature = "telegram")]
+            let forum = prism_telegram::split_topic(&message.channel).map(|(forum, _)| forum);
+            #[cfg(not(feature = "telegram"))]
+            let forum = None;
+            for chat in std::iter::once(message.channel.clone()).chain(forum) {
+                let last = latest.entry(chat).or_insert(message);
+                if last.sent_at_unix_ms <= message.sent_at_unix_ms {
+                    *last = message;
+                }
             }
         }
         let reads: HashMap<_, _> = self
@@ -747,6 +765,10 @@ impl ChatUi {
                 if self.is_telegram() {
                     if !query.is_empty() {
                         return channel.name.to_lowercase().contains(&query);
+                    }
+                    // Topics follow their forum below, once it is opened.
+                    if channel.parent.is_some() {
+                        return false;
                     }
                     let unread = reads.get(&channel.id).is_some_and(|read| {
                         read.unread_count.unwrap_or(0) != 0 || read.mention_count != 0
@@ -811,11 +833,22 @@ impl ChatUi {
         } else {
             channels.sort_by_key(|channel| channel.position.unwrap_or(0));
         }
-        for channel in channels {
-            let prefix = match channel.kind {
-                ChannelKind::Text => "# ",
-                ChannelKind::Forum => "[Форум] ",
-                _ => "",
+        let entry = |channel: &prism_core::model::UnifiedChannel, pinned: bool| {
+            let label = match channel.kind {
+                ChannelKind::Text => format!("# {}", channel.name),
+                // Telegram forums open like folders: their topics follow them.
+                #[cfg(feature = "telegram")]
+                ChannelKind::Forum if telegram => {
+                    let marker = if self.forums_open.contains(&channel.id) {
+                        "▾"
+                    } else {
+                        "▸"
+                    };
+                    format!("{} {marker}", channel.name)
+                }
+                ChannelKind::Forum => format!("[Форум] {}", channel.name),
+                ChannelKind::Thread if telegram => format!("# {}", channel.name),
+                _ => channel.name.clone(),
             };
             let mut counts = String::new();
             if let Some(read) = reads.get(&channel.id) {
@@ -829,11 +862,11 @@ impl ChatUi {
                     counts.push_str(&format!("@{}", read.mention_count));
                 }
             }
-            self.nav.push(NavEntry {
-                label: format!("{prefix}{}", channel.name),
+            NavEntry {
+                label,
                 target: Destination::Channel(channel.id.clone()),
                 counts,
-                pinned: pin_rank(channel).is_some(),
+                pinned,
                 #[cfg(feature = "telegram")]
                 outgoing_id: latest
                     .get(&channel.id)
@@ -857,8 +890,36 @@ impl ChatUi {
                         },
                     ),
                 },
-            });
+            }
+        };
+        let mut entries = Vec::with_capacity(channels.len());
+        for channel in &channels {
+            entries.push(entry(channel, pin_rank(channel).is_some()));
+            #[cfg(feature = "telegram")]
+            if telegram && query.is_empty() && self.forums_open.contains(&channel.id) {
+                let mut topics: Vec<_> = self
+                    .snapshot
+                    .channels
+                    .iter()
+                    .filter(|topic| topic.parent.as_ref() == Some(&channel.id))
+                    .collect();
+                // Telegram's pinned topics first, then the most recently active.
+                topics.sort_by_key(|topic| {
+                    (
+                        topic.position.unwrap_or(i32::MAX),
+                        std::cmp::Reverse(
+                            latest.get(&topic.id).map(|message| message.sent_at_unix_ms),
+                        ),
+                    )
+                });
+                entries.extend(
+                    topics
+                        .into_iter()
+                        .map(|topic| entry(topic, topic.position.is_some())),
+                );
+            }
         }
+        self.nav.extend(entries);
     }
 
     fn user_name(&self, id: &EntityId) -> &str {
@@ -1651,6 +1712,109 @@ fn telegram_pins_use_the_active_folder_order() {
             ("А", false)
         ])
     );
+}
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
+fn forum_topics_follow_their_open_forum_and_feed_its_preview() {
+    use prism_core::model::{ServiceId, UnifiedChannel};
+
+    let (sender, requests) = std::sync::mpsc::sync_channel(8);
+    let mut chat = ChatUi {
+        service: Service::Telegram,
+        tab: Tab::All,
+        outgoing: Some(sender),
+        ..Default::default()
+    };
+    let id = |remote: &str| EntityId {
+        service: ServiceId("telegram".into()),
+        remote: remote.into(),
+    };
+    let forum = id("-1000000000042");
+    let channel =
+        |remote: &str, name: &str, kind, parent: Option<&EntityId>, position| UnifiedChannel {
+            id: id(remote),
+            guild: None,
+            parent: parent.cloned(),
+            name: name.into(),
+            kind,
+            participants: vec![],
+            position,
+            topic: None,
+        };
+    chat.snapshot.channels = vec![
+        channel("7", "Личка", ChannelKind::Direct, None, None),
+        channel("-1000000000042", "Форум", ChannelKind::Forum, None, None),
+        channel(
+            "-1000000000042:topic:1",
+            "General",
+            ChannelKind::Thread,
+            Some(&forum),
+            None,
+        ),
+        channel(
+            "-1000000000042:topic:9",
+            "Идеи",
+            ChannelKind::Thread,
+            Some(&forum),
+            None,
+        ),
+        channel(
+            "-1000000000042:topic:5",
+            "Правила",
+            ChannelKind::Thread,
+            Some(&forum),
+            Some(0),
+        ),
+    ];
+    for (channel, at, body) in [
+        ("7", 10, "привет"),
+        ("-1000000000042:topic:1", 20, "в общем"),
+        ("-1000000000042:topic:9", 30, "идея"),
+    ] {
+        chat.snapshot.recent_messages.push(UnifiedMessage {
+            id: id(&format!("message:{at}")),
+            channel: id(channel),
+            author: id("7"),
+            sent_at_unix_ms: at,
+            body: body.into(),
+            attachments: vec![],
+        });
+    }
+    let labels = |chat: &ChatUi| {
+        chat.nav
+            .iter()
+            .map(|entry| entry.label.clone())
+            .collect::<Vec<_>>()
+    };
+
+    chat.rebuild_navigation();
+    // Closed: topics stay hidden, and the forum shows its newest topic message.
+    assert_eq!(labels(&chat), ["Форум ▸", "Личка"]);
+    assert_eq!(chat.nav[0].preview, "идея");
+    assert!(chat.is_forum(&forum));
+    assert!(!chat.is_forum(&id("-1000000000042:topic:9")));
+
+    chat.forums_open.insert(forum.clone());
+    chat.relist_open_forums();
+    assert!(
+        requests.try_recv().is_err(),
+        "listed topics are not fetched again"
+    );
+    chat.rebuild_navigation();
+    assert_eq!(
+        labels(&chat),
+        ["Форум ▾", "# Правила", "# Идеи", "# General", "Личка"]
+    );
+    assert!(chat.nav[1].pinned);
+
+    // After a reconnect the topics are gone and get listed again, once.
+    chat.snapshot.channels.retain(|item| item.parent.is_none());
+    chat.forget_topic_requests();
+    chat.relist_open_forums();
+    chat.relist_open_forums();
+    assert!(matches!(requests.try_recv(), Ok(Request::ForumTopics(asked)) if asked == forum));
+    assert!(requests.try_recv().is_err());
 }
 
 #[cfg(all(test, feature = "telegram"))]

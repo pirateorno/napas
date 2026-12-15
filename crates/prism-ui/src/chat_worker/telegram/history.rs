@@ -150,6 +150,11 @@ impl Actor {
         let Some(live) = &self.live else { return };
         match result {
             Ok(row) => {
+                // A topic shows only pins of its own; Telegram reports the forum's.
+                let row = row.filter(|row| {
+                    prism_telegram::split_topic(channel).is_none()
+                        || &row.message.channel == channel
+                });
                 let row = row.filter(|row| {
                     live.store
                         .chat_message(&row.message.id)
@@ -297,6 +302,8 @@ impl Actor {
                 live.update_dialog_preview(&channel, Some(&self.output));
             }
             if marked {
+                let unread_before = live.read_state(&channel).unread_count.unwrap_or(0);
+                live.topic_read(&channel, unread_before, &self.output)?;
                 let latest = live.store.recent_messages(&channel, 1)?.into_iter().next();
                 live.record_read(ReadState {
                     channel: channel.clone(),

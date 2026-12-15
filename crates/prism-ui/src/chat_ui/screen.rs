@@ -296,6 +296,7 @@ impl App {
             .unwrap_or(match (telegram, kind) {
                 (true, Some(ChannelKind::Direct)) => "Личный чат",
                 (true, Some(ChannelKind::GroupDirect)) => "Группа Telegram",
+                (true, Some(ChannelKind::Forum)) => "Форум Telegram",
                 (true, Some(ChannelKind::Announcement)) => "Канал Telegram",
                 (true, _) => "Telegram",
                 (false, _) => "Discord / Локальный режим",
@@ -309,6 +310,16 @@ impl App {
             chat.dialog_state(&channel.id)
                 .subscribers
                 .map(|count| format!("Подписчики · {count}"))
+        } else if telegram
+            && !searching
+            && let Some(channel) = channel
+            && channel.topic.is_none()
+            && let Some(forum) = channel
+                .parent
+                .as_ref()
+                .and_then(|forum| chat.snapshot.channels.iter().find(|item| &item.id == forum))
+        {
+            Some(format!("Тема форума «{}»", forum.name))
         } else if telegram
             && !searching
             && let Some(channel) = channel
@@ -443,6 +454,7 @@ impl App {
                         "В архив"
                     },
                 );
+                super::forums::render_topic_options(self, cx, channel.parent.is_some());
             }
         }
         self.ui

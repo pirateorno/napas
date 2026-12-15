@@ -103,6 +103,8 @@ pub(super) fn reply_unavailable(
         Request::OpenLink(link) | Request::JoinLink(link) => {
             Response::Link(link, Err(reason.into()))
         }
+        Request::ForumTopics(forum) => Response::ForumTopicsFailed(forum, reason.into()),
+        Request::CreateTopic(..) => Response::Status(reason.into()),
         Request::SendVoice(row, ..) | Request::SendRound(row, ..) => {
             Response::Saved(row.message.id, row.message.channel, Err(reason.into()))
         }

@@ -54,6 +54,31 @@ pub(super) struct MediaDraft {
     pub can_send_as_photo: bool,
 }
 
+/// Files Telegram groups into one album.
+#[cfg(feature = "telegram")]
+pub(super) const MAX_ALBUM: usize = 10;
+
+#[cfg(feature = "telegram")]
+impl MediaDraft {
+    pub(super) fn len(&self) -> usize {
+        self.extra.len() + 1
+    }
+
+    /// Adds the files of `next` after these ones, so pasting or picking
+    /// several times builds one album. Refuses past [`MAX_ALBUM`] files.
+    pub(super) fn append(&mut self, next: MediaDraft) -> Result<(), MediaDraft> {
+        if self.len() + next.len() > MAX_ALBUM {
+            return Err(next);
+        }
+        self.size_bytes += next.size_bytes;
+        self.as_photo &= next.as_photo;
+        self.can_send_as_photo &= next.can_send_as_photo;
+        self.extra.push((next.source, next.filename));
+        self.extra.extend(next.extra);
+        Ok(())
+    }
+}
+
 pub enum Request {
     SetModule(Service, bool),
     Cache(bool),
@@ -112,6 +137,12 @@ pub enum Request {
     /// Store a chat's unsent text and share it through Telegram.
     #[cfg(feature = "telegram")]
     SaveDraft(EntityId, String),
+    /// List a forum's topics as chats under it.
+    #[cfg(feature = "telegram")]
+    ForumTopics(EntityId),
+    /// Open a new topic in a forum: the forum and the title.
+    #[cfg(feature = "telegram")]
+    CreateTopic(EntityId, String),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -223,6 +254,12 @@ pub enum Response {
     /// Every stored draft of the account; empty bodies are cleared drafts.
     #[cfg(feature = "telegram")]
     Drafts(Vec<prism_core::storage::Draft>),
+    /// A forum's topics could not be listed: the forum and why.
+    #[cfg(feature = "telegram")]
+    ForumTopicsFailed(EntityId, String),
+    /// A topic was opened by this account and is listed now.
+    #[cfg(feature = "telegram")]
+    TopicCreated(EntityId),
     /// Where a t.me link leads: the link and its target.
     #[cfg(feature = "telegram")]
     Link(String, ChatResult<prism_telegram::LinkTarget>),
@@ -439,6 +476,8 @@ fn start_worker(
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
                 | Request::SaveDraft(..)
+                | Request::ForumTopics(..)
+                | Request::CreateTopic(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)
@@ -535,6 +574,8 @@ fn start_worker(
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
                 | Request::SaveDraft(..)
+                | Request::ForumTopics(..)
+                | Request::CreateTopic(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)
@@ -733,6 +774,33 @@ pub fn seed() -> StateSnapshot {
             ..StateSnapshot::default()
         }
     }
+}
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
+fn pasted_files_join_one_album_of_at_most_ten() {
+    let file = |name: &str, photo: bool| MediaDraft {
+        extra: vec![],
+        size_bytes: 5,
+        source: prism_telegram::MediaSource::Bytes(vec![0; 5].into()),
+        filename: name.into(),
+        as_photo: photo,
+        can_send_as_photo: photo,
+    };
+    let mut album = file("a.png", true);
+    assert!(album.append(file("b.png", true)).is_ok());
+    assert_eq!(
+        (album.len(), album.size_bytes, album.as_photo),
+        (2, 10, true)
+    );
+    assert!(album.append(file("c.zip", false)).is_ok());
+    assert!(!album.as_photo && !album.can_send_as_photo);
+    assert_eq!(album.extra[1].1, "c.zip");
+    for i in 3..MAX_ALBUM {
+        assert!(album.append(file(&format!("{i}.png"), true)).is_ok());
+    }
+    assert_eq!(album.len(), MAX_ALBUM);
+    assert!(album.append(file("11.png", true)).is_err());
 }
 
 #[cfg(all(test, feature = "fixture-preview"))]

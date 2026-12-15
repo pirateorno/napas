@@ -25,15 +25,104 @@ pub(crate) fn peer_id(peer: PeerId) -> EntityId {
     entity_id(peer.bot_api_dialog_id_unchecked().to_string())
 }
 
+/// The peer of a chat or of a forum topic: topic operations run on their forum.
 pub(crate) fn parse_peer(id: &EntityId) -> Result<PeerId> {
     if id.service.0 != SERVICE {
         return Err(TelegramError::InvalidId);
     }
-    id.remote
+    let dialog = id
+        .remote
+        .split_once(TOPIC)
+        .map_or(&*id.remote, |(dialog, _)| dialog);
+    dialog
         .parse()
         .ok()
         .and_then(PeerId::from_bot_api_dialog_id)
         .ok_or(TelegramError::InvalidId)
+}
+
+/// The peer of a whole dialog. Forum topics are refused, so dialog-wide
+/// actions such as leaving or muting never hit a forum by way of one topic.
+pub(crate) fn parse_dialog(id: &EntityId) -> Result<PeerId> {
+    if topic_of(id).is_some() {
+        return Err(TelegramError::InvalidId);
+    }
+    parse_peer(id)
+}
+
+const TOPIC: &str = ":topic:";
+/// Telegram's General topic: its messages carry no thread header.
+pub(crate) const GENERAL_TOPIC: i32 = 1;
+
+/// A forum topic, listed and opened like a chat of its own.
+pub(crate) fn topic_channel(forum: PeerId, topic: i32) -> EntityId {
+    entity_id(format!(
+        "{}{TOPIC}{topic}",
+        forum.bot_api_dialog_id_unchecked()
+    ))
+}
+
+/// The topic number of a topic chat.
+pub(crate) fn topic_of(id: &EntityId) -> Option<i32> {
+    if id.service.0 != SERVICE {
+        return None;
+    }
+    let (_, topic) = id.remote.split_once(TOPIC)?;
+    topic.parse().ok().filter(|&topic| topic > 0)
+}
+
+/// The forum chat of a topic chat and the topic number.
+pub fn split_topic(id: &EntityId) -> Option<(EntityId, i32)> {
+    let topic = topic_of(id)?;
+    let forum = parse_peer(id).ok()?;
+    Some((peer_id(forum), topic))
+}
+
+/// The message to reply to: the chosen message, else the topic's root so that
+/// the message lands in its topic. The General topic takes no reply.
+pub(crate) fn reply_target(
+    peer: PeerId,
+    channel: &EntityId,
+    reply: Option<&EntityId>,
+) -> Result<Option<i32>> {
+    Ok(match reply {
+        Some(id) => Some(parse_message(peer, id)?),
+        None => topic_of(channel).filter(|&topic| topic != GENERAL_TOPIC),
+    })
+}
+
+/// Keeps a message sent into a topic in that topic even if Telegram's reply
+/// lacks the forum's peer details.
+pub(crate) fn in_topic(mut row: ChatMessage, channel: &EntityId) -> ChatMessage {
+    if topic_of(channel).is_some() {
+        row.message.channel = channel.clone();
+    }
+    row
+}
+
+fn is_forum(peer: Option<&Peer>) -> bool {
+    matches!(peer, Some(Peer::Group(group))
+        if matches!(&group.raw, tl::enums::Chat::Channel(channel) if channel.forum))
+}
+
+/// The forum topic of a message, by TDLib's rules: a thread header names the
+/// topic, a topic's creation message opens it, and the rest of a forum is General.
+fn message_topic(message: &Message) -> Option<i32> {
+    if let Some(tl::enums::MessageReplyHeader::Header(header)) = message.reply_header()
+        && header.forum_topic
+    {
+        return header
+            .reply_to_top_id
+            .or(header.reply_to_msg_id)
+            .or(Some(GENERAL_TOPIC));
+    }
+    if matches!(
+        message.action(),
+        Some(tl::enums::MessageAction::TopicCreate(_))
+    ) {
+        return Some(message.id());
+    }
+    is_forum(message.peer()).then_some(GENERAL_TOPIC)
 }
 
 // Telegram allocates channel message IDs per channel and other message IDs per account.
@@ -80,7 +169,11 @@ pub(crate) fn peer_channel(peer: &Peer, position: Option<i32>) -> UnifiedChannel
     let (kind, name) = match peer {
         Peer::User(user) => (ChannelKind::Direct, user_model(user).display_name),
         Peer::Group(_) | Peer::Community(_) => (
-            ChannelKind::GroupDirect,
+            if is_forum(Some(peer)) {
+                ChannelKind::Forum
+            } else {
+                ChannelKind::GroupDirect
+            },
             peer.name().unwrap_or(&id.remote).to_owned(),
         ),
         Peer::Channel(channel) => (ChannelKind::Announcement, channel.title().to_owned()),
@@ -163,7 +256,16 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
         Some(id) if id != PeerId::self_user() => id,
         _ => peer,
     };
+    let topic = message_topic(message);
     let (reply_to, reply_preview) = match message.reply_header() {
+        // A topic's messages point at its root without replying to it.
+        Some(tl::enums::MessageReplyHeader::Header(reply))
+            if reply.forum_topic
+                && reply.reply_to_top_id.is_none()
+                && reply.reply_to_peer_id.is_none() =>
+        {
+            (None, None)
+        }
         Some(tl::enums::MessageReplyHeader::Header(reply)) => {
             let reply_peer = reply.reply_to_peer_id.map(PeerId::from).unwrap_or(peer);
             (
@@ -231,7 +333,7 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
         voice_waveform: voice_waveform(media.as_ref()),
         message: UnifiedMessage {
             id,
-            channel: peer_id(peer),
+            channel: topic.map_or_else(|| peer_id(peer), |topic| topic_channel(peer, topic)),
             author: peer_id(author),
             sent_at_unix_ms: message.date().as_millisecond(),
             body: if message.text().trim().is_empty() {
@@ -603,6 +705,46 @@ mod tests {
                 Some(message_id(Some(expected_id), 74))
             );
         }
+    }
+
+    #[test]
+    fn topics_act_on_their_forum_but_never_as_the_whole_dialog() {
+        let forum = PeerId::channel(42).unwrap();
+        let general = topic_channel(forum, GENERAL_TOPIC);
+        let ideas = topic_channel(forum, 77);
+        assert_ne!(general, ideas);
+        assert_ne!(ideas, peer_id(forum));
+        assert_eq!(parse_peer(&ideas).unwrap(), forum);
+        assert!(parse_dialog(&ideas).is_err());
+        assert_eq!(parse_dialog(&peer_id(forum)).unwrap(), forum);
+        assert_eq!(split_topic(&ideas), Some((peer_id(forum), 77)));
+        assert_eq!(split_topic(&peer_id(forum)), None);
+
+        // Messages keep the forum's ID space, so replies and actions still resolve.
+        let reply = message_id(Some(forum), 90);
+        assert_eq!(
+            parse_message(parse_peer(&ideas).unwrap(), &reply).unwrap(),
+            90
+        );
+        assert_eq!(reply_target(forum, &ideas, None).unwrap(), Some(77));
+        assert_eq!(reply_target(forum, &general, None).unwrap(), None);
+        assert_eq!(reply_target(forum, &ideas, Some(&reply)).unwrap(), Some(90));
+        assert_eq!(reply_target(forum, &peer_id(forum), None).unwrap(), None);
+
+        let row: ChatMessage = UnifiedMessage {
+            id: reply,
+            channel: peer_id(forum),
+            author: peer_id(forum),
+            sent_at_unix_ms: 0,
+            body: String::new(),
+            attachments: Vec::new(),
+        }
+        .into();
+        assert_eq!(in_topic(row.clone(), &ideas).message.channel, ideas);
+        assert_eq!(
+            in_topic(row, &peer_id(forum)).message.channel,
+            peer_id(forum)
+        );
     }
 
     #[test]

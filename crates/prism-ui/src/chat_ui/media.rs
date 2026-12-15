@@ -93,7 +93,23 @@ impl App {
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     pub(crate) fn stage_attachment(&mut self, cx: &mut Cx, draft: MediaDraft) {
         if let Some(channel) = &self.chat.channel {
-            self.chat.attachment_drafts.insert(channel.clone(), draft);
+            match self.chat.attachment_drafts.get_mut(channel) {
+                Some(staged) => {
+                    if staged.append(draft).is_err() {
+                        self.status(
+                            cx,
+                            &format!(
+                                "В альбоме может быть до {} файлов",
+                                crate::chat_worker::MAX_ALBUM
+                            ),
+                        );
+                        return;
+                    }
+                }
+                None => {
+                    self.chat.attachment_drafts.insert(channel.clone(), draft);
+                }
+            }
             self.refresh_chat(cx);
             self.ui.widget(cx, ids!(draft)).set_key_focus(cx);
         }
@@ -166,9 +182,8 @@ impl App {
                 let mut draft = files.next();
                 if let Some(first) = &mut draft {
                     for file in files {
-                        first.as_photo &= file.as_photo;
-                        first.can_send_as_photo &= file.can_send_as_photo;
-                        first.extra.push((file.source, file.filename));
+                        // At most 10 paths reach here.
+                        let _ = first.append(file);
                     }
                 }
                 DesktopResult::Draft(Ok(draft))

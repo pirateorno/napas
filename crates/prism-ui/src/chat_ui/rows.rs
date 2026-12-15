@@ -552,7 +552,9 @@ impl App {
                         || (gif && body == "[Видео]")
                         || (video.is_some() && matches!(body, "[Видео]" | "[Кружок]"))
                         || (sticker.is_some() && body == "[Стикер]")))
-                || (document.is_some() && body == "[Файл]"));
+                || (document.is_some() && body == "[Файл]")
+                // The player already says it is a voice message.
+                || (row.voice_waveform.is_some() && body == "[Голосовое]"));
             let text = item.html(cx, ids!(message));
             let (body_width, details_width) = if let Some(mut html) = text.borrow_mut() {
                 html.draw_text.text_style.font_size = html.font_size;

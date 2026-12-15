@@ -28,8 +28,9 @@ use tokio::{
 use crate::{
     DialogChange, DialogState, Result, TelegramError, UserPresence,
     convert::{
-        dialog_model, message_id, message_model, message_reactions, parse_message, parse_peer,
-        peer_channel, peer_id, reaction_models, user_model,
+        GENERAL_TOPIC, dialog_model, in_topic, message_id, message_model, message_reactions,
+        parse_dialog, parse_message, parse_peer, peer_channel, peer_id, reaction_models,
+        reply_target, topic_of, user_model,
     },
     dialog_state::saved_channel,
     file_session::FileSession,
@@ -42,6 +43,8 @@ mod albums;
 mod stickers;
 pub use stickers::{PackSticker, StickerPack};
 mod drafts;
+mod forum;
+pub use forum::ForumTopic;
 mod links;
 pub(crate) use links::web_link;
 pub use links::{LinkTarget, TelegramLink};
@@ -278,7 +281,7 @@ impl TelegramClient {
             self.client
                 .invoke(&tl::functions::messages::SetTyping {
                     peer: peer.into(),
-                    top_msg_id: None,
+                    top_msg_id: topic_of(channel).filter(|&topic| topic != GENERAL_TOPIC),
                     action: if active {
                         SendMessageAction::SendMessageTypingAction
                     } else {
@@ -291,7 +294,7 @@ impl TelegramClient {
     }
 
     pub async fn set_muted(&self, channel: &EntityId, muted: bool) -> Result<i32> {
-        let peer = self.peer_ref(channel).await?;
+        let peer = self.dialog_ref(channel).await?;
         let peer =
             tl::enums::InputNotifyPeer::Peer(tl::types::InputNotifyPeer { peer: peer.into() });
         let tl::enums::PeerNotifySettings::Settings(previous) = self
@@ -323,7 +326,7 @@ impl TelegramClient {
     }
 
     pub async fn set_dialog_pinned(&self, channel: &EntityId, pinned: bool) -> Result<()> {
-        let peer = self.peer_ref(channel).await?;
+        let peer = self.dialog_ref(channel).await?;
         let updated = self
             .client
             .invoke(&tl::functions::messages::ToggleDialogPin {
@@ -338,7 +341,7 @@ impl TelegramClient {
     }
 
     pub async fn set_archived(&self, channel: &EntityId, archived: bool) -> Result<i32> {
-        let peer = self.peer_ref(channel).await?;
+        let peer = self.dialog_ref(channel).await?;
         let folder_id = i32::from(archived);
         match self
             .client
@@ -458,6 +461,23 @@ impl TelegramClient {
                 return Ok(Vec::new());
             }
             let peer = peer_ref(&session, &channel).await?;
+            if let Some(topic) = topic_of(&channel) {
+                let before = before
+                    .map(|before| parse_message(peer.id, &before))
+                    .transpose()?;
+                let messages = forum::topic_page(&client, peer, topic, before, limit).await?;
+                return Ok(messages
+                    .iter()
+                    .filter_map(|message| {
+                        let mut row = describe(message, own_id)?;
+                        row.chat = in_topic(row.chat, &channel);
+                        if let Ok(mut cache) = history_thumbs.lock() {
+                            cache.remember(&channel, &row.chat.message.id, message.media());
+                        }
+                        Some(row)
+                    })
+                    .collect());
+            }
             let mut fetch_limit = limit;
             let mut history = client.iter_messages(peer).limit(fetch_limit);
             if let Some(before) = before {
@@ -734,15 +754,17 @@ impl TelegramClient {
         let session = self.session.clone();
         let channel = channel.clone();
         async move {
-            client
-                .mark_as_read(peer_ref(&session, &channel).await?)
-                .await?;
+            let peer = peer_ref(&session, &channel).await?;
+            match topic_of(&channel) {
+                Some(topic) => forum::read_topic(&client, peer, topic).await?,
+                None => client.mark_as_read(peer).await?,
+            }
             Ok(())
         }
     }
 
     pub async fn delete_dialog(&self, channel: &EntityId) -> Result<()> {
-        let peer = peer_ref(&self.session, channel).await?;
+        let peer = self.dialog_ref(channel).await?;
         if peer.id == self.account.id() || peer.id == PeerId::self_user() {
             return Err(TelegramError::InvalidId);
         }
@@ -752,7 +774,7 @@ impl TelegramClient {
 
     pub async fn clear_mentions(&self, channel: &EntityId) -> Result<()> {
         self.client
-            .clear_mentions(peer_ref(&self.session, channel).await?)
+            .clear_mentions(self.dialog_ref(channel).await?)
             .await?;
         Ok(())
     }
@@ -779,13 +801,15 @@ impl TelegramClient {
         silent: bool,
     ) -> Result<ChatMessage> {
         let peer = self.peer_ref(channel).await?;
-        let reply_to = reply_to.map(|id| parse_message(peer.id, id)).transpose()?;
+        let reply_to = reply_target(peer.id, channel, reply_to)?;
         let input = InputMessage::new()
             .text(text)
             .reply_to(reply_to)
             .silent(silent);
         let message = self.client.send_message(peer, input).await?;
-        message_model(&message, self.account.id()).ok_or(TelegramError::MessageNotFound)
+        message_model(&message, self.account.id())
+            .map(|row| in_topic(row, channel))
+            .ok_or(TelegramError::MessageNotFound)
     }
 
     pub fn schedule_text(
@@ -799,10 +823,7 @@ impl TelegramClient {
         let session = self.session.clone();
         async move {
             let peer = peer_ref(&session, &channel).await?;
-            let reply = reply
-                .as_ref()
-                .map(|id| parse_message(peer.id, id))
-                .transpose()?;
+            let reply = reply_target(peer.id, &channel, reply.as_ref())?;
             let input = InputMessage::new()
                 .text(text)
                 .reply_to(reply)
@@ -830,10 +851,7 @@ impl TelegramClient {
         let reply_to = reply_to.cloned();
         async move {
             let peer = peer_ref(&session, &channel).await?;
-            let reply = reply_to
-                .as_ref()
-                .map(|id| parse_message(peer.id, id))
-                .transpose()?;
+            let reply = reply_target(peer.id, &channel, reply_to.as_ref())?;
             // Videos go out with their duration and size, so chats play them inline.
             let video = if as_photo || !crate::mp4::video_name(&filename) {
                 None
@@ -895,7 +913,9 @@ impl TelegramClient {
                 input.file(file)
             };
             let message = client.send_message(peer, input).await?;
-            message_model(&message, own_id).ok_or(TelegramError::MessageNotFound)
+            message_model(&message, own_id)
+                .map(|row| in_topic(row, &channel))
+                .ok_or(TelegramError::MessageNotFound)
         }
     }
 
@@ -1063,7 +1083,7 @@ impl TelegramClient {
 
     pub async fn unpin_all_messages(&self, channel: &EntityId) -> Result<()> {
         self.client
-            .unpin_all_messages(peer_ref(&self.session, channel).await?)
+            .unpin_all_messages(self.dialog_ref(channel).await?)
             .await?;
         Ok(())
     }
@@ -1199,6 +1219,12 @@ impl TelegramClient {
     }
 
     async fn peer_ref(&self, channel: &EntityId) -> Result<PeerRef> {
+        peer_ref(&self.session, channel).await
+    }
+
+    /// A whole dialog, never one forum topic: see [`parse_dialog`].
+    async fn dialog_ref(&self, channel: &EntityId) -> Result<PeerRef> {
+        parse_dialog(channel)?;
         peer_ref(&self.session, channel).await
     }
 

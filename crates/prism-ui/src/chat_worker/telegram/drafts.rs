@@ -33,9 +33,12 @@ impl Live {
         Ok(draft)
     }
 
-    /// Sends a stored draft to Telegram and marks it synced.
+    /// Sends a stored draft to Telegram and marks it synced. Topic drafts stay on
+    /// this device: Telegram keeps them per thread, which the chat-wide sync skips.
     pub(super) async fn push_draft(&self, draft: Draft) -> ChatResult<()> {
-        rpc(self.client.save_draft(&draft.channel, &draft.body)).await?;
+        if prism_telegram::split_topic(&draft.channel).is_none() {
+            rpc(self.client.save_draft(&draft.channel, &draft.body)).await?;
+        }
         self.store.save_draft(&Draft {
             synced: true,
             ..draft
@@ -62,6 +65,9 @@ impl Actor {
             }
             let now = now_ms();
             for local in live.store.drafts(&service())? {
+                if prism_telegram::split_topic(&local.channel).is_some() {
+                    continue;
+                }
                 if !local.synced {
                     live.push_draft(local).await?;
                 } else if !remote.iter().any(|draft| draft.channel == local.channel)

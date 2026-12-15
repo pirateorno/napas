@@ -71,6 +71,51 @@ pub(super) fn tgs(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
         return None;
     }
     let animation = Animation::from_json_str(&json).ok()?;
+    let prepared = match Renderer::default().prepare(&animation) {
+        Ok(prepared) => prepared,
+        // Draw what can be drawn instead of a cross.
+        Err(rasterlottie::RasterlottieError::UnsupportedFeatures { .. }) => {
+            let mut value: serde_json::Value = serde_json::from_str(&json).ok()?;
+            simplify(&mut value);
+            let animation = serde_json::from_value(value).ok()?;
+            let prepared = Renderer::default().prepare(&animation).ok()?;
+            return render_tgs(&animation, &prepared, thumbnail);
+        }
+        Err(_) => return None,
+    };
+    render_tgs(&animation, &prepared, thumbnail)
+}
+
+/// Removes what rasterlottie refuses: merge paths, layer effects and
+/// expressions. Shapes then overlap instead of merging and expressions keep
+/// their keyframed value, close enough for a sticker.
+fn simplify(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Array(items) => {
+            items.retain(|item| item.get("ty").and_then(Value::as_str) != Some("mm"));
+            items.iter_mut().for_each(simplify);
+        }
+        Value::Object(map) => {
+            map.remove("ef");
+            if map.get("x").is_some_and(Value::is_string) {
+                map.remove("x");
+            }
+            map.values_mut().for_each(simplify);
+        }
+        _ => {}
+    }
+}
+
+/// Time one sticker may take to render. Frames are dropped to fit it, so a
+/// complex animation plays at a lower rate instead of failing.
+const RENDER_BUDGET: std::time::Duration = std::time::Duration::from_millis(2500);
+
+fn render_tgs(
+    animation: &Animation,
+    prepared: &rasterlottie::PreparedAnimation,
+    thumbnail: bool,
+) -> Option<ImageBuffer> {
     let seconds = animation.duration_seconds();
     if animation.width != 512
         || animation.height != 512
@@ -82,21 +127,32 @@ pub(super) fn tgs(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
     {
         return None;
     }
-    let count = (seconds * animation.frame_rate.min(FPS as f32))
+    let mut count = (seconds * animation.frame_rate.min(FPS as f32))
         .round()
         .max(1.0) as usize;
-    let prepared = Renderer::default().prepare(&animation).ok()?;
     let mut config = RenderConfig::default();
     let side = if thumbnail { TILE_SIDE } else { SIDE };
     config.scale = side as f32 / animation.width as f32;
-    let started = std::time::Instant::now();
-    atlas(side, side, count, seconds as f64, |i| {
-        if started.elapsed().as_secs() >= 3 {
-            return None;
-        }
-        let time = animation.in_point + animation.duration_frames() * i as f32 / count as f32;
+    let frame_at = |time: f32| {
         let frame = prepared.render_frame(time, config).ok()?;
         ImageBuffer::new(&frame.pixels, frame.width as usize, frame.height as usize).ok()
+    };
+    // The first frame tells how many frames fit the budget.
+    let started = std::time::Instant::now();
+    let first = frame_at(animation.in_point)?;
+    let per_frame = started.elapsed().max(std::time::Duration::from_micros(100));
+    let fits = (RENDER_BUDGET.as_secs_f64() / per_frame.as_secs_f64()) as usize;
+    count = count.min(fits.max(1));
+    let mut first = Some(first);
+    atlas(side, side, count, seconds as f64, |i| {
+        if i == 0 {
+            return first.take();
+        }
+        // Past twice the budget the rest is not worth waiting for.
+        if started.elapsed() > 2 * RENDER_BUDGET {
+            return None;
+        }
+        frame_at(animation.in_point + animation.duration_frames() * i as f32 / count as f32)
     })
 }
 
@@ -142,6 +198,18 @@ mod tests {
             image.data[image.width * (2 * SIDE + SIDE / 2) + SIDE / 2],
             0
         );
+    }
+
+    #[test]
+    fn tgs_draws_around_merge_paths_effects_and_expressions() {
+        let merged = MOTION
+            .replace(r#"{"ty":"fl""#, r#"{"ty":"mm","mm":1},{"ty":"fl""#)
+            .replace(r#""ip":0,"op":15"#, r#""ef":[{"ty":5}],"ip":0,"op":15"#)
+            .replace(r#""r":{"k":0}"#, r#""r":{"k":0,"x":"time*10"}"#);
+        let parsed = Animation::from_json_str(&merged).unwrap();
+        assert!(Renderer::default().prepare(&parsed).is_err());
+        let image = tgs(&gzip(&merged), false).unwrap();
+        assert_eq!(image.data[image.width * SIDE / 2 + SIDE / 2], 0xffff0000);
     }
 
     #[test]

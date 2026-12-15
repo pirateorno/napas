@@ -60,10 +60,7 @@ impl TelegramClient {
         let reply_to = reply_to.cloned();
         async move {
             let peer = peer_ref(&session, &channel).await?;
-            let reply = reply_to
-                .as_ref()
-                .map(|id| parse_message(peer.id, id))
-                .transpose()?;
+            let reply = crate::convert::reply_target(peer.id, &channel, reply_to.as_ref())?;
             let VoiceNote {
                 ogg,
                 duration,
@@ -83,7 +80,9 @@ impl TelegramClient {
                     waveform: Some(waveform),
                 });
             let message = client.send_message(peer, input).await?;
-            message_model(&message, own_id).ok_or(TelegramError::MessageNotFound)
+            message_model(&message, own_id)
+                .map(|row| crate::convert::in_topic(row, &channel))
+                .ok_or(TelegramError::MessageNotFound)
         }
     }
 }

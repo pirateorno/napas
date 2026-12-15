@@ -21,11 +21,13 @@ use std::{io, path::PathBuf, sync::Arc};
 use grammers_client::{InvocationError, SignInError};
 
 pub use client::{
-    DialogFolder, FolderEdit, LinkPreview, LinkTarget, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES,
-    MAX_VOICE_BYTES, MediaSource, PackSticker, PostPreview, RoundVideo, StickerPack,
-    TelegramClient, TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, VoiceNote,
+    DialogFolder, FolderEdit, ForumTopic, LinkPreview, LinkTarget, MAX_PHOTO_BYTES,
+    MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MediaSource, PackSticker, PostPreview, RoundVideo,
+    StickerPack, TelegramClient, TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage,
+    VoiceNote,
 };
 pub use config::TelegramConfig;
+pub use convert::split_topic;
 pub use dialog_state::{DialogChange, DialogState, UserPresence};
 pub use markdown::entities_to_markdown;
 pub use session::{LoginState, TelegramSession};
@@ -74,6 +76,8 @@ pub enum TelegramError {
     NotOwnMessage,
     #[error("Для отложенной отправки выберите время хотя бы на минуту позже")]
     ScheduleTime,
+    #[error("Название темы: от 1 до 128 символов")]
+    InvalidTopicTitle,
     #[error("Telegram translation unavailable")]
     TranslationUnavailable,
     #[error("attachment is unavailable")]

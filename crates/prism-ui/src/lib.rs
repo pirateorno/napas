@@ -1038,6 +1038,11 @@ script_mod! {
                                         folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
                                         folder_create := ChatAction{ text: "Создать с этим чатом" }
                                     }
+                                    topic_create_row := View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 5, visible: false
+                                        topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
+                                        topic_create := ChatAction{ text: "Создать тему" }
+                                    }
                                 }
                                 pinned_bar := GlassIsland{
                                     visible: false, width: Fill, height: 40, flow: Right

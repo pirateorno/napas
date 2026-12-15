@@ -26,10 +26,7 @@ impl TelegramClient {
             let count = files.len();
             validate_count(count)?;
             let peer = peer_ref(&session, &channel).await?;
-            let reply = reply
-                .as_ref()
-                .map(|id| parse_message(peer.id, id))
-                .transpose()?;
+            let reply = crate::convert::reply_target(peer.id, &channel, reply.as_ref())?;
             let mut items = Vec::with_capacity(count);
             for (source, name) in files {
                 let uploaded = match source {
@@ -56,7 +53,9 @@ impl TelegramClient {
                 .await?
                 .into_iter()
                 .flatten()
-                .filter_map(|m| message_model(&m, own_id))
+                .filter_map(|m| {
+                    message_model(&m, own_id).map(|row| crate::convert::in_topic(row, &channel))
+                })
                 .collect();
             if rows.len() != count {
                 return Err(TelegramError::IncompleteAlbum);

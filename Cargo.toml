@@ -36,6 +36,13 @@ lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
 
+# `cargo run` builds the debug profile. Unoptimized Makepad (text layout,
+# drawing), grammers (MTProto crypto), SQLite and the image codecs make the
+# client lag and burn CPU, so dependencies are always optimized; only Prism's
+# own crates stay quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2
+
 # Keep CPU sticker rendering fast during cargo run without optimizing the UI itself.
 [profile.dev.package.rasterlottie]
 opt-level = 3

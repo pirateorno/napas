@@ -3329,6 +3329,7 @@ dependencies = [
  "rasterlottie",
  "rfd",
  "rusty_vp9",
+ "serde_json",
  "tempfile",
  "tokio",
  "webm-iterable",

@@ -55,7 +55,10 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
     - [x] Синхронизация черновиков (messages::SaveDraft / GetAllDrafts / updateDraftMessage) и сохранение в SQLite (таблица drafts, офлайн-правки досылаются, «Черновик:» в списке чатов)
     - [x] Поиск внутри текущего чата (Client::search_messages) и глобальный поиск (search_all_messages)
 [ ] Telegram — группы, каналы, форумы и боты:
-    - [ ] Форумы/топики (messages::GetForumTopics, создание, чтение и отправка с top_msg_id)
+    - [ ] Форумы/топики (messages::GetForumTopics, создание, чтение и отправка с top_msg_id) — реализовано, ждёт проверки вживую:
+          форум раскрывается в списке чатов как папка, темы открываются как отдельные чаты
+          (история через messages::GetReplies, прочтение через ReadDiscussion, ответ в тему через reply_to на корень темы,
+          General — без reply_to), создание темы из «⋯» открытой темы (CreateForumTopic); черновики тем пока только локальные
     - [ ] Комментарии в каналах (messages::GetDiscussionMessage, messages::GetReplies)
     - [ ] Карточка профиля (users::GetFullUser, channels::GetFullChannel, Client::iter_profile_photos, права Client::get_permissions, участники iter_participants)
     - [ ] Базовая админка (kick_participant, set_admin_rights, set_banned_rights)

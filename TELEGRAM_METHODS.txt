@@ -512,7 +512,7 @@ tl::functions::messages (269)
     [ ] ComposeMessageWithAi
     [ ] ComposeRichMessageWithAi
     [ ] CreateChat
-    [ ] CreateForumTopic
+    [x] CreateForumTopic
     [ ] DeclineUrlAuth
     [ ] DeleteChat
     [ ] DeleteChatUser
@@ -591,7 +591,7 @@ tl::functions::messages (269)
     [ ] GetFavedStickers
     [ ] GetFeaturedEmojiStickers
     [ ] GetFeaturedStickers
-    [ ] GetForumTopics
+    [x] GetForumTopics
     [ ] GetForumTopicsById
     [ ] GetFullChat
     [ ] GetFutureChatCreatorAfterLeave
@@ -624,7 +624,7 @@ tl::functions::messages (269)
     [ ] GetRecentLocations
     [ ] GetRecentReactions
     [ ] GetRecentStickers
-    [ ] GetReplies
+    [x] GetReplies
     [ ] GetRichMessage
     [ ] GetSavedDialogs
     [ ] GetSavedDialogsById
@@ -660,7 +660,7 @@ tl::functions::messages (269)
     [ ] MigrateChat
     [ ] ProlongWebView
     [ ] RateTranscribedAudio
-    [ ] ReadDiscussion
+    [x] ReadDiscussion
     [ ] ReadEncryptedHistory
     [ ] ReadFeaturedStickers
     [ ] ReadHistory

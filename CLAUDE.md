@@ -12,3 +12,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Один тест: `cargo test --locked -p <crate> <имя_теста>`, например `cargo test --locked -p prism-ui admins_moderate_other_people`. Интеграционный файл: `cargo test --locked -p prism-discord --test loopback`.
 - Поток данных: Makepad UI → ограниченная mpsc-очередь → воркер/`ServiceAdapter` на Tokio → сеть/`StorageEngine` → `ToUISender<Response>` + `SignalToUI` → UI. Подробности по транспорту и `EventBus` — в разделе 3 `AGENTS.md`.
 - Интерфейс сейчас на русском: новые строки UI пиши на нём же, чтобы не смешивать языки.
+- Цвета, шкала шрифтов, отступы, скругления и иконки UI — в `DESIGN.md`; новые виджеты берут значения оттуда.

@@ -1,0 +1,94 @@
+# Prism design tokens
+
+The look of `crates/prism-ui` in one place. The values live at the top of the
+`script_mod!` in `crates/prism-ui/src/lib.rs`; new widgets take them from there
+instead of inventing their own.
+
+## Colours
+
+Named constants (`let C_* = #...`) in `lib.rs`. Controls and labels use only
+these; shader art (background glow, glass, drawn glyphs) and translucent
+overlays (hover, shadows) keep their own values.
+
+| Token | Value | Use |
+|---|---|---|
+| `C_BG` | `#10131f` | window clear colour |
+| `C_PANEL` | `#0e1722` | side panels, rail |
+| `C_SURFACE` | `#1f2c3c` | cards, menus, popovers |
+| `C_SURFACE_RAISED` | `#263c51` | raised glass, quick reactions |
+| `C_SURFACE_HIGH` | `#33475c` | date chips, badges |
+| `C_LINE` | `#263444` | dividers, borders |
+| `C_CONTROL` / `_HOVER` / `_DOWN` | `#24364a` / `#2d4258` / `#1b2938` | neutral buttons |
+| `C_SELECTED_TOP` / `_BOTTOM` | `#2f4e70` / `#263f5c` | selected tab or row |
+| `C_TEXT` | `#e8eff8` | primary text |
+| `C_TEXT_BRIGHT` | `#ffffff` | text on accent fills, counters |
+| `C_TEXT_2` | `#9caac2` | secondary text, previews |
+| `C_TEXT_3` | `#6f7f94` | disabled, hints |
+| `C_ICON` | `#b8c6d8` | icons |
+| `C_ACCENT` | `#85c7ff` | focus, links pressed |
+| `C_ACCENT_TEXT` | `#a6d6ff` | links, quote authors |
+| `C_PRIMARY` / `_HOVER` / `_DOWN` | `#358ad5` / `#489aec` / `#277ab9` | primary buttons, toggles |
+| `C_DANGER` / `_HOVER` | `#ffb0aa` / `#ffd5d1` | delete, kick |
+
+Sender names take one of seven stable colours, picked by hashing the author id
+(`author_color` in `chat_ui/rows.rs`).
+
+## Type
+
+Font: IBM Plex Sans from Makepad's theme (`theme.font_regular`,
+`theme.font_bold`, which is SemiBold). Hierarchy comes from weight and colour
+first, size second.
+
+| Size | Role |
+|---|---|
+| 9.5 | caption: time, badges, "ред.", rail labels |
+| 10.5 | secondary: previews, subtitles, quotes, section captions |
+| 11.5 | body: messages, chat titles in the list, sender names, menu items |
+| 13 | title: open chat, card titles, the Prism wordmark |
+| 17 | heading: sign-in screens |
+| 26 | hero: the home page title |
+
+Emoji (reactions, the emoji grid, stickers) keep their own sizes.
+
+## Spacing
+
+Multiples of 4: `4 8 12 16 20 24 32`. Only 1–2 px hairlines fall outside it.
+
+- Messages from one sender: 4 px apart; between senders: 12 px.
+- Panel padding: 8–16.
+
+## Corner radii
+
+Drawn radius, whatever the parameter is called:
+
+| Radius | Use |
+|---|---|
+| 6 | small: chips, quotes, the account badge, grouped bubble corners |
+| 10 | controls: buttons, menu items, tabs, list rows, media cards |
+| 16 | surfaces: message bubbles, menus, cards, dialogs |
+| full | pills and circles: avatars, badges, reaction chips, the top tabs |
+
+The parameter is not always the drawn radius. `Sdf2d.box` and `box_all` draw
+twice the radius they are given, so:
+
+| Parameter | Drawn radius | Value for 6 / 10 / 16 / full |
+|---|---|---|
+| `corner` on `GlassIsland`, `GlassCapsule`, `ModuleCard`, `SelectorButton` and kin | `(corner - 1) / 2` | 13 / 21 / 33 / 99 |
+| `left_corner` / `right_corner` on bubbles | `2 × value` | 3 / 5 / 8 / – |
+| `border_radius` on `RoundedView` | `2 × value` | 3 / 5 / 8 / 99 |
+| `border_radius` on `Button`, `corner_radius` on `LensedRoundedView` | as given | 6 / 10 / 16 / 99 |
+
+## Icons
+
+- UI icons: Lucide SVGs in `crates/prism-ui/resources/icons/` (ISC), drawn
+  through `draw_icon`. 14 px in round buttons, 16 px in menus and the rail.
+- Service logos: Simple Icons (CC0) `discord.svg`, `telegram.svg`.
+- No Unicode symbols as icons: glyphs outside IBM Plex fall back to whatever
+  font Windows has and draw misaligned.
+
+## Glass
+
+`FrostedSurface` (a `LensedRoundedView`) is real glass: it blurs what the
+window drew behind it. Used for the message menu and quick reactions; tint
+`C_SURFACE` at 0.62 keeps text readable over busy content. `GlassIsland` is the
+older fake glass that only samples the background gradient.

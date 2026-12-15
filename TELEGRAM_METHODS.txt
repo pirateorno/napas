@@ -572,7 +572,7 @@ tl::functions::messages (269)
     [x] GetDialogFilters
     [ ] GetDialogs
     [ ] GetDialogUnreadMarks
-    [ ] GetDiscussionMessage
+    [x] GetDiscussionMessage
     [ ] GetDocumentByHash
     [ ] GetEmojiGameInfo
     [ ] GetEmojiGroups

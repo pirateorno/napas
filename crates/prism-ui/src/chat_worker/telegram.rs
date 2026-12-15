@@ -33,6 +33,7 @@ mod dialogs;
 mod drafts;
 mod history;
 use history::*;
+mod comments;
 mod live;
 mod media;
 mod replies;
@@ -730,6 +731,8 @@ struct Live {
     reactions_during_history: Option<HashMap<EntityId, (Vec<MessageReaction>, bool)>>,
     /// Listed forum topics by forum: dialog refreshes only bring the forums.
     topics: HashMap<EntityId, Vec<prism_telegram::ForumTopic>>,
+    /// Opened comment threads of channel posts, by thread chat.
+    comments: HashMap<EntityId, (prism_core::model::UnifiedChannel, ReadState)>,
 }
 
 fn publish(output: &ToUISender<Response>, response: Response) {

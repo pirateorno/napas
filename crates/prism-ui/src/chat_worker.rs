@@ -143,6 +143,9 @@ pub enum Request {
     /// Open a new topic in a forum: the forum and the title.
     #[cfg(feature = "telegram")]
     CreateTopic(EntityId, String),
+    /// The comments of a channel post: (channel, post).
+    #[cfg(feature = "telegram")]
+    OpenComments(EntityId, EntityId),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -260,6 +263,9 @@ pub enum Response {
     /// A topic was opened by this account and is listed now.
     #[cfg(feature = "telegram")]
     TopicCreated(EntityId),
+    /// A post's comment thread, listed and ready to open.
+    #[cfg(feature = "telegram")]
+    CommentsOpened(EntityId),
     /// Where a t.me link leads: the link and its target.
     #[cfg(feature = "telegram")]
     Link(String, ChatResult<prism_telegram::LinkTarget>),
@@ -478,6 +484,7 @@ fn start_worker(
                 | Request::SaveDraft(..)
                 | Request::ForumTopics(..)
                 | Request::CreateTopic(..)
+                | Request::OpenComments(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)
@@ -576,6 +583,7 @@ fn start_worker(
                 | Request::SaveDraft(..)
                 | Request::ForumTopics(..)
                 | Request::CreateTopic(..)
+                | Request::OpenComments(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)

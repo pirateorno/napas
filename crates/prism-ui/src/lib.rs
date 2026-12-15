@@ -1125,6 +1125,7 @@ script_mod! {
                                                     width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 3
                                                     details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                                 }
+                                                post_comments := ChatAction{ visible: false, width: Fill, height: 30, text: "" }
                                             }
                                         }
                                         share_post := RoundAction{ visible: false, text: "Переслать", draw_bg +: { glyph: 5.0 } }

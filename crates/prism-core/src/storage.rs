@@ -61,7 +61,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=8 => {}
+            1..=9 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 2 {
@@ -88,6 +88,11 @@ impl StorageEngine {
         }
         if version < 8 {
             migration.execute_batch(include_str!("storage/drafts.sql"))?;
+        }
+        if version < 9 {
+            migration.execute_batch(
+                "ALTER TABLE messages ADD COLUMN comments INTEGER; PRAGMA user_version=9;",
+            )?;
         }
         migration.commit()?;
         Ok(Self {
@@ -489,7 +494,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));

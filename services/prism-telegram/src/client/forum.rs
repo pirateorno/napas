@@ -155,6 +155,79 @@ impl TelegramClient {
     }
 }
 
+impl TelegramClient {
+    /// Opens the comments of a channel post: the thread its copy starts in
+    /// the channel's discussion group. The thread is a chat like a forum
+    /// topic (`parent` is the channel), so history, sending and reading work
+    /// the same way.
+    pub fn open_comments(
+        &self,
+        channel: &EntityId,
+        post: &EntityId,
+    ) -> impl Future<Output = Result<(UnifiedChannel, ReadState)>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let channel = channel.clone();
+        let post = post.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            parse_dialog(&channel)?;
+            let msg_id = crate::convert::parse_message(peer.id, &post)?;
+            let tl::enums::messages::DiscussionMessage::Message(discussion) = client
+                .invoke(&tl::functions::messages::GetDiscussionMessage {
+                    peer: peer.into(),
+                    msg_id,
+                })
+                .await?;
+            // The group must be known to the session before it can be asked
+            // for history: its access hash comes with this answer.
+            for chat in discussion.chats {
+                super::links::cache(
+                    &session,
+                    &grammers_client::peer::Peer::from_raw(&client, chat),
+                )
+                .await;
+            }
+            // Like TDLib: the last message of an album is the thread's root.
+            let (group, root) = discussion
+                .messages
+                .iter()
+                .rev()
+                .find_map(|message| match message {
+                    tl::enums::Message::Message(message) => Some((
+                        grammers_session::types::PeerId::from(message.peer_id.clone()),
+                        message.id,
+                    )),
+                    _ => None,
+                })
+                .ok_or(TelegramError::MessageNotFound)?;
+            let thread = topic_channel(group, root);
+            let read = ReadState {
+                channel: thread.clone(),
+                last_read_message: discussion
+                    .read_inbox_max_id
+                    .filter(|&id| id > 0)
+                    .map(|id| message_id(Some(group), id)),
+                unread_count: Some(discussion.unread_count.max(0) as u32),
+                mention_count: 0,
+            };
+            Ok((
+                UnifiedChannel {
+                    id: thread,
+                    guild: None,
+                    parent: Some(channel),
+                    name: "Комментарии".into(),
+                    kind: ChannelKind::Thread,
+                    participants: Vec::new(),
+                    position: None,
+                    topic: None,
+                },
+                read,
+            ))
+        }
+    }
+}
+
 /// A page of a topic's history, newest first, strictly before `before`.
 pub(super) async fn topic_page(
     client: &Client,

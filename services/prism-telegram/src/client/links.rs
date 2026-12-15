@@ -278,7 +278,7 @@ async fn resolve(client: &Client, session: &FileSession, link: TelegramLink) -> 
     }
 }
 
-async fn cache(session: &FileSession, peer: &Peer) {
+pub(super) async fn cache(session: &FileSession, peer: &Peer) {
     // The session merges this with what it knows: a min peer keeps a stored hash.
     let _ = session.cache_peer(PeerInfo::from(peer)).await;
 }

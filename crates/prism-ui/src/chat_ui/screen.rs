@@ -319,7 +319,11 @@ impl App {
                 .as_ref()
                 .and_then(|forum| chat.snapshot.channels.iter().find(|item| &item.id == forum))
         {
-            Some(format!("Тема форума «{}»", forum.name))
+            Some(if forum.kind == ChannelKind::Forum {
+                format!("Тема форума «{}»", forum.name)
+            } else {
+                format!("Комментарии к посту в «{}»", forum.name)
+            })
         } else if telegram
             && !searching
             && let Some(channel) = channel
@@ -454,7 +458,15 @@ impl App {
                         "В архив"
                     },
                 );
-                super::forums::render_topic_options(self, cx, channel.parent.is_some());
+                super::forums::render_topic_options(
+                    self,
+                    cx,
+                    channel.parent.is_some(),
+                    channel
+                        .parent
+                        .as_ref()
+                        .is_some_and(|parent| self.chat.is_forum(parent)),
+                );
             }
         }
         self.ui

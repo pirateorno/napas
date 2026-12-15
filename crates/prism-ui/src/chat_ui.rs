@@ -764,7 +764,13 @@ impl ChatUi {
                 #[cfg(feature = "telegram")]
                 if self.is_telegram() {
                     if !query.is_empty() {
-                        return channel.name.to_lowercase().contains(&query);
+                        // Comment threads are all called "Комментарии": they are
+                        // reached from their post, not by name.
+                        return channel
+                            .parent
+                            .as_ref()
+                            .is_none_or(|parent| self.is_forum(parent))
+                            && channel.name.to_lowercase().contains(&query);
                     }
                     // Topics follow their forum below, once it is opened.
                     if channel.parent.is_some() {

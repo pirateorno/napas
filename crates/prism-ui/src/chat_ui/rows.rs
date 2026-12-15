@@ -623,8 +623,20 @@ impl App {
             } else {
                 0.0
             };
+            let comments = row
+                .comments
+                .filter(|_| telegram && broadcast && !local && !busy && row.deleted_at_ms.is_none())
+                .map(comments_label);
+            if !local {
+                let target = item.widget(cx, ids!(post_comments));
+                set_visibility(cx, target.clone(), comments.is_some());
+                if let Some(label) = &comments {
+                    set_content(cx, target, label);
+                }
+            }
             let bubble_width = post_width
                 .max(heading_width)
+                .max(if comments.is_some() { 200.0 } else { 0.0 })
                 .max(if document.is_some() { 255.0 } else { 0.0 })
                 .max(text_width.max(quote_width).ceil() + 26.0)
                 .max(if telegram && !row.reactions.is_empty() {
@@ -1082,4 +1094,25 @@ pub(crate) fn drawn_height(cx: &Cx, area: Area) -> f64 {
     } else {
         0.0
     }
+}
+
+/// The label of a channel post's comments button.
+pub(crate) fn comments_label(count: u32) -> String {
+    let word = match (count % 10, count % 100) {
+        _ if count == 0 => return "Прокомментировать".into(),
+        (1, 11) | (2..=4, 12..=14) | (0 | 5..=9, _) => "комментариев",
+        (1, _) => "комментарий",
+        _ => "комментария",
+    };
+    format!("{count} {word}")
+}
+
+#[test]
+fn comment_counts_read_naturally() {
+    assert_eq!(comments_label(0), "Прокомментировать");
+    assert_eq!(comments_label(1), "1 комментарий");
+    assert_eq!(comments_label(3), "3 комментария");
+    assert_eq!(comments_label(11), "11 комментариев");
+    assert_eq!(comments_label(21), "21 комментарий");
+    assert_eq!(comments_label(112), "112 комментариев");
 }

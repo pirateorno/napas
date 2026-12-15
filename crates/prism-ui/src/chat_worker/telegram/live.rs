@@ -45,6 +45,7 @@ impl Live {
             deleted_during_history: None,
             reactions_during_history: None,
             topics: HashMap::new(),
+            comments: HashMap::new(),
         })
     }
 
@@ -143,6 +144,7 @@ impl Live {
         }
         self.snapshot = snapshot;
         self.relist_topics()?;
+        self.list_comments(false);
         self.store
             .replace_client_state(&service(), &self.snapshot)?;
         // Joined link chats are dialogs now; the rest stay listed but are not cached.
@@ -235,6 +237,7 @@ impl Live {
                     )),
                 }
             }
+            Request::OpenComments(channel, post) => self.open_comments(channel, post, output).await,
             request @ (Request::ForumTopics(_) | Request::CreateTopic(..)) => {
                 match self.forum_request(request, output).await {
                     Some(response) => response,
@@ -908,7 +911,12 @@ impl Live {
     ) -> ChatResult<()> {
         let new_message = matches!(&event, TelegramEvent::NewMessage(_));
         match event {
-            TelegramEvent::NewMessage(message) | TelegramEvent::MessageEdited(message) => {
+            TelegramEvent::NewMessage(mut message) | TelegramEvent::MessageEdited(mut message) => {
+                if message.thread.is_some() {
+                    let mut routed = (*message).clone();
+                    self.route_comment(&mut routed.chat, routed.thread);
+                    message = Arc::new(routed);
+                }
                 let row = &message.chat;
                 let id = &row.message.id;
                 let channel = &row.message.channel;

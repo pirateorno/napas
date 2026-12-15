@@ -133,7 +133,9 @@ impl Live {
         let Some((forum, _)) = split_topic(topic) else {
             return Ok(());
         };
-        if unread_before == 0 || !self.has_channel(&forum) {
+        // Comment threads live in an ordinary discussion group: reading one
+        // leaves the group's own counter alone.
+        if unread_before == 0 || !self.has_channel(&forum) || self.is_comments(topic) {
             return Ok(());
         }
         let mut read = self.read_state(&forum);

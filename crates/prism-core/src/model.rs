@@ -141,6 +141,8 @@ pub struct ChatMessage {
     pub deleted_at_ms: Option<i64>,
     pub has_edits: bool,
     pub reactions: Vec<MessageReaction>,
+    /// Comments under a channel post, when the post takes comments.
+    pub comments: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -173,6 +175,7 @@ impl From<UnifiedMessage> for ChatMessage {
             deleted_at_ms: None,
             has_edits: false,
             reactions: Vec::new(),
+            comments: None,
         }
     }
 }

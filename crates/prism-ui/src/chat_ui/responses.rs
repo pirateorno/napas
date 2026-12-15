@@ -603,7 +603,9 @@ impl App {
                 self.chat.rebuild_navigation();
             }
             #[cfg(feature = "telegram")]
-            reply @ (Response::ForumTopicsFailed(..) | Response::TopicCreated(_)) => {
+            reply @ (Response::ForumTopicsFailed(..)
+            | Response::TopicCreated(_)
+            | Response::CommentsOpened(_)) => {
                 self.forum_response(cx, reply);
                 return;
             }

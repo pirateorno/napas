@@ -92,6 +92,8 @@ pub struct TelegramMessage {
     pub author: Option<UnifiedUser>,
     pub text: String,
     pub reactions_partial: bool,
+    /// For a group message, the root of the reply thread it belongs to.
+    pub thread: Option<i32>,
 }
 
 pub struct LinkPreview {
@@ -1629,6 +1631,7 @@ fn describe(message: &Message, own_id: PeerId) -> Option<TelegramMessage> {
         author,
         text: message.text().to_owned(),
         reactions_partial: message_reactions(message).is_some_and(|reactions| reactions.min),
+        thread: crate::convert::reply_thread(message),
     })
 }
 

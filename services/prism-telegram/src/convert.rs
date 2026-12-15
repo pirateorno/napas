@@ -125,8 +125,20 @@ fn message_topic(message: &Message) -> Option<i32> {
     is_forum(message.peer()).then_some(GENERAL_TOPIC)
 }
 
-// Telegram allocates channel message IDs per channel and other message IDs per account.
-// Ordinary delete updates only carry IDs, so their Prism IDs must be usable without a peer.
+/// The thread a group message replies in: the root its reply chain starts
+/// from. Comments on a channel post are such a thread in the discussion group.
+/// Forum messages have topics instead.
+pub(crate) fn reply_thread(message: &Message) -> Option<i32> {
+    let tl::enums::MessageReplyHeader::Header(header) = message.reply_header()? else {
+        return None;
+    };
+    if header.forum_topic || header.reply_to_peer_id.is_some() || is_forum(message.peer()) {
+        return None;
+    }
+    header.reply_to_top_id.or(header.reply_to_msg_id)
+}
+
+// Telegram allocates channel message IDs per channel and other message IDs per account.// Ordinary delete updates only carry IDs, so their Prism IDs must be usable without a peer.
 pub(crate) fn message_id(peer: Option<PeerId>, id: i32) -> EntityId {
     match peer.filter(|peer| peer.kind() == PeerKind::Channel) {
         Some(peer) => entity_id(format!(
@@ -309,7 +321,7 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
                     }
                 } else if document.is_spoiler() {
                     entity_id(format!("spoiler:{}:document", document.id()))
-                } else if crate::client::round_document(&document) {
+                } else if crate::client::round_document(document) {
                     // Round videos have no file card: the UI draws them as circles.
                     entity_id(format!("{}:round", id.remote))
                 } else {
@@ -352,7 +364,19 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
         deleted_at_ms: None,
         has_edits: false,
         reactions: message_reactions(message).map_or_else(Vec::new, reaction_models),
+        comments: post_comments(message),
     })
+}
+
+/// Comments under a channel post that has a discussion group.
+pub(crate) fn post_comments(message: &Message) -> Option<u32> {
+    match &message.raw {
+        tl::enums::Message::Message(tl::types::Message {
+            replies: Some(tl::enums::MessageReplies::Replies(replies)),
+            ..
+        }) if replies.comments => Some(replies.replies.max(0) as u32),
+        _ => None,
+    }
 }
 
 fn voice_waveform(media: Option<&Media>) -> Option<Vec<u8>> {

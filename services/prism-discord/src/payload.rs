@@ -345,6 +345,7 @@ impl DiscordMessage {
             edited_at_ms: self.edited_timestamp.as_deref().and_then(timestamp_ms),
             deleted_at_ms: None,
             has_edits: false,
+            comments: None,
             reactions: Vec::new(),
         }
     }

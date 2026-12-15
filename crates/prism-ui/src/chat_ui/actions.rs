@@ -483,6 +483,19 @@ impl App {
             return true;
         }
         #[cfg(feature = "telegram")]
+        if self.chat.is_telegram()
+            && row.comments.is_some()
+            && widget.button(cx, ids!(post_comments)).clicked(actions)
+        {
+            if self.queue_telegram_action(
+                cx,
+                Request::OpenComments(row.message.channel, row.message.id),
+            ) {
+                self.status(cx, "Открываю комментарии…");
+            }
+            return true;
+        }
+        #[cfg(feature = "telegram")]
         if self.telegram_media_row_action(cx, actions, widget, &row) {
             return true;
         }

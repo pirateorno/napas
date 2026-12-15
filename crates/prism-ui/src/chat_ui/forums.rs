@@ -85,6 +85,10 @@ impl App {
                 self.chat.topics_requested.remove(&forum);
                 self.status(cx, &format!("Не удалось загрузить темы: {error}"));
             }
+            Response::CommentsOpened(thread) => {
+                self.status(cx, "");
+                self.open_chat(cx, thread, None);
+            }
             Response::TopicCreated(topic) => {
                 if let Some((forum, _)) = split_topic(&topic) {
                     self.chat.forums_open.insert(forum);
@@ -124,12 +128,13 @@ impl App {
     }
 }
 
-/// The options of an open topic: only a new topic can be made from there,
-/// since muting, leaving or archiving would act on the whole forum.
-pub(super) fn render_topic_options(app: &App, cx: &mut Cx, topic: bool) {
+/// The options of an open topic or comment thread: only a new topic can be
+/// made from a forum topic, since muting, leaving or archiving would act on
+/// the whole forum or discussion group.
+pub(super) fn render_topic_options(app: &App, cx: &mut Cx, topic: bool, in_forum: bool) {
     app.ui
         .view(cx, ids!(topic_create_row))
-        .set_visible(cx, topic);
+        .set_visible(cx, topic && in_forum);
     if !topic {
         return;
     }

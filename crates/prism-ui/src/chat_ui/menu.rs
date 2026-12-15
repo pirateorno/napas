@@ -114,6 +114,19 @@ impl App {
         cursor: DVec2,
         workspace: Rect,
     ) {
+        self.open_message_menu(cx, message, cursor, workspace, false);
+    }
+
+    /// Lays out the message menu: its actions, or with `members` the
+    /// author's moderation page.
+    pub(super) fn open_message_menu(
+        &mut self,
+        cx: &mut Cx,
+        message: &EntityId,
+        cursor: DVec2,
+        workspace: Rect,
+        members: bool,
+    ) {
         let Some(row) = self.chat.rows.iter().find(|row| &row.message.id == message) else {
             return;
         };
@@ -128,14 +141,31 @@ impl App {
             .can_moderate(&row.message.channel, &row.message.author);
         #[cfg(not(feature = "telegram"))]
         let moderate = false;
-        let rows = (2
-            + 4 * u32::from(moderate)
-            + u32::from(translate)
-            + 2 * u32::from(own)
-            + u32::from(row.has_edits)
-            + 2 * u32::from(telegram)) as f64;
+        let members = members && moderate;
+        let main = !members;
+        let shown = [
+            (ids!(menu_reply), main),
+            (ids!(menu_copy), main),
+            (ids!(menu_forward), main && telegram),
+            (ids!(menu_pin), main && telegram),
+            (ids!(menu_edit), main && own),
+            (ids!(menu_translate), main && translate),
+            (ids!(menu_history), main && row.has_edits),
+            (ids!(menu_members), main && moderate),
+            (ids!(menu_back), members),
+            (ids!(menu_mute), members),
+            (ids!(menu_unrestrict), members),
+            (ids!(menu_promote), members),
+            (ids!(menu_kick), members),
+            (ids!(menu_delete), main && own),
+        ];
+        let rows = shown.iter().filter(|(_, visible)| *visible).count() as f64;
         #[cfg(feature = "telegram")]
-        let quick = telegram && !busy && !deleted && !self.chat.pending_reactions.contains(message);
+        let quick = main
+            && telegram
+            && !busy
+            && !deleted
+            && !self.chat.pending_reactions.contains(message);
         #[cfg(not(feature = "telegram"))]
         let quick = false;
         let quick_height = if quick { 40.0 } else { 0.0 };
@@ -167,22 +197,15 @@ impl App {
             view.walk.width = Size::Fixed(bounds.size.x);
             view.walk.height = Size::Fixed((bounds.size.y - quick_height).max(0.0));
         }
+        for (id, visible) in shown {
+            self.ui.button(cx, id).set_visible(cx, visible);
+        }
         self.ui
             .button(cx, ids!(menu_reply))
             .set_enabled(cx, !busy && !deleted && !self.chat.read_only());
         self.ui
             .button(cx, ids!(menu_copy))
             .set_enabled(cx, !row.message.body.trim().is_empty());
-        self.ui
-            .button(cx, ids!(menu_history))
-            .set_visible(cx, row.has_edits);
-        self.ui
-            .button(cx, ids!(menu_translate))
-            .set_visible(cx, translate);
-        self.ui.button(cx, ids!(menu_pin)).set_visible(cx, telegram);
-        self.ui
-            .button(cx, ids!(menu_forward))
-            .set_visible(cx, telegram);
         #[cfg(feature = "telegram")]
         if telegram {
             let pinned = self
@@ -204,32 +227,20 @@ impl App {
                 .button(cx, ids!(menu_forward))
                 .set_enabled(cx, !busy && !deleted);
         }
-        for button in [
-            ids!(menu_mute),
-            ids!(menu_unrestrict),
-            ids!(menu_promote),
-            ids!(menu_kick),
-        ] {
-            self.ui.button(cx, button).set_visible(cx, moderate);
-        }
         #[cfg(feature = "telegram")]
         {
             self.chat.confirm_kick = None;
-            self.ui
-                .button(cx, ids!(menu_kick))
-                .set_text(cx, "Исключить из группы");
+            self.ui.button(cx, ids!(menu_kick)).set_text(cx, "Исключить");
         }
-        for (id, enabled) in [
-            (ids!(menu_edit), !deleted && !self.chat.read_only()),
-            (ids!(menu_delete), true),
-        ] {
-            let button = self.ui.button(cx, id);
-            button.set_visible(cx, own);
-            button.set_enabled(cx, !busy && enabled);
-        }
+        self.ui
+            .button(cx, ids!(menu_edit))
+            .set_enabled(cx, !busy && !deleted && !self.chat.read_only());
+        self.ui.button(cx, ids!(menu_delete)).set_enabled(cx, !busy);
         self.chat.message_menu = Some(MessageMenu {
             message: message.clone(),
             bounds,
+            cursor,
+            workspace,
         });
         menu.set_visible(cx, true);
         self.ui.widget(cx, ids!(message_overlay)).redraw(cx);

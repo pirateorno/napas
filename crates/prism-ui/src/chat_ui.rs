@@ -139,6 +139,8 @@ enum Compose {
 struct MessageMenu {
     message: EntityId,
     bounds: Rect,
+    cursor: DVec2,
+    workspace: Rect,
 }
 
 #[cfg(feature = "telegram")]

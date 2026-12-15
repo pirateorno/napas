@@ -1,5 +1,5 @@
-//! Basic group moderation from a message's menu: mute, lift restrictions,
-//! promote and remove its author.
+//! Basic group moderation from a page of the message menu: mute, lift
+//! restrictions, promote and remove its author.
 
 use prism_telegram::{Moderation, split_topic};
 
@@ -28,8 +28,15 @@ impl App {
     /// Handles a moderation item of the message menu. Removing asks for a
     /// second click. Returns None when none of them was clicked.
     pub(super) fn moderation_clicked(&mut self, cx: &mut Cx, actions: &Actions) -> Option<bool> {
-        let message = self.chat.message_menu.as_ref()?.message.clone();
+        let menu = self.chat.message_menu.as_ref()?;
+        let (message, cursor, workspace) = (menu.message.clone(), menu.cursor, menu.workspace);
         let clicked = |app: &Self, cx: &mut Cx, id| app.ui.button(cx, id).clicked(actions);
+        for (id, members) in [(ids!(menu_members), true), (ids!(menu_back), false)] {
+            if clicked(self, cx, id) {
+                self.open_message_menu(cx, &message, cursor, workspace, members);
+                return Some(true);
+            }
+        }
         let action = if clicked(self, cx, ids!(menu_mute)) {
             Moderation::Mute
         } else if clicked(self, cx, ids!(menu_unrestrict)) {

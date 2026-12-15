@@ -616,9 +616,11 @@ script_mod! {
 
     let MessageMenuItem = Button{
         width: Fill, height: 32, margin: 0
-        align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 10, right: 8 }
+        align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 10, right: 8 }, spacing: 12
+        icon_walk: Walk{ width: 16, height: 16 }
+        draw_icon +: { color: #b8c6d8 }
         draw_bg +: {
-            border_radius: 3.0, border_size: 0.0, color_dither: 0.0
+            border_radius: 8.0, border_size: 0.0, color_dither: 0.0
             color: #ffffff00, color_hover: #c7ddf52b, color_focus: #c7ddf52b
             color_down: #c7ddf543, color_disabled: #ffffff00
         }
@@ -1487,24 +1489,29 @@ script_mod! {
                             message_menu := GlassIsland{
                                 width: 208, height: Fit, flow: Down, visible: false
                                 padding: 8, spacing: 4
-                                draw_bg +: { corner: 20.0, transmission: 0.30, surface_alpha: 0.86, tint: #253447, edge_light: 0.57 }
-                                menu_reply := MessageMenuItem{ text: "Ответить" }
-                                menu_copy := MessageMenuItem{ text: "Копировать текст" }
-                                menu_translate := MessageMenuItem{ text: "Перевести на русский", visible: false }
-                                menu_history := MessageMenuItem{ text: "История правок", visible: false }
-                                menu_pin := MessageMenuItem{ text: "Закрепить", visible: false }
-                                menu_forward := MessageMenuItem{ text: "Переслать", visible: false }
-                                menu_mute := MessageMenuItem{ text: "Запретить писать", visible: false }
-                                menu_unrestrict := MessageMenuItem{ text: "Снять ограничения", visible: false }
-                                menu_promote := MessageMenuItem{ text: "Назначить админом", visible: false }
+                                draw_bg +: { corner: 14.0, transmission: 0.30, surface_alpha: 0.98, tint: #1f2c3c, edge_light: 0.57 }
+                                menu_reply := MessageMenuItem{ text: "Ответить", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
+                                menu_copy := MessageMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
+                                menu_forward := MessageMenuItem{ text: "Переслать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
+                                menu_pin := MessageMenuItem{ text: "Закрепить", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pin.svg") } }
+                                menu_edit := MessageMenuItem{ text: "Изменить", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                menu_translate := MessageMenuItem{ text: "Перевести", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/languages.svg") } }
+                                menu_history := MessageMenuItem{ text: "История правок", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/file-clock.svg") } }
+                                // Admin actions act on the author, not the message: one entry opens them as a page.
+                                menu_members := MessageMenuItem{ text: "Модерация", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/shield-user.svg") } }
+                                menu_back := MessageMenuItem{ text: "Назад", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
+                                menu_mute := MessageMenuItem{ text: "Запретить писать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/mic-off.svg") } }
+                                menu_unrestrict := MessageMenuItem{ text: "Снять ограничения", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/user-check.svg") } }
+                                menu_promote := MessageMenuItem{ text: "Назначить админом", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
                                 menu_kick := MessageMenuItem{
-                                    text: "Исключить из группы", visible: false
+                                    text: "Исключить", visible: false
                                     draw_text +: { color: #ffc1be, color_hover: #ffdad6, color_focus: #ffdad6, color_down: #ffdad6 }
+                                    draw_icon +: { color: #ff9d97, svg: crate_resource("self:resources/icons/user-x.svg") }
                                 }
-                                menu_edit := MessageMenuItem{ text: "Изменить" }
                                 menu_delete := MessageMenuItem{
                                     text: "Удалить"
                                     draw_text +: { color: #ffc1be, color_hover: #ffdad6, color_focus: #ffdad6, color_down: #ffdad6 }
+                                    draw_icon +: { color: #ff9d97, svg: crate_resource("self:resources/icons/trash.svg") }
                                 }
                             }
                             lightbox := View{

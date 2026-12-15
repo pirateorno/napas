@@ -349,7 +349,7 @@ impl Actor {
                             self.start_media(request);
                         }
                         request => {
-                            let refresh = matches!(&request, Request::ArchiveChat(..) | Request::MuteChat(..));
+                            let refresh = matches!(&request, Request::ArchiveChat(..) | Request::MuteChat(..) | Request::JoinLink(..));
                             if let Some(live) = &mut self.live {
                                 if live.events.is_some() {
                                     live.request(request, &self.output, &self.photo_slots, &mut self.previews).await;
@@ -718,6 +718,8 @@ struct Live {
     picker_tasks: Vec<AbortHandle>,
     chat_slots: Arc<Semaphore>,
     previews_during_refresh: HashSet<EntityId>,
+    /// Chats opened from links that are not dialogs (yet): kept in the list across refreshes.
+    link_chats: Vec<prism_core::model::UnifiedChannel>,
     deleted_during_history: Option<HashSet<EntityId>>,
     reactions_during_history: Option<HashMap<EntityId, (Vec<MessageReaction>, bool)>>,
 }

@@ -1228,6 +1228,13 @@ script_mod! {
                                         }
                                     }
 
+                                    link_join_bar := View{
+                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 8
+                                        align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 12, top: 6, bottom: 6 }
+                                        link_join_label := SmallLabel{ width: Fill }
+                                        link_join_cancel := ChatAction{ text: "Отмена", height: 32 }
+                                        link_join := ChatAction{ text: "Вступить", height: 32 }
+                                    }
                                     read_only_bar := View{
                                         visible: false, width: Fill, height: 44, align: Align{ x: 0.5, y: 0.5 }
                                         SmallLabel{ text: "Канал только для чтения" }

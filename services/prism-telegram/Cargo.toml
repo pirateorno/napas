@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 dotenvy = "0.15"
-grammers-client = { version = "0.12", default-features = false, features = ["fs"] }
+grammers-client = { version = "0.12", default-features = false, features = ["fs", "parse_invite_link"] }
 grammers-mtsender = "0.12"
 grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
 prism-core.workspace = true
@@ -16,3 +16,4 @@ sonic-rs.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
+url = "2.5"

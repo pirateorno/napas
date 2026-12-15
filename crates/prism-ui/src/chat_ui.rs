@@ -42,6 +42,8 @@ mod actions;
 mod camera;
 mod compose;
 #[cfg(feature = "telegram")]
+mod links;
+#[cfg(feature = "telegram")]
 mod media;
 mod menu;
 mod responses;
@@ -331,6 +333,8 @@ pub struct ChatUi {
     voice: voice::VoiceUi,
     #[cfg(feature = "telegram")]
     camera: camera::CameraUi,
+    #[cfg(feature = "telegram")]
+    links: links::LinkUi,
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     desktop_pending: std::cell::Cell<bool>,
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
@@ -496,6 +500,11 @@ impl ChatUi {
     }
 
     fn can_write(&self, channel: &prism_core::model::UnifiedChannel) -> bool {
+        #[cfg(feature = "telegram")]
+        if self.is_telegram() && self.links.preview(&channel.id) {
+            // Opened from a link without joining: the join bar replaces the composer.
+            return false;
+        }
         #[cfg(feature = "telegram")]
         if self.is_telegram() && channel.kind == ChannelKind::Announcement {
             return self.dialog_state(&channel.id).can_post;

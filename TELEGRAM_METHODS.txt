@@ -20,17 +20,17 @@ grammers_client::Client (50 собственных публичных метод
     [ ] Client::inline_query
 
   chats (13)
-    [ ] Client::accept_invite_link
+    [x] Client::accept_invite_link
     [ ] Client::action
     [x] Client::get_me
     [ ] Client::get_permissions
     [x] Client::iter_participants
     [ ] Client::iter_profile_photos
-    [ ] Client::join_chat
+    [x] Client::join_chat
     [ ] Client::kick_participant
-    [ ] Client::parse_invite_link
+    [x] Client::parse_invite_link
     [x] Client::resolve_peer
-    [ ] Client::resolve_username
+    [x] Client::resolve_username
     [ ] Client::set_admin_rights
     [ ] Client::set_banned_rights
 
@@ -358,7 +358,7 @@ tl::functions::channels (58)
     [ ] GetParticipants
     [ ] GetSendAs
     [ ] InviteToChannel
-    [ ] JoinChannel
+    [x] JoinChannel
     [ ] LeaveChannel
     [ ] ReadHistory
     [ ] ReadMessageContents
@@ -437,7 +437,7 @@ tl::functions::contacts (30)
     [ ] ResetSaved
     [ ] ResetTopPeerRating
     [ ] ResolvePhone
-    [ ] ResolveUsername
+    [x] ResolveUsername
     [ ] Search
     [ ] SetBlocked
     [ ] ToggleTopPeers
@@ -500,7 +500,7 @@ tl::functions::messages (269)
     [ ] AddChatUser
     [ ] AddPollAnswer
     [ ] AppendTodoList
-    [ ] CheckChatInvite
+    [x] CheckChatInvite
     [ ] CheckHistoryImport
     [ ] CheckHistoryImportPeer
     [ ] CheckQuickReplyShortcut
@@ -653,7 +653,7 @@ tl::functions::messages (269)
     [ ] HideAllChatJoinRequests
     [ ] HideChatJoinRequest
     [ ] HidePeerSettingsBar
-    [ ] ImportChatInvite
+    [x] ImportChatInvite
     [ ] InitHistoryImport
     [ ] InstallStickerSet
     [ ] MarkDialogUnread

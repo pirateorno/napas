@@ -29,7 +29,7 @@ use crate::{
     DialogChange, DialogState, Result, TelegramError, UserPresence,
     convert::{
         dialog_model, message_id, message_model, message_reactions, parse_message, parse_peer,
-        peer_id, reaction_models, user_model,
+        peer_channel, peer_id, reaction_models, user_model,
     },
     dialog_state::saved_channel,
     file_session::FileSession,
@@ -41,6 +41,9 @@ pub use folders::FolderEdit;
 mod albums;
 mod stickers;
 pub use stickers::{PackSticker, StickerPack};
+mod links;
+pub(crate) use links::web_link;
+pub use links::{LinkTarget, TelegramLink};
 mod video;
 pub(crate) use video::round_document;
 pub use video::{MAX_VIDEO_BYTES, RoundVideo};

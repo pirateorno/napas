@@ -74,6 +74,29 @@ pub(crate) fn user_model(user: &User) -> UnifiedUser {
     }
 }
 
+/// The chat list entry of a peer.
+pub(crate) fn peer_channel(peer: &Peer, position: Option<i32>) -> UnifiedChannel {
+    let id = peer_id(peer.id());
+    let (kind, name) = match peer {
+        Peer::User(user) => (ChannelKind::Direct, user_model(user).display_name),
+        Peer::Group(_) | Peer::Community(_) => (
+            ChannelKind::GroupDirect,
+            peer.name().unwrap_or(&id.remote).to_owned(),
+        ),
+        Peer::Channel(channel) => (ChannelKind::Announcement, channel.title().to_owned()),
+    };
+    UnifiedChannel {
+        id,
+        guild: None,
+        parent: None,
+        name,
+        kind,
+        participants: Vec::new(),
+        position,
+        topic: None,
+    }
+}
+
 pub(crate) fn dialog_model(dialog: &Dialog, pin_index: i32) -> Option<(UnifiedChannel, ReadState)> {
     let peer = dialog.peer();
     let peer_key = peer.id();
@@ -88,24 +111,7 @@ pub(crate) fn dialog_model(dialog: &Dialog, pin_index: i32) -> Option<(UnifiedCh
         tl::enums::Dialog::Community(_) => (None, None, 0, None),
         tl::enums::Dialog::Folder(_) => return None,
     };
-    let (kind, name) = match peer {
-        Peer::User(user) => (ChannelKind::Direct, user_model(user).display_name),
-        Peer::Group(_) | Peer::Community(_) => (
-            ChannelKind::GroupDirect,
-            peer.name().unwrap_or(&id.remote).to_owned(),
-        ),
-        Peer::Channel(channel) => (ChannelKind::Announcement, channel.title().to_owned()),
-    };
-    let channel = UnifiedChannel {
-        id: id.clone(),
-        guild: None,
-        parent: None,
-        name,
-        kind,
-        participants: Vec::new(),
-        position,
-        topic: None,
-    };
+    let channel = peer_channel(peer, position);
     let read = ReadState {
         channel: id,
         last_read_message,

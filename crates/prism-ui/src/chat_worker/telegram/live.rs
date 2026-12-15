@@ -41,6 +41,7 @@ impl Live {
             picker_tasks: Vec::new(),
             chat_slots: Arc::new(Semaphore::new(6)),
             previews_during_refresh: HashSet::new(),
+            link_chats: Vec::new(),
             deleted_during_history: None,
             reactions_during_history: None,
         })
@@ -141,7 +142,50 @@ impl Live {
         }
         self.store.replace_client_state(&service(), &snapshot)?;
         self.snapshot = snapshot;
+        // Joined link chats are dialogs now; the rest stay listed but are not cached.
+        let links = std::mem::take(&mut self.link_chats);
+        for channel in links {
+            self.add_link_chat(channel);
+        }
         Ok(())
+    }
+
+    /// Lists a chat opened from a link so it can be opened like a dialog.
+    pub(super) fn add_link_chat(&mut self, channel: prism_core::model::UnifiedChannel) {
+        if self.has_channel(&channel.id) {
+            return;
+        }
+        self.snapshot.read_states.push(ReadState {
+            channel: channel.id.clone(),
+            last_read_message: None,
+            unread_count: None,
+            mention_count: 0,
+        });
+        self.snapshot.channels.push(channel.clone());
+        self.link_chats.push(channel);
+    }
+
+    async fn open_link(
+        &mut self,
+        link: String,
+        join: bool,
+        output: &ToUISender<Response>,
+    ) -> Response {
+        let Some(parsed) = prism_telegram::TelegramLink::parse(&link) else {
+            return Response::Link(link, Err("Ссылка не ведёт в Telegram-чат".into()));
+        };
+        let result = if join {
+            rpc(self.client.join_link(parsed)).await
+        } else {
+            rpc(self.client.resolve_link(parsed)).await
+        };
+        if let Ok(prism_telegram::LinkTarget::Chat { channel, .. }) = &result
+            && !self.has_channel(&channel.id)
+        {
+            self.add_link_chat(channel.clone());
+            publish(output, Response::Dialogs(Box::new(self.snapshot.clone())));
+        }
+        Response::Link(link, result)
     }
 
     pub(super) async fn request(
@@ -175,6 +219,8 @@ impl Live {
                 .await;
                 return;
             }
+            Request::OpenLink(link) => self.open_link(link, false, output).await,
+            Request::JoinLink(link) => self.open_link(link, true, output).await,
             Request::ClearMentions(channel) => {
                 match rpc(self.client.clear_mentions(&channel)).await {
                     Ok(()) => {

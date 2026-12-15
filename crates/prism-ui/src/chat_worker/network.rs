@@ -133,6 +133,8 @@ impl Live {
             | Request::EditText(..)
             | Request::DialogPhoto(..)
             | Request::Translate(..)
+            | Request::OpenLink(..)
+            | Request::JoinLink(..)
             | Request::ReplyOriginal(..)
             | Request::PostPreview(..)
             | Request::OlderHistory(..)

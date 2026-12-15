@@ -123,6 +123,7 @@ impl App {
                 {
                     self.chat.pinned = None;
                     self.chat.attachment_drafts.clear();
+                    self.chat.links = Default::default();
                     self.chat.pending_media.clear();
                     self.chat.scheduled.clear();
                 }
@@ -678,6 +679,10 @@ impl App {
                 );
                 self.ui.portal_list(cx, ids!(chat)).redraw(cx);
                 return;
+            }
+            #[cfg(feature = "telegram")]
+            Response::Link(url, result) => {
+                self.link_resolved(cx, url, result.map_err(|error| error.to_string()));
             }
             #[cfg(feature = "telegram")]
             Response::Voice(id, result) => {

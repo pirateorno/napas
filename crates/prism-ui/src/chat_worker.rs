@@ -103,6 +103,12 @@ pub enum Request {
     /// Finish and send a round video: local row, its encoder, microphone samples, their rate.
     #[cfg(feature = "telegram")]
     SendRound(ChatMessage, Box<crate::round::RoundEncoder>, Vec<f32>, f64),
+    /// Resolve a t.me link or username inside Prism.
+    #[cfg(feature = "telegram")]
+    OpenLink(String),
+    /// Join the chat of a t.me link.
+    #[cfg(feature = "telegram")]
+    JoinLink(String),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -211,6 +217,9 @@ pub enum Response {
     /// The file of a video opened in the Lightbox.
     #[cfg(feature = "telegram")]
     Video(u64, ChatResult<Vec<u8>>),
+    /// Where a t.me link leads: the link and its target.
+    #[cfg(feature = "telegram")]
+    Link(String, ChatResult<prism_telegram::LinkTarget>),
     /// Decoded voice note samples at 48 kHz.
     #[cfg(feature = "telegram")]
     Voice(EntityId, ChatResult<std::sync::Arc<[f32]>>),
@@ -421,6 +430,8 @@ fn start_worker(
                 | Request::SendRound(..)
                 | Request::DialogPhoto(..)
                 | Request::Translate(..)
+                | Request::OpenLink(..)
+                | Request::JoinLink(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)
@@ -514,6 +525,8 @@ fn start_worker(
                 | Request::SendRound(..)
                 | Request::DialogPhoto(..)
                 | Request::Translate(..)
+                | Request::OpenLink(..)
+                | Request::JoinLink(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)

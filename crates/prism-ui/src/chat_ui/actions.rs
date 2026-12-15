@@ -186,6 +186,7 @@ impl App {
         if self.schedule_actions(cx, actions)
             || self.voice_actions(cx, actions)
             || self.camera_actions(cx, actions)
+            || self.link_actions(cx, actions)
             || self.sticker_actions(cx, actions)
             || self.telegram_attachment_actions(cx, actions)
         {
@@ -500,7 +501,12 @@ impl App {
                 .and_then(|preview| preview.link.as_ref())
             && markdown::is_web_link(&link.url)
         {
-            open_link(cx, &link.url);
+            let url = link.url.clone();
+            #[cfg(feature = "telegram")]
+            if self.follow_link(cx, &url) {
+                return true;
+            }
+            open_link(cx, &url);
             return true;
         }
         self.markdown_actions(cx, actions, widget, &id)
@@ -615,6 +621,10 @@ impl App {
                     self.chat.formatted.remove(id);
                     self.ui.redraw(cx);
                 } else if markdown::is_web_link(&url) {
+                    #[cfg(feature = "telegram")]
+                    if self.follow_link(cx, &url) {
+                        return true;
+                    }
                     open_link(cx, &url);
                 }
                 return true;

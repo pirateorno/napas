@@ -21,9 +21,9 @@ use std::{io, path::PathBuf, sync::Arc};
 use grammers_client::{InvocationError, SignInError};
 
 pub use client::{
-    DialogFolder, FolderEdit, LinkPreview, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MAX_VOICE_BYTES,
-    MediaSource, PackSticker, PostPreview, RoundVideo, StickerPack, TelegramClient,
-    TelegramDialogs, TelegramEvent, TelegramMessage, VoiceNote,
+    DialogFolder, FolderEdit, LinkPreview, LinkTarget, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES,
+    MAX_VOICE_BYTES, MediaSource, PackSticker, PostPreview, RoundVideo, StickerPack,
+    TelegramClient, TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, VoiceNote,
 };
 pub use config::TelegramConfig;
 pub use dialog_state::{DialogChange, DialogState, UserPresence};
@@ -84,6 +84,14 @@ pub enum TelegramError {
     PhotoTooLarge,
     #[error("video is larger than 64 MiB. Save it as a file instead")]
     VideoTooLarge,
+    #[error("Пользователь или чат с таким именем не найден")]
+    UsernameNotFound,
+    #[error("Приглашение недействительно или истекло")]
+    InviteInvalid,
+    #[error("Этот чат недоступен")]
+    ChatUnavailable,
+    #[error("Слишком много каналов и групп: выйдите из части, чтобы вступить")]
+    TooManyChats,
     #[error("file operation failed: {0}")]
     File(#[source] io::Error),
     #[error("Telegram updates stopped")]

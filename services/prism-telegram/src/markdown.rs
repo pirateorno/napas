@@ -10,6 +10,8 @@ enum Style<'a> {
     Code,
     Pre(&'a str),
     Url(Option<&'a str>),
+    /// `@username`, opened as its t.me link.
+    Mention,
     Spoiler,
 }
 
@@ -22,7 +24,7 @@ impl Style<'_> {
     fn order(self) -> u8 {
         match self {
             Self::Spoiler | Self::Pre(_) | Self::Code => 0,
-            Self::Url(_) => 1,
+            Self::Url(_) | Self::Mention => 1,
             Self::Bold => 2,
             Self::Italic => 3,
         }
@@ -112,10 +114,16 @@ pub fn entities_to_markdown(text: &str, entities: &[MessageEntity]) -> String {
                 result.push_str(marker);
                 open.push((range.end, style, marker.into()));
             }
-            Style::Url(target) => {
-                let url = match target {
-                    None if !content.contains(':') => format!("https://{content}"),
-                    _ => target.unwrap_or(content).to_owned(),
+            Style::Url(_) | Style::Mention => {
+                let url = match style {
+                    Style::Mention => format!("https://t.me/{}", content.trim_start_matches('@')),
+                    // tg:// links become their t.me form, which Prism opens itself.
+                    Style::Url(Some(target)) if target.starts_with("tg:") => {
+                        crate::client::web_link(target).unwrap_or_default()
+                    }
+                    Style::Url(None) if !content.contains(':') => format!("https://{content}"),
+                    Style::Url(target) => target.unwrap_or(content).to_owned(),
+                    _ => String::new(),
                 };
                 if is_web_link(&url) {
                     let url = url
@@ -166,6 +174,7 @@ fn span<'a>(
         MessageEntity::Pre(e) => (e.offset, e.length, Style::Pre(&e.language)),
         MessageEntity::Url(e) => (e.offset, e.length, Style::Url(None)),
         MessageEntity::TextUrl(e) => (e.offset, e.length, Style::Url(Some(&e.url))),
+        MessageEntity::Mention(e) => (e.offset, e.length, Style::Mention),
         MessageEntity::Spoiler(e) => (e.offset, e.length, Style::Spoiler),
         _ => return None,
     };
@@ -345,6 +354,34 @@ mod tests {
         ];
         let html = render(&entities_to_markdown(text, &entities), &HashSet::new(), 0);
         assert_eq!(html.trim(), "<p>😀 *raw* ||x|| &lt;t:0&gt;</p>");
+    }
+
+    #[test]
+    fn mentions_and_tg_links_become_t_me_links() {
+        use grammers_client::tl::types::MessageEntityMention;
+        let text = "hi @durov and join";
+        let entities = [
+            MessageEntityMention {
+                offset: 3,
+                length: 6,
+            }
+            .into(),
+            MessageEntityTextUrl {
+                offset: 14,
+                length: 4,
+                url: "tg://join?invite=AbCd".into(),
+            }
+            .into(),
+        ];
+        let html = render(&entities_to_markdown(text, &entities), &HashSet::new(), 0);
+        assert!(
+            html.contains("href=\"https://t.me/durov\">@durov</a>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("href=\"https://t.me/+AbCd\">join</a>"),
+            "{html}"
+        );
     }
 
     #[test]

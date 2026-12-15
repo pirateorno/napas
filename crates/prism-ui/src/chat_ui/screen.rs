@@ -480,9 +480,13 @@ impl App {
             .set_visible(cx, channel.is_some() && !searching);
         let read_only = channel.is_some_and(|channel| !chat.can_write(channel));
         let composing = channel.is_some() && chat.tab != Tab::Friends && !searching && !read_only;
+        #[cfg(feature = "telegram")]
+        let joinable = channel.is_some_and(|channel| chat.links.preview(&channel.id));
+        #[cfg(not(feature = "telegram"))]
+        let joinable = false;
         self.ui
             .view(cx, ids!(read_only_bar))
-            .set_visible(cx, read_only && !searching);
+            .set_visible(cx, read_only && !searching && !joinable);
         self.ui.view(cx, ids!(composer)).set_visible(cx, composing);
         #[cfg(feature = "telegram")]
         {
@@ -531,6 +535,8 @@ impl App {
             .set_visible(cx, composing && self.chat.compose.is_some());
         #[cfg(feature = "telegram")]
         self.show_recording(cx);
+        #[cfg(feature = "telegram")]
+        self.show_link_bar(cx, searching);
         let chat = &self.chat;
         let typing = self.ui.label(cx, ids!(typing));
         let indicator = if let Some(peer) = &chat.peer_typing {

@@ -19,6 +19,8 @@ prism-core = { path = "crates/prism-core" }
 # Pure Rust Opus codec and Ogg reader for Telegram voice notes (same Makepad revision).
 makepad-opus = { git = "https://github.com/makepad/makepad.git", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }
 makepad-audio-decode = { git = "https://github.com/makepad/makepad.git", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }
+# Platform video file encoder (Media Foundation on Windows) for round video messages.
+makepad-video = { package = "makepad-platform-video", git = "https://github.com/makepad/makepad.git", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }
 makepad-widgets = { git = "https://github.com/makepad/makepad.git", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3", default-features = false, features = ["rich_text", "media"] }
 rkyv = { version = "0.8", features = ["bytecheck"] }
 rusqlite = { version = "0.44", features = ["bundled"] }

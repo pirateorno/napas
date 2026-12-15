@@ -14,9 +14,10 @@ const TICK: f64 = 0.25;
 
 /// What to do once the device list arrives.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Waiting {
+pub(super) enum Waiting {
     Play,
     Record,
+    Round,
 }
 
 #[derive(Default)]
@@ -110,6 +111,7 @@ impl App {
                 match voice.waiting.take() {
                     Some(Waiting::Play) => self.open_output(cx),
                     Some(Waiting::Record) => self.start_recording(cx),
+                    Some(Waiting::Round) => self.start_round(cx),
                     None => {}
                 }
                 false
@@ -195,7 +197,7 @@ impl App {
 
     /// Asks Makepad for the device list without opening a device. Returns
     /// false, and remembers `then`, while the list is not there yet.
-    fn devices_ready(&mut self, cx: &mut Cx, then: Waiting) -> bool {
+    pub(super) fn devices_ready(&mut self, cx: &mut Cx, then: Waiting) -> bool {
         let voice = &mut self.chat.voice;
         if voice.listed {
             return true;
@@ -315,25 +317,32 @@ impl App {
     }
 
     fn start_recording(&mut self, cx: &mut Cx) {
+        if !self.devices_ready(cx, Waiting::Record) {
+            self.status(cx, "Подключаю микрофон…");
+            return;
+        }
+        if self.start_microphone(cx) {
+            self.show_recording(cx);
+        }
+    }
+
+    /// Opens the default microphone for the current chat once the device list is there.
+    pub(super) fn start_microphone(&mut self, cx: &mut Cx) -> bool {
         let Some(channel) = self
             .chat
             .channel
             .clone()
             .filter(|_| self.can_compose_telegram())
         else {
-            return;
+            return false;
         };
-        if !self.devices_ready(cx, Waiting::Record) {
-            self.status(cx, "Подключаю микрофон…");
-            return;
-        }
         let voice = &mut self.chat.voice;
         if voice.inputs.is_empty() {
             self.status(
                 cx,
                 "Микрофон не найден: в Windows не выбрано устройство записи по умолчанию",
             );
-            return;
+            return false;
         }
         voice.stop_playback();
         if let Ok(mut state) = voice.recording.lock() {
@@ -354,7 +363,7 @@ impl App {
         cx.use_audio_inputs(&voice.inputs);
         voice.record_channel = Some(channel);
         self.start_voice_timer(cx);
-        self.show_recording(cx);
+        true
     }
 
     fn stop_recording(&mut self, cx: &mut Cx) -> Option<(EntityId, Vec<f32>, f64)> {
@@ -373,31 +382,51 @@ impl App {
 
     pub(super) fn cancel_recording(&mut self, cx: &mut Cx) {
         self.stop_recording(cx);
+        // Dropping the encoder cancels the round.
+        self.stop_round(cx);
+        self.show_recording(cx);
     }
 
-    fn finish_recording(&mut self, cx: &mut Cx) {
+    pub(super) fn finish_recording(&mut self, cx: &mut Cx) {
         let Some((channel, samples, rate)) = self.stop_recording(cx) else {
             return;
         };
+        if let Some(encoder) = self.stop_round(cx) {
+            self.send_round(cx, channel, encoder, samples, rate);
+            self.show_recording(cx);
+            return;
+        }
         if rate <= 0.0 || (samples.len() as f64) < rate / 2.0 {
             self.status(cx, "Слишком короткое голосовое");
             return;
         }
-        let Some(user) = self.chat.snapshot.users.first() else {
+        let Some(mut row) = self.outgoing_row(channel, "[Голосовое]") else {
             return;
         };
+        row.voice_waveform = Some(voice::waveform(&samples));
+        if !self
+            .chat
+            .send(Request::SendVoice(row.clone(), samples, rate))
+        {
+            self.status(cx, "Не удалось поставить голосовое в очередь");
+            return;
+        }
+        self.push_outgoing(cx, row);
+    }
+
+    /// A local row for a recording, replying to the message being answered.
+    pub(super) fn outgoing_row(&self, channel: EntityId, body: &str) -> Option<ChatMessage> {
+        let user = self.chat.snapshot.users.first()?;
         let time = unix_millis();
-        let id = compose::local_message_id(&channel, time);
         let mut row: ChatMessage = UnifiedMessage {
-            id: id.clone(),
+            id: compose::local_message_id(&channel, time),
             channel,
             author: user.id.clone(),
             sent_at_unix_ms: time,
-            body: "[Голосовое]".into(),
+            body: body.into(),
             attachments: Vec::new(),
         }
         .into();
-        row.voice_waveform = Some(voice::waveform(&samples));
         if let Some(Compose::Reply(target)) = &self.chat.compose {
             row.reply_to = Some(target.clone());
             row.reply_preview = self
@@ -407,17 +436,17 @@ impl App {
                 .find(|item| &item.message.id == target)
                 .map(|item| preview(&item.message.body));
         }
-        if !self
-            .chat
-            .send(Request::SendVoice(row.clone(), samples, rate))
-        {
-            self.status(cx, "Не удалось поставить голосовое в очередь");
-            return;
-        }
+        Some(row)
+    }
+
+    /// Shows a queued recording at the bottom of the chat until the server confirms it.
+    pub(super) fn push_outgoing(&mut self, cx: &mut Cx, row: ChatMessage) {
         if matches!(self.chat.compose, Some(Compose::Reply(_))) {
             self.cancel_compose(cx);
         }
-        self.chat.pending.insert(id, row.clone());
+        self.chat
+            .pending
+            .insert(row.message.id.clone(), row.clone());
         self.chat.rows.push(row);
         let list = self.ui.portal_list(cx, ids!(chat));
         list.set_tail_range(true);
@@ -444,9 +473,14 @@ impl App {
                     0
                 }
             });
+            let (what, seconds) = if self.chat.camera.active() {
+                ("Кружок", self.round_seconds())
+            } else {
+                ("Запись", seconds)
+            };
             status.set_text(
                 cx,
-                &format!("● Запись {} · ■ отправить", voice::clock(seconds)),
+                &format!("● {what} {} · ■ отправить", voice::clock(seconds)),
             );
         }
         let glyph = if recording { 11.0 } else { 10.0 };

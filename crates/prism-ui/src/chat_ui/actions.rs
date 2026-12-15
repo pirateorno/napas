@@ -185,6 +185,7 @@ impl App {
         #[cfg(feature = "telegram")]
         if self.schedule_actions(cx, actions)
             || self.voice_actions(cx, actions)
+            || self.camera_actions(cx, actions)
             || self.sticker_actions(cx, actions)
             || self.telegram_attachment_actions(cx, actions)
         {

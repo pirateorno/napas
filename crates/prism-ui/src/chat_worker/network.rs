@@ -153,6 +153,7 @@ impl Live {
             | Request::Video(..)
             | Request::Voice(..)
             | Request::SendVoice(..)
+            | Request::SendRound(..)
             | Request::EditFolder(..)
             | Request::SwapFolders(..)
             | Request::PinDialog(..)

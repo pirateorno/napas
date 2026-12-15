@@ -38,6 +38,8 @@ mod schedule;
 mod stickers;
 
 mod actions;
+#[cfg(feature = "telegram")]
+mod camera;
 mod compose;
 #[cfg(feature = "telegram")]
 mod media;
@@ -327,6 +329,8 @@ pub struct ChatUi {
     picker: stickers::Picker,
     #[cfg(feature = "telegram")]
     voice: voice::VoiceUi,
+    #[cfg(feature = "telegram")]
+    camera: camera::CameraUi,
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     desktop_pending: std::cell::Cell<bool>,
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
@@ -962,7 +966,7 @@ impl App {
 
     pub(super) fn chat_event(&mut self, cx: &mut Cx, event: &Event) {
         #[cfg(feature = "telegram")]
-        if self.voice_event(cx, event) {
+        if self.voice_event(cx, event) || self.camera_event(cx, event) {
             return;
         }
         match event {

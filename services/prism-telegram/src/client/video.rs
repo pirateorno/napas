@@ -57,3 +57,60 @@ impl TelegramClient {
         }
     }
 }
+
+/// A recorded round video message ready for upload.
+pub struct RoundVideo {
+    /// H.264 + AAC MP4, square.
+    pub mp4: Vec<u8>,
+    pub duration: std::time::Duration,
+    /// Width and height of the square.
+    pub side: i32,
+}
+
+impl TelegramClient {
+    /// Sends a recorded round video ("кружок"). Round messages carry no caption.
+    pub fn send_round(
+        &self,
+        channel: &EntityId,
+        round: RoundVideo,
+        reply_to: Option<&EntityId>,
+    ) -> impl Future<Output = Result<ChatMessage>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let channel = channel.clone();
+        let own_id = self.account.id();
+        let reply_to = reply_to.cloned();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let reply = reply_to
+                .as_ref()
+                .map(|id| parse_message(peer.id, id))
+                .transpose()?;
+            let RoundVideo {
+                mp4,
+                duration,
+                side,
+            } = round;
+            // The container knows the exact length; fall back to what the recorder measured.
+            let probed = crate::mp4::probe(&mut std::io::Cursor::new(mp4.as_slice()))
+                .filter(|info| !info.duration.is_zero());
+            let file = client
+                .upload_stream(&mut mp4.as_slice(), mp4.len(), "round.mp4".into())
+                .await
+                .map_err(TelegramError::File)?;
+            let input = InputMessage::new()
+                .reply_to(reply)
+                .mime_type("video/mp4")
+                .document(file)
+                .attribute(grammers_client::media::Attribute::Video {
+                    round_message: true,
+                    supports_streaming: probed.as_ref().is_some_and(|info| info.streaming),
+                    duration: probed.as_ref().map_or(duration, |info| info.duration),
+                    w: side,
+                    h: side,
+                });
+            let message = client.send_message(peer, input).await?;
+            message_model(&message, own_id).ok_or(TelegramError::MessageNotFound)
+        }
+    }
+}

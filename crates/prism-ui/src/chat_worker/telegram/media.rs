@@ -132,6 +132,28 @@ impl Actor {
                     MediaResult::VoiceEncoded(Box::new((row, note)))
                 });
             }
+            Request::SendRound(row, encoder, samples, rate) => {
+                self.uploads
+                    .insert(row.message.id.clone(), row.message.channel.clone());
+                self.media.spawn(async move {
+                    let round = tokio::task::spawn_blocking(move || {
+                        encoder
+                            .finish(samples, rate)
+                            .recv_timeout(std::time::Duration::from_secs(120))
+                            .map_err(|_| "Кодировщик кружка не ответил".to_string())
+                            .and_then(|file| file)
+                            .map(|file| prism_telegram::RoundVideo {
+                                mp4: file.mp4,
+                                duration: file.duration,
+                                side: crate::round::SIDE as i32,
+                            })
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|round| round);
+                    MediaResult::RoundEncoded(Box::new((row, round)))
+                });
+            }
             Request::Video(revision, channel, id, revealed) => {
                 let mut hash = DefaultHasher::new();
                 (&channel, &id, "video").hash(&mut hash);
@@ -242,8 +264,18 @@ impl Actor {
             }
             return;
         }
-        if let MediaResult::VoiceEncoded(encoded) = result {
-            let (row, note) = *encoded;
+        let (result, encoded) = match result {
+            MediaResult::VoiceEncoded(encoded) => {
+                let (row, note) = *encoded;
+                (None, Some((row, note.map(Encoded::Voice))))
+            }
+            MediaResult::RoundEncoded(encoded) => {
+                let (row, round) = *encoded;
+                (None, Some((row, round.map(Encoded::Round))))
+            }
+            other => (Some(other), None),
+        };
+        if let Some((row, note)) = encoded {
             if !self.uploads.contains_key(&row.message.id) {
                 return;
             }
@@ -253,13 +285,21 @@ impl Actor {
                 return;
             };
             match note {
-                Ok(note) => {
+                Ok(Encoded::Voice(note)) => {
                     let send = live.client.send_voice(
                         &row.message.channel,
                         note,
                         row.message.body.clone(),
                         row.reply_to.as_ref(),
                     );
+                    self.media.spawn(async move {
+                        MediaResult::Sent(Box::new((row, transfer(send).await)))
+                    });
+                }
+                Ok(Encoded::Round(round)) => {
+                    let send =
+                        live.client
+                            .send_round(&row.message.channel, round, row.reply_to.as_ref());
                     self.media.spawn(async move {
                         MediaResult::Sent(Box::new((row, transfer(send).await)))
                     });
@@ -275,9 +315,14 @@ impl Actor {
             }
             return;
         }
+        let Some(result) = result else { return };
         let Some(live) = &mut self.live else { return };
         match result {
-            MediaResult::Prepared(_) | MediaResult::VoiceEncoded(_) => unreachable!(),
+            MediaResult::Prepared(_)
+            | MediaResult::VoiceEncoded(_)
+            | MediaResult::RoundEncoded(_) => {
+                unreachable!()
+            }
             MediaResult::Voice(id, key, result) => {
                 let result = result.map(|(samples, bytes)| {
                     if let Some(bytes) = bytes {
@@ -395,6 +440,12 @@ pub(super) async fn decode_image(
 
 /// Decodes a voice note from the media cache, or downloads it. Returns the
 /// downloaded file when it should enter the cache.
+/// A recording encoded off the actor thread.
+enum Encoded {
+    Voice(prism_telegram::VoiceNote),
+    Round(prism_telegram::RoundVideo),
+}
+
 pub(super) async fn load_voice(
     cached: Option<impl Read + Send + 'static>,
     remote: impl Future<Output = prism_telegram::Result<Vec<u8>>>,

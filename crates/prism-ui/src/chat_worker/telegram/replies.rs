@@ -93,7 +93,7 @@ pub(super) fn reply_unavailable(
         Request::FullPhoto(revision, ..) => Response::FullPhoto(revision, Err(reason.into())),
         Request::Video(revision, ..) => Response::Video(revision, Err(reason.into())),
         Request::Voice(_, id) => Response::Voice(id, Err(reason.into())),
-        Request::SendVoice(row, ..) => {
+        Request::SendVoice(row, ..) | Request::SendRound(row, ..) => {
             Response::Saved(row.message.id, row.message.channel, Err(reason.into()))
         }
         #[cfg(not(target_os = "android"))]

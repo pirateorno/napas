@@ -131,6 +131,8 @@ enum MediaResult {
     Voice(EntityId, u128, ChatResult<(Arc<[f32]>, Option<Vec<u8>>)>),
     /// A recording encoded off the actor thread, ready to upload.
     VoiceEncoded(Box<(ChatMessage, Result<prism_telegram::VoiceNote, String>)>),
+    /// A round video finished by its encoder thread, ready to upload.
+    RoundEncoded(Box<(ChatMessage, Result<prism_telegram::RoundVideo, String>)>),
     #[cfg(not(target_os = "android"))]
     Downloaded(EntityId, PathBuf, ChatResult<()>),
 }
@@ -343,7 +345,7 @@ impl Actor {
                         }
                         #[cfg(not(target_os = "android"))]
                         request @ Request::DownloadFile(..) => self.start_media(request),
-                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..)) => {
+                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..) | Request::SendRound(..)) => {
                             self.start_media(request);
                         }
                         request => {

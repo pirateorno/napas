@@ -3,6 +3,8 @@ mod chat_worker;
 mod login_ui;
 mod login_worker;
 #[cfg(feature = "telegram")]
+mod round;
+#[cfg(feature = "telegram")]
 mod telegram_media;
 #[cfg(feature = "telegram")]
 mod telegram_ui;
@@ -277,7 +279,16 @@ script_mod! {
                 let fill = mix(#b4c7df23, #b4c7df49, max(self.hover, self.focus));
                 sdf.fill_keep(mix(fill, #0d182b77, self.down));
                 sdf.stroke(mix(#b4c7df48, #85c7ff, self.focus), 0.8);
-                if self.glyph > 10.5 {
+                if self.glyph > 11.5 {
+                    sdf.box(7.5, 11.0, 12.0, 10.0, 2.0);
+                    sdf.stroke(#dbe5f1, 1.2);
+                    sdf.move_to(20.5, 15.0);
+                    sdf.line_to(25.0, 12.0);
+                    sdf.line_to(25.0, 20.0);
+                    sdf.line_to(20.5, 17.0);
+                    sdf.close_path();
+                    sdf.fill(#dbe5f1);
+                } else if self.glyph > 10.5 {
                     sdf.box(11.0, 11.0, 10.0, 10.0, 2.0);
                     sdf.fill(#ff7a7a);
                 } else if self.glyph > 9.5 {
@@ -1234,6 +1245,17 @@ script_mod! {
                                         schedule_cancel := ChatAction{text: "Отмена"}
                                         schedule_submit := ChatAction{ text: "Запланировать", height: 32 }
                                     }
+                                    round_preview := View{
+                                        visible: false, width: Fill, height: Fit, align: Align{ x: 0.5 }
+                                        padding: Inset{ top: 8 }
+                                        View{
+                                            width: 200, height: 200
+                                            round_preview_image := Image{
+                                                width: Fill, height: Fill, fit: Stretch
+                                                draw_bg +: { border_radius: 100.0 }
+                                            }
+                                        }
+                                    }
                                     composer := View{
                                         width: Fill, height: Fit
                                         padding: Inset{ left: 12, top: 6, bottom: 10, right: 12 }
@@ -1260,6 +1282,7 @@ script_mod! {
                                             }
                                             record_cancel := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 2.0 } }
                                             choose_sticker := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 7.0 } }
+                                            record_round := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 12.0 } }
                                             record_voice := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 10.0 } }
                                             send := SendButton{}
                                         }

@@ -42,8 +42,8 @@ mod albums;
 mod stickers;
 pub use stickers::{PackSticker, StickerPack};
 mod video;
-pub use video::MAX_VIDEO_BYTES;
 pub(crate) use video::round_document;
+pub use video::{MAX_VIDEO_BYTES, RoundVideo};
 mod voice;
 pub use voice::{MAX_VOICE_BYTES, VoiceNote};
 

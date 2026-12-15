@@ -517,10 +517,13 @@ impl App {
                 .channel
                 .as_ref()
                 .is_some_and(|channel| self.chat.attachment_drafts.contains_key(channel));
-            self.ui.button(cx, ids!(record_voice)).set_visible(
+            let can_record = self.can_pick_sticker() && !attachment && !self.chat.quiet;
+            self.ui
+                .button(cx, ids!(record_voice))
+                .set_visible(cx, composing && (recording || can_record));
+            self.ui.button(cx, ids!(record_round)).set_visible(
                 cx,
-                composing
-                    && (recording || (self.can_pick_sticker() && !attachment && !self.chat.quiet)),
+                composing && !recording && can_record && camera::ROUNDS_SUPPORTED,
             );
         }
         self.ui

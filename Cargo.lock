@@ -3319,6 +3319,7 @@ dependencies = [
  "image",
  "makepad-audio-decode",
  "makepad-opus",
+ "makepad-platform-video",
  "makepad-widgets",
  "prism-core",
  "prism-discord",

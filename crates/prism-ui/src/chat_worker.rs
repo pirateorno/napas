@@ -100,6 +100,9 @@ pub enum Request {
     /// Encode and send a recording: local row, mono samples, their sample rate.
     #[cfg(feature = "telegram")]
     SendVoice(ChatMessage, Vec<f32>, f64),
+    /// Finish and send a round video: local row, its encoder, microphone samples, their rate.
+    #[cfg(feature = "telegram")]
+    SendRound(ChatMessage, Box<crate::round::RoundEncoder>, Vec<f32>, f64),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -415,6 +418,7 @@ fn start_worker(
                 Request::EditText(..)
                 | Request::Voice(..)
                 | Request::SendVoice(..)
+                | Request::SendRound(..)
                 | Request::DialogPhoto(..)
                 | Request::Translate(..)
                 | Request::ReplyOriginal(..)
@@ -507,6 +511,7 @@ fn start_worker(
                 | Request::EditText(..)
                 | Request::Voice(..)
                 | Request::SendVoice(..)
+                | Request::SendRound(..)
                 | Request::DialogPhoto(..)
                 | Request::Translate(..)
                 | Request::ReplyOriginal(..)

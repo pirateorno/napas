@@ -33,7 +33,7 @@ impl App {
         let folders = self.ui.portal_list(cx, ids!(folder_list));
         #[cfg(feature = "telegram")]
         let emoji_grid = self.ui.portal_list(cx, ids!(emoji_grid));
-        let count = if !self.chat.query.is_empty() {
+        let count = if self.chat.searching_messages() {
             self.chat.hits.len()
         } else if self.chat.tab == Tab::Friends {
             self.chat
@@ -67,11 +67,7 @@ impl App {
                     pick.set_action_data(folder);
                     let target = item.button(cx, ids!(folder_pick));
                     set_selected(cx, target, self.chat.folder == folder, Animate::No);
-                    let glyph = match folder {
-                        TelegramFolder::All | TelegramFolder::Direct => 1.0,
-                        TelegramFolder::Archive => 2.0,
-                        _ => 0.0,
-                    };
+
                     let accent = if self.chat.folder == folder {
                         vec4(0.36, 0.73, 1.0, 1.0)
                     } else {
@@ -79,7 +75,11 @@ impl App {
                     };
                     {
                         let mut target = item.widget(cx, ids!(folder_symbol));
-                        script_apply_eval!(cx,target,{draw_bg +: { glyph: #(glyph), accent: #(accent) }});
+                        match folder {
+                            TelegramFolder::All | TelegramFolder::Direct => script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/message-circle.svg"), color: #(accent) } }),
+                            TelegramFolder::Archive => script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/archive.svg"), color: #(accent) } }),
+                            _ => script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/folder.svg"), color: #(accent) } }),
+                        }
                     }
                     set_content(cx, pick, &shorten_label(title, 78));
                     let (unread, muted) = badges[index];
@@ -106,16 +106,25 @@ impl App {
                 }
             }
             if let Some(mut list) = navigation.borrow_mut_if_eq(&next) {
+                #[cfg(feature = "telegram")]
+                self.chat.dialog_areas.clear();
                 list.set_item_range(cx, 0, self.chat.nav.len());
                 while let Some(index) = list.next_visible_item(cx) {
                     if let Some(entry) = self.chat.nav.get(index) {
                         let dialog = matches!(entry.target, Destination::Channel(_));
+                        #[cfg(feature = "telegram")]
+                        let dialog_id = match &entry.target {
+                            Destination::Channel(id) => Some(id.clone()),
+                            _ => None,
+                        };
                         let item =
                             list.item(cx, index, if dialog { id!(DialogRow) } else { id!(NavRow) });
                         let selected = match &entry.target {
                             Destination::Channel(id) => self.chat.channel.as_ref() == Some(id),
                             Destination::Guild(id) => self.chat.guild.as_ref() == Some(id),
                             Destination::Folder(_) => false,
+                            #[cfg(feature = "telegram")]
+                            Destination::Public(_) => false,
                         };
                         item.widget(cx, ids!(nav_pick))
                             .set_action_data(entry.target.clone());
@@ -185,6 +194,10 @@ impl App {
                             set_content(cx, target, &shorten_label(&entry.label, 228));
                         }
                         item.draw_all(cx, &mut scope);
+                        #[cfg(feature = "telegram")]
+                        if let Some(channel) = dialog_id {
+                            self.chat.dialog_areas.push((channel, item.area()));
+                        }
                     }
                 }
             }
@@ -227,7 +240,7 @@ impl App {
             self.fetch_next_pack(cx);
         }
         #[cfg(feature = "telegram")]
-        if self.chat.is_telegram() && self.chat.query.is_empty() {
+        if self.chat.is_telegram() && !self.chat.searching_messages() {
             // Observe crossings during a fling even without another wheel event.
             // Avoid retrying failed requests on every animation frame.
             if chat.visible_items() > 0
@@ -245,7 +258,7 @@ impl App {
     pub(crate) fn draw_rows(&mut self, cx: &mut Cx2d, scope: &mut Scope, list: &mut PortalList) {
         self.chat.message_areas.clear();
         let insets = self.chat.chat_insets;
-        if !self.chat.query.is_empty() {
+        if self.chat.searching_messages() {
             list.set_item_range(cx, 0, self.chat.hits.len());
             while let Some(index) = list.next_visible_item(cx) {
                 if let Some(hit) = self.chat.hits.get(index) {
@@ -607,7 +620,8 @@ impl App {
                 && link.is_none()
                 && reply_preview.is_none()
                 && !broadcast;
-            let media_padding = if compact { 6.0 } else { 24.0 };
+            // A bare photo fills its bubble edge to edge, like Telegram.
+            let media_padding = if compact { 0.0 } else { 22.0 };
             let post_width = if mosaic {
                 430.0 + media_padding
             } else if hidden || retry {
@@ -679,9 +693,9 @@ impl App {
             let bubble = item.view(cx, ids!(bubble));
             if let Some(mut view) = bubble.borrow_mut() {
                 view.walk.width = Size::Fixed(bubble_width);
-                view.layout.padding.left = if compact { 3.0 } else { 11.0 };
+                view.layout.padding.left = if compact { 0.0 } else { 11.0 };
                 view.layout.padding.right = view.layout.padding.left;
-                view.layout.padding.top = if compact { 3.0 } else { 6.0 };
+                view.layout.padding.top = if compact { 0.0 } else { 6.0 };
                 view.layout.padding.bottom = view.layout.padding.top;
                 view.layout.flow = if inline { Flow::right() } else { Flow::Down };
                 view.layout.align.y = if inline { 0.5 } else { 0.0 };
@@ -694,9 +708,23 @@ impl App {
                     Size::fill()
                 };
             }
+            // Over a bare photo the time sits on the image in a dark pill.
+            let overlay = compact && sticker.is_none();
             if let Some(mut view) = item.view(cx, ids!(metadata)).borrow_mut() {
                 view.walk.width = if inline { Size::fit() } else { Size::fill() };
+                // Lifts the pill (26 px tall) 6 px above the photo edge, adding no height.
+                view.walk.margin.top = if overlay { -32.0 } else { 0.0 };
+                view.walk.margin.bottom = if overlay { 6.0 } else { 0.0 };
+                view.layout.padding.right = if overlay { 6.0 } else { 0.0 };
             }
+            let pill = item.view(cx, ids!(meta_pill));
+            if let Some(mut view) = pill.borrow_mut() {
+                let (x, y) = if overlay { (6.0, 2.0) } else { (0.0, 0.0) };
+                view.layout.padding = Inset { left: x, right: x, top: y, bottom: y };
+            }
+            let mut target = item.widget(cx, ids!(meta_pill));
+            let shade = if overlay { vec4(0.03, 0.05, 0.09, 0.62) } else { vec4(0.0, 0.0, 0.0, 0.0) };
+            script_apply_eval!(cx, target, { draw_bg +: { color: #(shade) } });
             if !local {
                 let target = item.widget(cx, ids!(post_header));
                 set_visibility(cx, target, broadcast && show_author);
@@ -824,11 +852,14 @@ impl App {
                 view.walk.width = Size::Fixed(size.x);
                 view.walk.height = Size::Fixed(size.y);
                 drop(view);
-                // Round videos are circles; everything else keeps square corners.
+                // Round videos are circles; a bare photo follows the bubble's
+                // corners, one under a caption keeps small ones.
                 let radius = if video == Some(VideoKind::Round) {
                     size.x / 2.0
+                } else if compact {
+                    10.0
                 } else {
-                    0.0
+                    6.0
                 };
                 let mut target = item.widget(cx, ids!(post_photo));
                 script_apply_eval!(cx, target, { draw_bg +: { border_radius: #(radius) } });

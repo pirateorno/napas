@@ -15,11 +15,12 @@ impl App {
             self.clear_message_pointer(cx);
             self.chat.query_revision += 1;
             self.chat.hits.clear();
+            #[cfg(feature = "telegram")]
+            self.chat.global_hits.clear();
             self.chat.query = query.clone();
             if self.chat.is_telegram() {
                 cx.stop_timer(self.chat.search_timer);
                 self.chat.search_timer = cx.start_timeout(0.3);
-                self.status(cx, "Ищу…");
             } else {
                 self.queue_search(cx);
             }
@@ -32,6 +33,16 @@ impl App {
     }
 
     pub(crate) fn queue_search(&self, cx: &mut Cx) {
+        // The chat list searches chats by name: the dialogs locally and
+        // public chats on the server. Only the header search reads messages.
+        #[cfg(feature = "telegram")]
+        if self.chat.is_telegram() && self.chat.search_scope.is_none() {
+            self.chat.send(Request::SearchGlobal(
+                self.chat.query_revision,
+                self.chat.query.clone(),
+            ));
+            return;
+        }
         let queued = self.chat.send(Request::Search(
             self.chat.query_revision,
             self.chat.query.clone(),
@@ -49,6 +60,8 @@ impl App {
 
     pub(crate) fn clear_search(&mut self, cx: &mut Cx) {
         self.chat.search_scope = None;
+        #[cfg(feature = "telegram")]
+        self.chat.global_hits.clear();
         cx.stop_timer(self.chat.search_timer);
         self.chat.search_timer = Timer::default();
         self.chat.query_revision += 1;
@@ -57,6 +70,7 @@ impl App {
             self.chat.rebuild_navigation();
             self.chat.hits.clear();
             self.ui.text_input(cx, ids!(search)).set_text(cx, "");
+            self.ui.text_input(cx, ids!(chat_search)).set_text(cx, "");
             let list = self.ui.portal_list(cx, ids!(chat));
             list.set_tail_range(self.chat.anchor.is_none());
             let index = self.chat.anchor.as_ref().and_then(|anchor| {

@@ -62,6 +62,8 @@ fn columns(count: usize, i: usize) -> usize {
     }
 }
 
+const ALBUM_GAP: f64 = 2.0;
+
 pub(super) fn draw(
     cx: &mut Cx,
     item: &WidgetRef,
@@ -85,7 +87,8 @@ pub(super) fn draw(
             continue;
         }
         let cols = columns(range.len(), i) as f64;
-        let w = ((width - 3.0 * (cols - 1.0)) / cols).floor();
+        // Must match the mosaic spacing, or a row overflows the bubble.
+        let w = ((width - ALBUM_GAP * (cols - 1.0)) / cols).floor();
         if let Some(mut view) = tile.borrow_mut() {
             view.walk.width = Size::Fixed(w);
             view.walk.height = Size::Fixed((w * 0.66).round().max(1.0));

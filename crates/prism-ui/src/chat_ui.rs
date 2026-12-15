@@ -33,6 +33,8 @@ use crate::{
 #[cfg(feature = "telegram")]
 mod folders;
 #[cfg(feature = "telegram")]
+mod overlays;
+#[cfg(feature = "telegram")]
 mod forums;
 #[cfg(feature = "telegram")]
 mod moderation;
@@ -90,6 +92,9 @@ enum Destination {
     Folder(EntityId),
     Guild(EntityId),
     Channel(EntityId),
+    /// A public chat found by global search, opened through its username.
+    #[cfg(feature = "telegram")]
+    Public(String),
 }
 
 struct NavEntry {
@@ -139,8 +144,6 @@ enum Compose {
 struct MessageMenu {
     message: EntityId,
     bounds: Rect,
-    cursor: DVec2,
-    workspace: Rect,
 }
 
 #[cfg(feature = "telegram")]
@@ -362,8 +365,11 @@ pub struct ChatUi {
     folder: TelegramFolder,
     #[cfg(feature = "telegram")]
     folders: Vec<prism_telegram::DialogFolder>,
+    /// The custom folder picked in settings for renaming, moving or deleting.
     #[cfg(feature = "telegram")]
-    folder_editor: Option<folders::Editor>,
+    settings_folder: Option<i32>,
+    #[cfg(feature = "telegram")]
+    confirm_folder_delete: bool,
     #[cfg(feature = "telegram")]
     bots: HashSet<EntityId>,
     #[cfg(feature = "telegram")]
@@ -371,13 +377,16 @@ pub struct ChatUi {
     #[cfg(feature = "telegram")]
     presence: HashMap<EntityId, prism_telegram::UserPresence>,
     #[cfg(feature = "telegram")]
-    dialog_options: bool,
+    dialog_menu: Option<overlays::DialogMenu>,
+    #[cfg(feature = "telegram")]
+    modal: Option<overlays::Modal>,
+    /// Where each chat row of the list was drawn, for its right-click menu.
+    #[cfg(feature = "telegram")]
+    dialog_areas: Vec<(EntityId, Area)>,
     /// Forums whose topics are listed under them in the chat list.
     #[cfg(feature = "telegram")]
     forums_open: HashSet<EntityId>,
     /// The chat whose profile card is open, and the card once it arrived.
-    #[cfg(feature = "telegram")]
-    profile: Option<(EntityId, Option<String>)>,
     /// The message whose author the next click on «Исключить» removes.
     #[cfg(feature = "telegram")]
     confirm_kick: Option<EntityId>,
@@ -386,6 +395,7 @@ pub struct ChatUi {
     topics_requested: HashSet<EntityId>,
     #[cfg(feature = "telegram")]
     confirm_unpin_all: bool,
+    /// The chat the next click on «Удалить» in its menu removes.
     #[cfg(feature = "telegram")]
     remove_dialog: Option<EntityId>,
     #[cfg(feature = "telegram")]
@@ -434,6 +444,11 @@ pub struct ChatUi {
     query_revision: u64,
     search_scope: Option<EntityId>,
     search_timer: Timer,
+    /// Focuses the header search once it has been drawn visible.
+    chat_search_focus: NextFrame,
+    /// Public chats outside the dialog list matching the chat list search.
+    #[cfg(feature = "telegram")]
+    global_hits: Vec<prism_telegram::GlobalPeer>,
     #[cfg(feature = "telegram")]
     edit_loading: Option<EntityId>,
     page_revision: u64,
@@ -480,6 +495,12 @@ pub struct ChatUi {
 }
 
 impl ChatUi {
+    /// Whether the chat pane lists message hits instead of the open chat.
+    /// A Telegram chat list search finds chats, so only the header search does.
+    fn searching_messages(&self) -> bool {
+        !self.query.is_empty() && (!self.is_telegram() || self.search_scope.is_some())
+    }
+
     fn media_hidden(&self, message: &UnifiedMessage) -> bool {
         spoiler_id(message).is_some_and(|id| self.media_reveals.get(&message.id) != Some(&id))
     }
@@ -623,10 +644,7 @@ impl ChatUi {
     }
 
     #[cfg(feature = "telegram")]
-    fn folder_neighbor(&self, up: bool) -> Option<(i32, i32)> {
-        let TelegramFolder::Custom(id) = self.folder else {
-            return None;
-        };
+    fn folder_neighbor(&self, id: i32, up: bool) -> Option<(i32, i32)> {
         self.folders
             .windows(2)
             .find(|pair| pair[usize::from(up)].id == id)
@@ -938,6 +956,29 @@ impl ChatUi {
             }
         }
         self.nav.extend(entries);
+        #[cfg(feature = "telegram")]
+        if telegram && !query.is_empty() {
+            let mut global = self
+                .global_hits
+                .iter()
+                .filter(|peer| !channels.iter().any(|channel| channel.name == peer.title))
+                .peekable();
+            if global.peek().is_some() {
+                self.nav.push(NavEntry::new(
+                    "Глобальный поиск".to_owned(),
+                    Destination::Folder(EntityId {
+                        service: prism_core::model::ServiceId("telegram".into()),
+                        remote: "global-search".into(),
+                    }),
+                ));
+            }
+            for peer in global {
+                self.nav.push(NavEntry::new(
+                    format!("{}  ·  @{}", peer.title, peer.username),
+                    Destination::Public(peer.username.clone()),
+                ));
+            }
+        }
     }
 
     fn user_name(&self, id: &EntityId) -> &str {
@@ -1118,6 +1159,15 @@ impl App {
             _ if self.chat.typing_timer.is_event(event).is_some() => self.stop_typing(cx),
             #[cfg(feature = "telegram")]
             _ if self.chat.draft_timer.is_event(event).is_some() => self.save_open_draft(cx),
+            _ if self.chat.chat_search_focus.is_event(event).is_some() => {
+                // NextFrame runs before that frame's draw: wait until the field has been drawn.
+                let search = self.ui.widget(cx, ids!(chat_search));
+                if search.area().is_valid(cx) {
+                    search.set_key_focus(cx);
+                } else {
+                    self.chat.chat_search_focus = cx.new_next_frame();
+                }
+            }
             _ if self.chat.peer_timer.is_event(event).is_some() => {
                 self.chat.peer_typing = None;
                 self.refresh_chat(cx);
@@ -1712,15 +1762,14 @@ fn telegram_pins_use_the_active_folder_order() {
         chat.dialog_pin(&chat.folders[0].pinned[0]),
         Some((Some(1), true))
     );
-    assert!(chat.folder_neighbor(false).is_none());
+    assert!(chat.folder_neighbor(1, false).is_none());
     let mut second = chat.folders[0].clone();
     second.id = 3;
     chat.folders.push(second);
-    assert_eq!(chat.folder_neighbor(false), Some((1, 3)));
-    assert!(chat.folder_neighbor(true).is_none());
-    chat.folder = TelegramFolder::Custom(3);
-    assert_eq!(chat.folder_neighbor(true), Some((1, 3)));
-    assert!(chat.folder_neighbor(false).is_none());
+    assert_eq!(chat.folder_neighbor(1, false), Some((1, 3)));
+    assert!(chat.folder_neighbor(1, true).is_none());
+    assert_eq!(chat.folder_neighbor(3, true), Some((1, 3)));
+    assert!(chat.folder_neighbor(3, false).is_none());
     assert_eq!(
         order(&chat),
         expected([

@@ -100,16 +100,9 @@ impl App {
         }
     }
 
-    /// The "new topic" row of an open topic's options.
-    pub(super) fn topic_actions(
-        &mut self,
-        cx: &mut Cx,
-        actions: &Actions,
-        open: &EntityId,
-    ) -> bool {
-        if !self.ui.button(cx, ids!(topic_create)).clicked(actions) {
-            return false;
-        }
+    /// The "new topic" row of an open topic's menu. Returns whether the
+    /// topic was asked for.
+    pub(super) fn topic_actions(&mut self, cx: &mut Cx, open: &EntityId) -> bool {
         let Some((forum, _)) = split_topic(open) else {
             return false;
         };
@@ -117,38 +110,12 @@ impl App {
         let title = input.text().trim().to_owned();
         if !(1..=MAX_TOPIC_TITLE).contains(&title.chars().count()) {
             self.status(cx, "Введите название темы до 128 символов");
-            return true;
+            return false;
         }
-        if self.queue_telegram_action(cx, Request::CreateTopic(forum, title)) {
+        let queued = self.queue_telegram_action(cx, Request::CreateTopic(forum, title));
+        if queued {
             input.set_text(cx, "");
-            self.chat.dialog_options = false;
-            self.refresh_chat(cx);
         }
-        true
-    }
-}
-
-/// The options of an open topic or comment thread: only a new topic can be
-/// made from a forum topic, since muting, leaving or archiving would act on
-/// the whole forum or discussion group.
-pub(super) fn render_topic_options(app: &App, cx: &mut Cx, topic: bool, in_forum: bool) {
-    app.ui
-        .view(cx, ids!(topic_create_row))
-        .set_visible(cx, topic && in_forum);
-    if !topic {
-        return;
-    }
-    for button in [
-        ids!(pin_dialog),
-        ids!(mute_dialog),
-        ids!(remove_dialog),
-        ids!(archive_dialog),
-        ids!(unpin_all),
-        ids!(clear_mentions),
-    ] {
-        app.ui.button(cx, button).set_visible(cx, false);
-    }
-    for row in [ids!(folder_create_row), ids!(remove_prompt)] {
-        app.ui.view(cx, row).set_visible(cx, false);
+        queued
     }
 }

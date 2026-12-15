@@ -310,6 +310,13 @@ impl App {
                 }
             }
             #[cfg(feature = "telegram")]
+            Response::GlobalSearch(revision, found) if revision == self.chat.query_revision => {
+                // A failed global lookup leaves the local chat matches alone.
+                self.chat.global_hits = found.unwrap_or_default();
+                self.chat.rebuild_navigation();
+                self.refresh_chat(cx);
+            }
+            #[cfg(feature = "telegram")]
             Response::Profile(channel, card) => self.profile_response(cx, channel, card),
             #[cfg(feature = "telegram")]
             Response::Translation(revision, result)

@@ -108,6 +108,7 @@ pub(super) fn reply_unavailable(
             Response::Status(reason.into())
         }
         Request::Profile(channel) => Response::Profile(channel, Err(reason.into())),
+        Request::SearchGlobal(revision, _) => Response::GlobalSearch(revision, Err(reason.into())),
         Request::SendVoice(row, ..) | Request::SendRound(row, ..) => {
             Response::Saved(row.message.id, row.message.channel, Err(reason.into()))
         }

@@ -145,6 +145,10 @@ impl App {
                 self.show_forum(cx, channel, true);
             }
             Destination::Channel(channel) => self.open_chat(cx, channel, None),
+            #[cfg(feature = "telegram")]
+            Destination::Public(username) => {
+                self.follow_link(cx, &format!("https://t.me/{username}"));
+            }
         }
     }
 
@@ -165,8 +169,11 @@ impl App {
         if self.message_menu_action(cx, actions) {
             return;
         }
+        #[cfg(feature = "telegram")]
+        if self.modal_actions(cx, actions) || self.dialog_menu_actions(cx, actions) {
+            return;
+        }
         if self.ui.button(cx, ids!(home_service)).clicked(actions)
-            || self.ui.button(cx, ids!(rail_settings)).clicked(actions)
             || self.ui.button(cx, ids!(telegram_profile)).clicked(actions)
         {
             self.show_home(cx, true);
@@ -238,7 +245,6 @@ impl App {
                     .copied()
                 {
                     self.clear_search(cx);
-                    self.chat.folder_editor = None;
                     self.chat.folder = folder;
                     self.chat.rebuild_navigation();
                     self.ui
@@ -249,26 +255,19 @@ impl App {
                 }
             }
         }
-        let toggle = self.ui.button(cx, ids!(scope_toggle)).clicked(actions);
-        if toggle || self.ui.button(cx, ids!(focus_search)).clicked(actions) {
+        if let Some(query) = self.ui.text_input(cx, ids!(chat_search)).changed(actions) {
+            self.chat.search_scope = self.chat.channel.clone();
+            self.search(cx, query);
+            return;
+        }
+        if self.ui.button(cx, ids!(focus_search)).clicked(actions) {
+            // In a Telegram chat the header search reads this chat's messages.
             if self.chat.is_telegram() && self.chat.channel.is_some() {
-                let scope = if toggle && self.chat.search_scope.is_some() {
-                    None
-                } else {
-                    self.chat.channel.clone()
-                };
-                if self.chat.search_scope != scope {
-                    self.chat.search_scope = scope;
-                    if !self.chat.query.is_empty() {
-                        cx.stop_timer(self.chat.search_timer);
-                        self.chat.search_timer = Timer::default();
-                        self.chat.query_revision += 1;
-                        self.chat.hits.clear();
-                        self.chat.rebuild_navigation();
-                        self.queue_search(cx);
-                    }
-                    self.refresh_chat(cx);
-                }
+                self.clear_search(cx);
+                self.chat.search_scope = self.chat.channel.clone();
+                self.refresh_chat(cx);
+                self.chat.chat_search_focus = cx.new_next_frame();
+                return;
             }
             if self.chat.compact && !self.chat.nav_open {
                 self.chat.nav_open = true;
@@ -311,6 +310,7 @@ impl App {
             }
         }
         if let Some(query) = self.ui.text_input(cx, ids!(search)).changed(actions) {
+            self.chat.search_scope = None;
             self.search(cx, query);
         }
         if self.ui.button(cx, ids!(clear_search)).clicked(actions) {
@@ -369,18 +369,6 @@ impl App {
 
     #[cfg(feature = "telegram")]
     pub(crate) fn telegram_dialog_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if self.folder_actions(cx, actions) || self.profile_actions(cx, actions) {
-            return true;
-        }
-        for (button, up) in [(ids!(folder_up), true), (ids!(folder_down), false)] {
-            if self.ui.button(cx, button).clicked(actions)
-                && self.chat.query.is_empty()
-                && let Some((a, b)) = self.chat.folder_neighbor(up)
-            {
-                self.queue_telegram_action(cx, Request::SwapFolders(a, b));
-                return true;
-            }
-        }
         if self.ui.button(cx, ids!(saved_messages)).clicked(actions)
             && let Some(channel) = self.chat.saved_messages_id().cloned()
         {
@@ -392,79 +380,7 @@ impl App {
             self.open_chat(cx, channel, None);
             return true;
         }
-        let Some(channel) = self
-            .chat
-            .channel
-            .clone()
-            .filter(|_| self.chat.query.is_empty())
-        else {
-            return false;
-        };
-        if self
-            .ui
-            .button(cx, ids!(dialog_options_toggle))
-            .clicked(actions)
-        {
-            self.chat.remove_dialog = None;
-            self.chat.confirm_unpin_all = false;
-            self.chat.dialog_options = !self.chat.dialog_options;
-            self.refresh_chat(cx);
-            return true;
-        }
-        if !self.chat.dialog_options {
-            return false;
-        }
-        if prism_telegram::split_topic(&channel).is_some() {
-            return self.topic_actions(cx, actions, &channel);
-        }
-        let state = self.chat.dialog_state(&channel);
-        let request = if self.chat.remove_dialog.as_ref() == Some(&channel) {
-            if self.ui.button(cx, ids!(cancel_remove)).clicked(actions) {
-                self.chat.remove_dialog = None;
-                self.refresh_chat(cx);
-                return true;
-            }
-            if !self.ui.button(cx, ids!(confirm_remove)).clicked(actions)
-                || self.chat.owned(&channel)
-            {
-                return false;
-            }
-            Request::DeleteDialog(channel)
-        } else if self.ui.button(cx, ids!(remove_dialog)).clicked(actions)
-            && !self.chat.owned(&channel)
-        {
-            self.chat.confirm_unpin_all = false;
-            self.chat.remove_dialog = Some(channel);
-            self.refresh_chat(cx);
-            return true;
-        } else if self.ui.button(cx, ids!(mute_dialog)).clicked(actions) {
-            Request::MuteChat(channel, !state.muted(unix_millis() / 1000))
-        } else if self.ui.button(cx, ids!(pin_dialog)).clicked(actions)
-            && let Some((folder, pinned)) = self.chat.dialog_pin(&channel)
-        {
-            Request::PinDialog(channel, folder, !pinned)
-        } else if self.ui.button(cx, ids!(archive_dialog)).clicked(actions) {
-            Request::ArchiveChat(channel, !state.archived())
-        } else if self.ui.button(cx, ids!(clear_mentions)).clicked(actions)
-            && self.chat.has_mentions(&channel)
-        {
-            Request::ClearMentions(channel)
-        } else if self.ui.button(cx, ids!(unpin_all)).clicked(actions) && self.chat.pinned.is_some()
-        {
-            if !self.chat.confirm_unpin_all {
-                self.chat.confirm_unpin_all = true;
-                self.refresh_chat(cx);
-                return true;
-            }
-            Request::UnpinAll(channel)
-        } else {
-            return false;
-        };
-        if self.queue_telegram_action(cx, request) {
-            self.chat.dialog_options = false;
-            self.refresh_chat(cx);
-        }
-        true
+        false
     }
 
     pub(crate) fn row_action(

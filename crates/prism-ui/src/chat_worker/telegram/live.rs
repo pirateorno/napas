@@ -376,6 +376,16 @@ impl Live {
                 });
                 return;
             }
+            Request::SearchGlobal(revision, query) => {
+                let found = self.client.search_global(&query);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let found = rpc(found).await.map_err(|error| error.to_string());
+                    publish(&output, Response::GlobalSearch(revision, found));
+                    None
+                });
+                return;
+            }
             Request::Profile(channel) => {
                 let card = self.client.profile(&channel);
                 let output = output.clone();

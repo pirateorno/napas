@@ -48,6 +48,8 @@ pub use forum::ForumTopic;
 mod admin;
 pub use admin::Moderation;
 mod profile;
+mod global_search;
+pub use global_search::GlobalPeer;
 pub use profile::{ProfileCard, ProfileKind, ProfileMember};
 mod links;
 pub(crate) use links::web_link;

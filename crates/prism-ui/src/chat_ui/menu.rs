@@ -74,16 +74,6 @@ impl App {
                     self.close_forward_picker(cx);
                     return true;
                 }
-                #[cfg(feature = "telegram")]
-                if self.close_profile(cx) {
-                    return true;
-                }
-                #[cfg(feature = "telegram")]
-                if self.chat.dialog_options {
-                    self.chat.dialog_options = false;
-                    self.refresh_chat(cx);
-                    return true;
-                }
                 false
             }
             Event::MouseUp(mouse) if self.chat.message_menu.is_some() => {
@@ -114,19 +104,6 @@ impl App {
         cursor: DVec2,
         workspace: Rect,
     ) {
-        self.open_message_menu(cx, message, cursor, workspace, false);
-    }
-
-    /// Lays out the message menu: its actions, or with `members` the
-    /// author's moderation page.
-    pub(super) fn open_message_menu(
-        &mut self,
-        cx: &mut Cx,
-        message: &EntityId,
-        cursor: DVec2,
-        workspace: Rect,
-        members: bool,
-    ) {
         let Some(row) = self.chat.rows.iter().find(|row| &row.message.id == message) else {
             return;
         };
@@ -141,8 +118,7 @@ impl App {
             .can_moderate(&row.message.channel, &row.message.author);
         #[cfg(not(feature = "telegram"))]
         let moderate = false;
-        let members = members && moderate;
-        let main = !members;
+        let main = true;
         let shown = [
             (ids!(menu_reply), main),
             (ids!(menu_copy), main),
@@ -152,11 +128,6 @@ impl App {
             (ids!(menu_translate), main && translate),
             (ids!(menu_history), main && row.has_edits),
             (ids!(menu_members), main && moderate),
-            (ids!(menu_back), members),
-            (ids!(menu_mute), members),
-            (ids!(menu_unrestrict), members),
-            (ids!(menu_promote), members),
-            (ids!(menu_kick), members),
             (ids!(menu_delete), main && own),
         ];
         let rows = shown.iter().filter(|(_, visible)| *visible).count() as f64;
@@ -227,11 +198,6 @@ impl App {
                 .button(cx, ids!(menu_forward))
                 .set_enabled(cx, !busy && !deleted);
         }
-        #[cfg(feature = "telegram")]
-        {
-            self.chat.confirm_kick = None;
-            self.ui.button(cx, ids!(menu_kick)).set_text(cx, "Исключить");
-        }
         self.ui
             .button(cx, ids!(menu_edit))
             .set_enabled(cx, !busy && !deleted && !self.chat.read_only());
@@ -239,8 +205,6 @@ impl App {
         self.chat.message_menu = Some(MessageMenu {
             message: message.clone(),
             bounds,
-            cursor,
-            workspace,
         });
         menu.set_visible(cx, true);
         self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
@@ -264,14 +228,7 @@ impl App {
         self.close_edit_history(cx);
         #[cfg(feature = "telegram")]
         {
-            self.chat.folder_editor = None;
-            self.ui
-                .text_input(cx, ids!(folder_new_name))
-                .set_text(cx, "");
-            self.chat.dialog_options = false;
-            self.ui
-                .view(cx, ids!(dialog_options))
-                .set_visible(cx, false);
+            self.close_dialog_menu(cx);
             self.close_forward_picker(cx);
             self.close_lightbox(cx);
         }
@@ -285,8 +242,8 @@ impl App {
 
     pub(crate) fn message_menu_action(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         #[cfg(feature = "telegram")]
-        if let Some(action) = self.moderation_clicked(cx, actions) {
-            return action;
+        if self.moderation_clicked(cx, actions) {
+            return true;
         }
         let Some(message) = self.chat.message_menu.as_ref().map(|menu| &menu.message) else {
             return false;

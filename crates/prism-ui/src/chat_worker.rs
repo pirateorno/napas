@@ -149,6 +149,9 @@ pub enum Request {
     /// The profile card of a chat.
     #[cfg(feature = "telegram")]
     Profile(EntityId),
+    /// Public chats outside the dialog list whose name matches: (revision, query).
+    #[cfg(feature = "telegram")]
+    SearchGlobal(u64, String),
     /// An admin action on a group member: (group, member, action).
     #[cfg(feature = "telegram")]
     Moderate(EntityId, EntityId, prism_telegram::Moderation),
@@ -275,6 +278,8 @@ pub enum Response {
     /// A chat's profile card, or why it could not be loaded.
     #[cfg(feature = "telegram")]
     Profile(EntityId, Result<Box<prism_telegram::ProfileCard>, String>),
+    #[cfg(feature = "telegram")]
+    GlobalSearch(u64, Result<Vec<prism_telegram::GlobalPeer>, String>),
     /// Where a t.me link leads: the link and its target.
     #[cfg(feature = "telegram")]
     Link(String, ChatResult<prism_telegram::LinkTarget>),
@@ -495,6 +500,7 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
@@ -596,6 +602,7 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)

@@ -1,4 +1,4 @@
-mod chat_ui;
+﻿mod chat_ui;
 mod chat_worker;
 mod login_ui;
 mod login_worker;
@@ -21,6 +21,14 @@ script_mod! {
     use mod.prelude.widgets.*
     use mod.widgets.*
     use mod.widgets.ImageFit.*
+    // Inter (variable, full Cyrillic) at 450/600 replaces IBM Plex, whose Text
+    // cut reads thin on dark glass. Fallback members (emoji, CJK) stay.
+    mod.theme.font_regular = theme.font_regular{
+        font_family +: {latin := FontMember{res: crate_resource("makepad_widgets:resources/Inter.ttf") weight: 450.0 asc: -0.05 desc: 0.0}}
+    }
+    mod.theme.font_bold = theme.font_bold{
+        font_family +: {latin := FontMember{res: crate_resource("makepad_widgets:resources/Inter.ttf") weight: 600.0 asc: -0.05 desc: 0.0}}
+    }
     // Type scale: 9.5 caption (time, badges), 10.5 secondary, 11.5 body and
     // list titles, 13 chat and card titles, 17 screen headings, 26 hero.
     // Emoji keep their own sizes. Corner radii: 6 small (chips, quotes),
@@ -158,25 +166,11 @@ script_mod! {
     }
 
     let Receipt = View{
-        width: 18, height: 14, visible: false, show_bg: true
-        draw_bg +: {
-            paired: uniform(0.0)
-            pixel: fn() {
-                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                let start = 4.0 - 3.0 * self.paired;
-                sdf.move_to(start, 7.0);
-                sdf.line_to(start + 3.0, 10.0);
-                sdf.line_to(start + 10.0, 3.0);
-                sdf.stroke(#96dcff, 1.45);
-                if self.paired > 0.5 {
-                    sdf.move_to(7.5, 8.5);
-                    sdf.line_to(9.0, 10.0);
-                    sdf.line_to(16.0, 3.0);
-                    sdf.stroke(#96dcff, 1.45);
-                }
-                return sdf.result;
-            }
-        }
+        width: Fit, height: Fit, visible: false
+        receipt_icon := Icon{ icon_walk: Walk{ width: 16, height: 16 }, draw_icon +: { color: #96dcff, svg: crate_resource("self:resources/icons/check.svg") } }
+    }
+    let ReadReceipt = Receipt{
+        receipt_icon := Icon{ icon_walk: Walk{ width: 16, height: 16 }, draw_icon +: { color: #96dcff, svg: crate_resource("self:resources/icons/check-check.svg") } }
     }
 
     let IncomingBubble = View{
@@ -189,8 +183,8 @@ script_mod! {
             transmission: uniform(0.28)
             surface_alpha: uniform(0.76)
             frost: uniform(80.0)
-            left_corner: uniform(3.0)
-            right_corner: uniform(8.0)
+            left_corner: uniform(2.0)
+            right_corner: uniform(5.0)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 let sdf = Sdf2d.viewport(p);
@@ -199,7 +193,7 @@ script_mod! {
                     0.5,
                     max(1.0, self.rect_size.x - 1.0),
                     max(1.0, self.rect_size.y - 1.0),
-                    9.0, 9.0, self.right_corner, self.left_corner
+                    5.0, 5.0, self.right_corner, self.left_corner
                 );
                 let edge = 1.0 - smoothstep(0.0, 10.0, -sdf.shape);
                 let sample_pos = self.rect_pos + p + vec2(12.0, -8.0) * edge;
@@ -221,7 +215,7 @@ script_mod! {
         draw_bg +: {
             top_color: #34628b, bottom_color: #295477
             transmission: 0.09, surface_alpha: 0.98, frost: 34.0
-            left_corner: 8.0, right_corner: 3.0
+            left_corner: 5.0, right_corner: 2.0
         }
     }
 
@@ -340,12 +334,17 @@ script_mod! {
         draw_bg +: {
             corner_radius: 16.0
             blur_level: 4.0
-            edge_blur_level: 1.5
-            lensing_strength: 3.0
+            edge_blur_level: 0.0
+            lensing_strength: 0.0
             tint_color: (C_SURFACE)
             tint_alpha: 0.62
-            rim_alpha: 0.22
+            rim_alpha: 0.18
             fallback_color: (C_SURFACE)
+            // A tight, faint shadow: the stock 18 px halo read as a dark smear.
+            shadow_radius: 8.0
+            shadow_sigma: 3.0
+            shadow_offset: vec2(0.0, 2.0)
+            shadow_alpha: 0.5
         }
     }
 
@@ -474,9 +473,15 @@ script_mod! {
         original := ChatAction{ width: Fill, height: Fill, text: "" }
     }
 
+    // Time and receipts; over a bare photo it becomes a dark pill on the image.
+    let MetaPill = RoundedView{
+        width: Fit, height: Fit, flow: Right, align: Align{ y: 0.5 }, spacing: 4
+        draw_bg +: { color: #0000, border_radius: 9.0 }
+    }
+
     let AlbumTile = View{
         flow: Overlay, event_order: EventOrder.Up, show_bg: true, draw_bg +: { color: (C_SURFACE_RAISED) }
-        art := Image{width: Fill, height: Fill, fit: Biggest}
+        art := Image{width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 }}
         open_photo := ChatAction{width: Fill, height: Fill, text: ""}
     }
 
@@ -493,7 +498,7 @@ script_mod! {
             draw_text +: { color: (C_TEXT) }
         }
         mosaic := View{
-            visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 4
+            visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 2
             photo_0 := AlbumTile{}
             photo_1 := AlbumTile{}
             photo_2 := AlbumTile{}
@@ -510,21 +515,10 @@ script_mod! {
             post_photo := Image{ width: Fill, height: Fill, fit: Stretch }
             post_play := View{
                 visible: false, width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
-                View{
-                    width: 46, height: 46, show_bg: true
-                    draw_bg +: {
-                        pixel: fn() {
-                            let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                            sdf.circle(23.0, 23.0, 22.0);
-                            sdf.fill(#0c1420b8);
-                            sdf.move_to(18.0, 14.0);
-                            sdf.line_to(33.0, 23.0);
-                            sdf.line_to(18.0, 32.0);
-                            sdf.close_path();
-                            sdf.fill(#f2f6fb);
-                            return sdf.result;
-                        }
-                    }
+                RoundedView{
+                    width: 46, height: 46, align: Align{ x: 0.5, y: 0.5 }, padding: Inset{ left: 3 }
+                    draw_bg +: { color: #0c1420b8, border_radius: 23.0 }
+                    Icon{ icon_walk: Walk{ width: 22, height: 22 }, draw_icon +: { color: #f2f6fb, svg: crate_resource("self:resources/icons/play.svg") } }
                 }
             }
             post_photo_open := ChatAction{ width: Fill, height: Fill, text: "" }
@@ -580,7 +574,7 @@ script_mod! {
 
     let SearchInput = PillInput{
         height: 32, width: Fill
-        padding: Inset{ left: 32, right: 12, top: 8, bottom: 8 }
+        padding: Inset{ left: 12, right: 12, top: 8, bottom: 8 }
         empty_text: "Поиск"
         draw_bg +: {
             pixel: fn() {
@@ -590,12 +584,6 @@ script_mod! {
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
                 sdf.fill_keep(mix(mix(self.color, self.color_hover, self.hover), self.color_focus, self.focus));
                 sdf.stroke(mix(#ffffff18, #85c7ff, self.focus), 0.6);
-                let y = self.rect_size.y * 0.5;
-                sdf.circle(15.0, y - 1.0, 4.0);
-                sdf.stroke(#9caac2, 0.75);
-                sdf.move_to(18.0, y + 2.0);
-                sdf.line_to(21.0, y + 5.0);
-                sdf.stroke(#9caac2, 0.75);
                 return sdf.result;
             }
         }
@@ -604,6 +592,9 @@ script_mod! {
     let SendButton = Button{
         width: 36, height: 36, margin: 0, padding: 0
         text: ""
+        align: Align{ x: 0.5, y: 0.5 }
+        icon_walk: Walk{ width: 18, height: 18 }
+        draw_icon +: { color: #ffffff, svg: crate_resource("self:resources/icons/send-horizontal.svg") }
         draw_bg +: {
             color: (C_PRIMARY), color_hover: (C_PRIMARY_HOVER), color_down: (C_PRIMARY_DOWN), color_focus: (C_PRIMARY_HOVER)
             pixel: fn() {
@@ -613,16 +604,6 @@ script_mod! {
                 let color = mix(mix(self.color, self.color_focus, self.focus), self.color_hover, self.hover);
                 sdf.fill_keep(mix(mix(color, self.color_down, self.down), #42464d, self.disabled));
                 sdf.stroke(mix(#ffffff00, #ffffff, self.focus * (1.0 - self.disabled)), 0.8);
-                sdf.move_to(9.0, 10.0);
-                sdf.line_to(28.0, 18.0);
-                sdf.line_to(12.0, 16.5);
-                sdf.close_path();
-                sdf.fill(#ffffff);
-                sdf.move_to(12.0, 19.5);
-                sdf.line_to(28.0, 18.0);
-                sdf.line_to(9.0, 26.0);
-                sdf.close_path();
-                sdf.fill(#ffffff);
                 return sdf.result;
             }
         }
@@ -744,38 +725,7 @@ script_mod! {
                                         }
                                         folder_glyph := View{
                                             width: Fill, height: 35, align: Align{ x: 0.5, y: 1.0 }
-                                            folder_symbol := View{
-                                                width: 24, height: 24, show_bg: true
-                                                draw_bg +: {
-                                                    glyph: uniform(0.0)
-                                                    accent: uniform(#8196ab)
-                                                    pixel: fn() {
-                                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                                                        if self.glyph > 1.5 {
-                                                            sdf.box(3.0, 7.0, 18.0, 14.0, 1.2);
-                                                            sdf.fill(self.accent);
-                                                            sdf.box(2.0, 4.0, 20.0, 4.0, 0.8);
-                                                            sdf.fill(self.accent);
-                                                            sdf.box(9.0, 11.0, 6.0, 2.0, 0.5);
-                                                            sdf.fill(#182636);
-                                                        } else if self.glyph > 0.5 {
-                                                            sdf.box(1.0, 3.0, 21.0, 15.0, 3.5);
-                                                            sdf.fill(self.accent);
-                                                            sdf.move_to(5.0, 14.0);
-                                                            sdf.line_to(13.0, 16.0);
-                                                            sdf.line_to(4.0, 22.0);
-                                                            sdf.close_path();
-                                                            sdf.fill(self.accent);
-                                                        } else {
-                                                            sdf.box(2.0, 4.0, 9.0, 8.0, 1.4);
-                                                            sdf.fill(self.accent);
-                                                            sdf.box(2.0, 7.0, 20.0, 13.0, 1.4);
-                                                            sdf.fill(self.accent);
-                                                        }
-                                                        return sdf.result;
-                                                    }
-                                                }
-                                            }
+                                            folder_symbol := Icon{ icon_walk: Walk{ width: 22, height: 22 }, draw_icon +: { color: #8196ab, svg: crate_resource("self:resources/icons/folder.svg") } }
                                         }
                                         View{
                                             width: Fill, height: 44, padding: Inset{ right: 4, top: 2 }
@@ -792,7 +742,6 @@ script_mod! {
                                 View{
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
                                     rail_settings := RoundAction{ text: "Настройки", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
-                                    telegram_logout := ChatAction{ text: "Выйти", visible: false }
                                 }
                             }
 
@@ -811,54 +760,14 @@ script_mod! {
                                         width: Fill, height: 36, flow: Right, align: Align{ y: 0.5 }
                                         padding: Inset{ left: 12, right: 8 }, spacing: 4
                                         draw_bg +: { tint: (C_SURFACE_RAISED), transmission: 0.24, surface_alpha: 0.88, edge_light: 0.18 }
-                                        View{
-                                            width: 16, height: 16, show_bg: true
-                                            draw_bg +: {
-                                                pixel: fn() {
-                                                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                                                    sdf.circle(6.0, 6.0, 4.0);
-                                                    sdf.stroke(#b7c7db, 0.75);
-                                                    sdf.move_to(9.0, 9.0);
-                                                    sdf.line_to(14.0, 14.0);
-                                                    sdf.stroke(#b7c7db, 0.75);
-                                                    return sdf.result;
-                                                }
-                                            }
-                                        }
+                                        Icon{ icon_walk: Walk{ width: 16, height: 16 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/search.svg") } }
                                         search := SearchInput{
                                             width: Fill, empty_text: "Поиск"
                                             draw_bg +: { pixel: fn() { return #00000000; } }
                                         }
-                                        scope_toggle := ChatAction{ text: "Все чаты", height: 28, visible: false }
                                     }
                                 }
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
-                                folder_controls := View{
-                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }, spacing: 4, visible: false
-                                    folder_name := SmallLabel{ width: Fill }
-                                    folder_edit := ChatAction{ text: "Править", height: 28 }
-                                    folder_up := ChatAction{ text: "Выше", height: 28 }
-                                    folder_down := ChatAction{ text: "Ниже", height: 28 }
-                                }
-                                folder_editor := GlassIsland{
-                                    width: Fill, height: Fit, flow: Down, spacing: 4, visible: false, padding: 8
-                                    folder_rename_row := View{
-                                        width: Fill, height: Fit, flow: Right, spacing: 4
-                                        folder_title := SearchInput{ width: Fill, empty_text: "Название" }
-                                        folder_rename := ChatAction{ text: "Переименовать" }
-                                    }
-                                    folder_member := ChatAction{ text: "Добавить чат" }
-                                    folder_delete_row := View{
-                                        width: Fill, height: Fit, flow: Down, spacing: 4, visible: false
-                                        SmallLabel{ text: "Удалить папку? Чаты останутся." }
-                                        folder_delete_confirm := ChatAction{ text: "Подтвердить удаление" }
-                                    }
-                                    View{
-                                        width: Fill, height: Fit, flow: Right, spacing: 4
-                                        folder_cancel := ChatAction{ text: "Отмена" }
-                                        folder_delete := ChatAction{ text: "Удалить папку…" }
-                                    }
-                                }
                                 discord_tabs := GlassIsland{
                                     width: Fill, height: Fit, flow: Down
                                     padding: 4, spacing: 4
@@ -906,28 +815,11 @@ script_mod! {
                                                 View{
                                                     width: Fit, height: 16, flow: Right, spacing: 2, align: Align{ y: 0.5 }
                                                     nav_pin := View{
-                                                        width: 10, height: 12, show_bg: true, visible: false
-                                                        draw_bg +: {
-                                                            pixel: fn() {
-                                                                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                                                                sdf.move_to(3.0, 2.0);
-                                                                sdf.line_to(7.0, 2.0);
-                                                                sdf.line_to(6.0, 3.0);
-                                                                sdf.line_to(6.0, 5.0);
-                                                                sdf.line_to(8.0, 7.0);
-                                                                sdf.line_to(2.0, 7.0);
-                                                                sdf.line_to(4.0, 5.0);
-                                                                sdf.line_to(4.0, 3.0);
-                                                                sdf.close_path();
-                                                                sdf.move_to(5.0, 7.0);
-                                                                sdf.line_to(5.0, 11.0);
-                                                                sdf.stroke(#a1b9d0, 0.7);
-                                                                return sdf.result;
-                                                            }
-                                                        }
+                                                        width: Fit, height: Fit, visible: false
+                                                        Icon{ icon_walk: Walk{ width: 12, height: 12 }, draw_icon +: { color: #a1b9d0, svg: crate_resource("self:resources/icons/pin.svg") } }
                                                     }
                                                     nav_sent := Receipt{}
-                                                    nav_read := Receipt{ draw_bg +: { paired: 1.0 } }
+                                                    nav_read := ReadReceipt{}
                                                     nav_time := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                                 }
                                                 nav_badge := RoundedView{
@@ -969,11 +861,21 @@ script_mod! {
                                     padding: Inset{ left: 12, right: 12 }, spacing: 12
                                     show_bg: true, draw_bg +: { color: (C_PANEL) }
                                     nav_toggle := ChatAction{ text: "Меню", visible: false }
-                                    channel_icon := Avatar{ width: 40, height: 40 }
-                                    View{
-                                        width: Fill, height: Fit, flow: Down, spacing: 2
-                                        channel_title := StrongLabel{ width: Fill, text: "general", draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
-                                        channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 9.5 } } }
+                                    // Searches this chat's messages; the chat list search looks for chats.
+                                    chat_search := SearchInput{ width: Fill, visible: false, empty_text: "Поиск в чате" }
+                                    // Avatar and title open the profile, like Telegram's header.
+                                    chat_identity := View{
+                                        width: Fill, height: Fit, flow: Overlay
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            channel_icon := Avatar{ width: 40, height: 40 }
+                                            chat_title_block := View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 2
+                                                channel_title := StrongLabel{ width: Fill, text: "general", draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
+                                                channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 9.5 } } }
+                                            }
+                                        }
+                                        open_profile := ChatAction{ width: Fill, height: Fill, text: "" }
                                     }
                                     focus_search := RoundAction{ text: "Поиск" }
                                     latest := RoundAction{ text: "К новым", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
@@ -981,51 +883,6 @@ script_mod! {
                                     dialog_options_toggle := RoundAction{ text: "Ещё", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
                                 }
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
-                                dialog_options := GlassIsland{
-                                    visible: false, width: Fill, height: Fit, flow: Right{wrap: true}
-                                    padding: 4, spacing: 4
-                                    draw_bg +: { corner: 33.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
-                                    show_profile := ChatAction{ text: "Профиль", height: 30 }
-                                    pin_dialog := ChatAction{ text: "Закрепить чат", height: 30 }
-                                    mute_dialog := ChatAction{ text: "Выключить уведомления", height: 30 }
-                                    remove_dialog := ChatAction{ text: "Удалить диалог…", height: 30 }
-                                    remove_prompt := View{
-                                        width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 4, visible: false
-                                        remove_warning := SmallLabel{ width: Fill, flow: Right{wrap: true} }
-                                        cancel_remove := ChatAction{ text: "Отмена", height: 30 }
-                                        confirm_remove := ChatAction{ text: "Подтвердить", height: 30, draw_text +: { color: (C_DANGER) } }
-                                    }
-                                    unpin_all := ChatAction{ text: "Открепить все…", height: 30, visible: false }
-                                    clear_mentions := ChatAction{ text: "Прочитать упоминания", height: 30, visible: false }
-                                    archive_dialog := ChatAction{ text: "В архив", height: 30 }
-                                    folder_create_row := View{
-                                        width: Fill, height: Fit, flow: Right, spacing: 4
-                                        folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
-                                        folder_create := ChatAction{ text: "Создать с этим чатом" }
-                                    }
-                                    topic_create_row := View{
-                                        width: Fill, height: Fit, flow: Right, spacing: 4, visible: false
-                                        topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
-                                        topic_create := ChatAction{ text: "Создать тему" }
-                                    }
-                                }
-                                chat_profile := GlassIsland{
-                                    visible: false, width: Fill, height: 300, flow: Down
-                                    padding: 12, spacing: 4
-                                    draw_bg +: { corner: 33.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
-                                    View{
-                                        width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
-                                        profile_title := StrongLabel{ width: Fill, text: "" }
-                                        close_profile := ChatAction{ text: "Закрыть" }
-                                    }
-                                    profile_scroll := ScrollYView{
-                                        width: Fill, height: Fill, flow: Down
-                                        profile_body := SmallLabel{
-                                            width: Fill, height: Fit
-                                            flow: Right{wrap: true}
-                                        }
-                                    }
-                                }
                                 pinned_bar := GlassIsland{
                                     visible: false, width: Fill, height: 40, flow: Right
                                     padding: Inset{ left: 12, right: 8 }, align: Align{ y: 0.5 }, spacing: 4
@@ -1104,8 +961,10 @@ script_mod! {
                                                 }
                                                 reactions := ReactionStrip{}
                                                 metadata := View{
-                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 4
-                                                    details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
+                                                    width: Fit, height: Fit, align: Align{ x: 1.0, y: 0.5 }
+                                                    meta_pill := MetaPill{
+                                                        details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
+                                                    }
                                                 }
                                                 post_comments := ChatAction{ visible: false, width: Fill, height: 30, text: "" }
                                             }
@@ -1145,10 +1004,12 @@ script_mod! {
                                                 }
                                                 reactions := ReactionStrip{}
                                                 metadata := View{
-                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 4
+                                                    width: Fit, height: Fit, align: Align{ x: 1.0, y: 0.5 }
+                                                    meta_pill := MetaPill{
                                                     details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                                     sent_check := Receipt{}
-                                                    read_check := Receipt{ draw_bg +: { paired: 1.0 } }
+                                                    read_check := ReadReceipt{}
+                                                    }
                                                 }
                                             }
                                         }
@@ -1523,19 +1384,116 @@ script_mod! {
                                     menu_history := MessageMenuItem{ text: "История правок", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/file-clock.svg") } }
                                     // Admin actions act on the author, not the message: one entry opens them as a page.
                                     menu_members := MessageMenuItem{ text: "Модерация", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/shield-user.svg") } }
-                                    menu_back := MessageMenuItem{ text: "Назад", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
-                                    menu_mute := MessageMenuItem{ text: "Запретить писать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/mic-off.svg") } }
-                                    menu_unrestrict := MessageMenuItem{ text: "Снять ограничения", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/user-check.svg") } }
-                                    menu_promote := MessageMenuItem{ text: "Назначить админом", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
-                                    menu_kick := MessageMenuItem{
-                                        text: "Исключить", visible: false
-                                        draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
-                                        draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") }
-                                    }
                                     menu_delete := MessageMenuItem{
                                         text: "Удалить"
                                         draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
                                         draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") }
+                                    }
+                                }
+                            }
+
+                            // Right-click menu of a chat in the list, and the header's "⋯".
+                            dialog_menu := View{
+                                width: 240, height: Fit, visible: false
+                                FrostedSurface{
+                                    height: Fit, flow: Down, padding: 8, spacing: 4
+                                    pin_dialog := MessageMenuItem{ text: "Закрепить", draw_icon +: { svg: crate_resource("self:resources/icons/pin.svg") } }
+                                    archive_dialog := MessageMenuItem{ text: "В архив", draw_icon +: { svg: crate_resource("self:resources/icons/archive.svg") } }
+                                    mute_dialog := MessageMenuItem{ text: "Выключить уведомления", draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
+                                    clear_mentions := MessageMenuItem{ text: "Прочитать упоминания", draw_icon +: { svg: crate_resource("self:resources/icons/at-sign.svg") } }
+                                    unpin_all := MessageMenuItem{ text: "Открепить все", draw_icon +: { svg: crate_resource("self:resources/icons/pin-off.svg") } }
+                                    dialog_folders := MessageMenuItem{ text: "Добавить в папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }
+                                    dialog_back := MessageMenuItem{ text: "Назад", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
+                                    dfolder_0 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    dfolder_1 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    dfolder_2 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    dfolder_3 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    dfolder_4 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    dfolder_5 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    dfolder_6 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    dfolder_7 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                    topic_create_row := View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4, visible: false, align: Align{ y: 0.5 }
+                                        topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
+                                        topic_create := IconAction{ text: "Создать тему", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                    }
+                                    remove_dialog := MessageMenuItem{
+                                        text: "Удалить чат"
+                                        draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
+                                        draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") }
+                                    }
+                                }
+                            }
+                            // Settings, profile and moderation open over everything, like Telegram's boxes.
+                            modal := SolidView{
+                                visible: false, width: Fill, height: Fill, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }
+                                draw_bg +: { color: #04070da0 }
+                                modal_card := View{
+                                    width: 480, height: Fit
+                                    FrostedSurface{
+                                        height: Fit, flow: Down, padding: 16, spacing: 12
+                                        draw_bg +: { tint_alpha: 0.82 }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                            modal_title := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
+                                            modal_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                        }
+                                        settings_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
+                                            SmallLabel{ text: "АККАУНТ", draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }
+                                            telegram_account_row := View{
+                                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                                settings_telegram := StrongLabel{ width: Fill, text: "Telegram" }
+                                                telegram_logout := SegmentButton{ text: "Выйти", width: 96, height: 32, draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) } }
+                                            }
+                                            settings_folders := View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 8
+                                                SmallLabel{ text: "ПАПКИ", margin: Inset{ top: 8 }, draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
+                                            sfolder_0 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                            sfolder_1 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                            sfolder_2 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                            sfolder_3 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                            sfolder_4 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                            sfolder_5 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                            sfolder_6 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                            sfolder_7 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                                }
+                                                folder_editor := View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }, visible: false
+                                                    folder_title := SearchInput{ width: Fill, empty_text: "Название" }
+                                                    folder_rename := IconAction{ text: "Переименовать", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                                    folder_up := IconAction{ text: "Выше", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-up.svg") } }
+                                                    folder_down := IconAction{ text: "Ниже", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
+                                                    folder_delete := IconAction{ text: "Удалить папку", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") } }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                    folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
+                                                    folder_create := IconAction{ text: "Создать папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }
+                                                }
+                                                folder_hint := SmallLabel{ width: Fill, text: "Чаты добавляются в папку правым кликом в списке." }
+                                            }
+                                        }
+                                        profile_page := View{
+                                            width: Fill, height: Fit, flow: Down, visible: false
+                                            profile_scroll := ScrollYView{
+                                                width: Fill, height: 360, flow: Down
+                                                profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true } }
+                                            }
+                                        }
+                                        moderation_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4, visible: false
+                                            menu_mute := MessageMenuItem{ text: "Запретить писать", draw_icon +: { svg: crate_resource("self:resources/icons/mic-off.svg") } }
+                                            menu_unrestrict := MessageMenuItem{ text: "Снять ограничения", draw_icon +: { svg: crate_resource("self:resources/icons/user-check.svg") } }
+                                            menu_promote := MessageMenuItem{ text: "Назначить админом", draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
+                                            menu_kick := MessageMenuItem{
+                                                text: "Исключить из группы"
+                                                draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
+                                                draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1771,6 +1729,10 @@ impl AppMain for App {
         }
         #[cfg(feature = "telegram")]
         if self.telegram_media_event(cx, event) {
+            return;
+        }
+        #[cfg(feature = "telegram")]
+        if self.overlay_event(cx, event) {
             return;
         }
         if self.message_menu_event(cx, event) {
@@ -2090,24 +2052,28 @@ mod tests {
         assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "Новый текст");
         app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "");
         assert!(!app.ui.view(&cx, ids!(schedule_bar)).visible());
-        let scope = app.ui.widget(&cx, ids!(scope_toggle));
-        assert_eq!(scope.text(), "Все чаты");
-        change_input(&mut app, &mut cx, ids!(search), "текст");
-        click(&mut app, &mut cx, scope.clone(), None);
-        assert_eq!(scope.text(), "Этот чат");
+        // The header search reads this chat's messages; the list search looks for chats.
+        let focus = app.ui.widget(&cx, ids!(focus_search));
+        click(&mut app, &mut cx, focus, None);
+        assert!(app.ui.widget(&cx, ids!(chat_search)).visible());
+        change_input(&mut app, &mut cx, ids!(chat_search), "текст");
+        app.queue_search(&mut cx);
         let Ok(Request::Search(local, query, Some(target))) = requests.try_recv() else {
             panic!("scoped search")
         };
         assert_eq!(target, channel_id);
         assert_eq!(query, "текст");
-        click(&mut app, &mut cx, scope.clone(), None);
+        change_input(&mut app, &mut cx, ids!(search), "текст");
+        app.queue_search(&mut cx);
         assert!(
-            matches!(requests.try_recv(), Ok(Request::Search(global, _, None)) if global > local)
+            matches!(requests.try_recv(), Ok(Request::SearchGlobal(global, query)) if global > local && query == "текст")
         );
-        assert_eq!(scope.text(), "Все чаты");
+        assert!(!app.ui.widget(&cx, ids!(chat_search)).visible());
         change_input(&mut app, &mut cx, ids!(search), "");
-        let options = app.ui.widget(&cx, ids!(dialog_options_toggle));
-        click(&mut app, &mut cx, options.clone(), None);
+        // Folders are created in the settings box, from the open chat.
+        let settings = app.ui.widget(&cx, ids!(rail_settings));
+        click(&mut app, &mut cx, settings, None);
+        assert!(app.ui.view(&cx, ids!(settings_page)).visible());
         let create = app.ui.widget(&cx, ids!(folder_create));
         click(&mut app, &mut cx, create.clone(), None);
         assert!(requests.try_recv().is_err());
@@ -2116,9 +2082,16 @@ mod tests {
         assert!(
             matches!(requests.try_recv(), Ok(Request::EditFolder(prism_telegram::FolderEdit::Create(name, id))) if name == "Задачи" && id == channel_id)
         );
-        click(&mut app, &mut cx, options.clone(), None);
+        let close = app.ui.widget(&cx, ids!(modal_close));
+        click(&mut app, &mut cx, close, None);
+        assert!(!app.ui.view(&cx, ids!(modal)).visible());
+        // The chat's right-click menu in the list.
+        let open_menu = |app: &mut App, cx: &mut Cx| {
+            app.open_dialog_menu(cx, channel_id.clone(), DVec2::default(), false);
+        };
+        open_menu(&mut app, &mut cx);
         let pin_chat = app.ui.widget(&cx, ids!(pin_dialog));
-        assert_eq!(pin_chat.text(), "Закрепить чат");
+        assert_eq!(pin_chat.text(), "Закрепить");
         click(&mut app, &mut cx, pin_chat.clone(), None);
         assert!(
             matches!(requests.try_recv(), Ok(Request::PinDialog(id, None, true)) if id == channel_id)
@@ -2132,14 +2105,14 @@ mod tests {
             .unwrap()
             .position = Some(0);
         deliver(&mut app, &mut cx, Response::Dialogs(Box::new(snapshot)));
-        click(&mut app, &mut cx, options.clone(), None);
-        assert_eq!(pin_chat.text(), "Открепить чат");
+        open_menu(&mut app, &mut cx);
+        assert_eq!(pin_chat.text(), "Открепить");
         click(&mut app, &mut cx, pin_chat, None);
         assert!(
             matches!(requests.try_recv(), Ok(Request::PinDialog(id, None, false)) if id == channel_id)
         );
         deliver(&mut app, &mut cx, Response::Dialogs(Box::new(before_pin)));
-        click(&mut app, &mut cx, options.clone(), None);
+        open_menu(&mut app, &mut cx);
         let mentions = app.ui.widget(&cx, ids!(clear_mentions));
         assert!(!mentions.visible());
         let mut read_mentions = ReadState {
@@ -2149,13 +2122,14 @@ mod tests {
             mention_count: 2,
         };
         deliver(&mut app, &mut cx, Response::Read(read_mentions.clone()));
+        open_menu(&mut app, &mut cx);
         assert!(mentions.visible());
         click(&mut app, &mut cx, mentions.clone(), None);
         assert!(matches!(requests.try_recv(), Ok(Request::ClearMentions(id)) if id == channel_id));
         assert_eq!(app.chat.snapshot.read_states[0].mention_count, 2);
         read_mentions.mention_count = 0;
         deliver(&mut app, &mut cx, Response::Read(read_mentions));
-        click(&mut app, &mut cx, options.clone(), None);
+        open_menu(&mut app, &mut cx);
         assert!(!mentions.visible());
         assert_eq!(app.chat.snapshot.read_states[0].unread_count, Some(5));
         let mute = app.ui.widget(&cx, ids!(mute_dialog));
@@ -2174,13 +2148,13 @@ mod tests {
                 },
             ),
         );
-        click(&mut app, &mut cx, options.clone(), None);
+        open_menu(&mut app, &mut cx);
         assert_eq!(mute.text(), "Включить уведомления");
         click(&mut app, &mut cx, mute, None);
         assert!(
             matches!(requests.try_recv(), Ok(Request::MuteChat(channel, false)) if channel == channel_id)
         );
-        click(&mut app, &mut cx, options.clone(), None);
+        open_menu(&mut app, &mut cx);
         let archive = app.ui.widget(&cx, ids!(archive_dialog));
         click(&mut app, &mut cx, archive.clone(), None);
         assert!(
@@ -2197,7 +2171,7 @@ mod tests {
                 },
             ),
         );
-        click(&mut app, &mut cx, options, None);
+        open_menu(&mut app, &mut cx);
         assert_eq!(archive.text(), "Из архива");
         click(&mut app, &mut cx, archive, None);
         assert!(
@@ -2593,8 +2567,8 @@ mod tests {
             assert!(all.visible());
             click(&mut app, &mut cx, all.clone(), None);
             assert!(requests.try_recv().is_err());
-            assert_eq!(all.text(), "Подтвердить открепление всех");
-            click(&mut app, &mut cx, menu.clone(), None);
+            assert_eq!(all.text(), "Нажмите ещё раз");
+            app.close_dialog_menu(&mut cx);
         }
         click(&mut app, &mut cx, menu, None);
         click(&mut app, &mut cx, all.clone(), None);
@@ -2909,16 +2883,16 @@ mod tests {
         let options = app.ui.widget(&cx, ids!(dialog_options_toggle));
         click(&mut app, &mut cx, options.clone(), None);
         let remove = app.ui.widget(&cx, ids!(remove_dialog));
-        assert_eq!(remove.text(), "Покинуть канал…");
+        assert_eq!(remove.text(), "Покинуть канал");
         click(&mut app, &mut cx, remove.clone(), None);
-        assert!(app.ui.view(&cx, ids!(remove_prompt)).visible());
-        let cancel = app.ui.widget(&cx, ids!(cancel_remove));
-        click(&mut app, &mut cx, cancel, None);
-        assert!(!app.ui.view(&cx, ids!(remove_prompt)).visible());
+        assert_eq!(remove.text(), "Нажмите ещё раз");
+        assert!(requests.try_recv().is_err());
+        // Closing the menu forgets the first click.
+        app.close_dialog_menu(&mut cx);
+        click(&mut app, &mut cx, options.clone(), None);
+        click(&mut app, &mut cx, remove.clone(), None);
         assert!(requests.try_recv().is_err());
         click(&mut app, &mut cx, remove.clone(), None);
-        let confirm = app.ui.widget(&cx, ids!(confirm_remove));
-        click(&mut app, &mut cx, confirm.clone(), None);
         assert!(
             matches!(requests.try_recv(), Ok(Request::DeleteDialog(channel)) if channel == broadcast_id)
         );
@@ -2944,8 +2918,7 @@ mod tests {
         );
         click(&mut app, &mut cx, options, None);
         assert!(!remove.visible());
-        click(&mut app, &mut cx, confirm, None);
-        assert!(requests.try_recv().is_err());
+        app.close_dialog_menu(&mut cx);
 
         let logout = app.ui.widget(&cx, ids!(telegram_logout));
         click(&mut app, &mut cx, logout, None);

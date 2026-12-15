@@ -168,7 +168,10 @@ impl App {
                 set_content(
                     cx,
                     self.ui.widget(cx, ids!(pinned_preview)),
-                    &preview(&row.message.body),
+                    // A pinned file shows its name, not the "[Файл]" placeholder.
+                    &telegram_document(row)
+                        .filter(|_| row.message.body == "[Файл]")
+                        .map_or_else(|| preview(&row.message.body), |file| file.filename.clone()),
                 );
             }
         }
@@ -267,7 +270,7 @@ impl App {
                 .label(cx, ids!(discord_account_badge))
                 .set_text(cx, &shorten_label(account, 128));
         }
-        let searching = !chat.query.is_empty();
+        let searching = chat.searching_messages();
         let channel = chat.channel.as_ref().and_then(|id| {
             chat.snapshot
                 .channels
@@ -359,119 +362,10 @@ impl App {
                 saved.is_some() && saved == chat.channel.as_ref(),
                 Animate::No,
             );
-            let selected_folder = chat
-                .folders
-                .iter()
-                .find(|folder| chat.folder == TelegramFolder::Custom(folder.id));
-            self.ui
-                .view(cx, ids!(folder_controls))
-                .set_visible(cx, telegram && !searching && selected_folder.is_some());
-            self.render_folder_editor(cx, selected_folder);
-            if let Some(folder) = selected_folder {
-                self.ui
-                    .label(cx, ids!(folder_name))
-                    .set_text(cx, &shorten_label(&folder.title, 24));
-                self.ui
-                    .button(cx, ids!(folder_up))
-                    .set_enabled(cx, chat.folder_neighbor(true).is_some());
-                self.ui
-                    .button(cx, ids!(folder_down))
-                    .set_enabled(cx, chat.folder_neighbor(false).is_some());
-            }
-            self.render_profile(cx);
             let options = channel.filter(|_| telegram && !searching);
             self.ui
                 .button(cx, ids!(dialog_options_toggle))
                 .set_visible(cx, options.is_some());
-            set_visibility(
-                cx,
-                self.ui.widget(cx, ids!(dialog_options)),
-                options.is_some() && chat.dialog_options,
-            );
-            if let Some(channel) = options.filter(|_| chat.dialog_options) {
-                let state = chat.dialog_state(&channel.id);
-                let removing = chat.remove_dialog.as_ref() == Some(&channel.id);
-                self.ui
-                    .view(cx, ids!(folder_create_row))
-                    .set_visible(cx, !removing);
-                let pin = self.ui.button(cx, ids!(pin_dialog));
-                let pinned = chat.dialog_pin(&channel.id);
-                pin.set_visible(cx, !removing && pinned.is_some());
-                pin.set_text(
-                    cx,
-                    match pinned {
-                        Some((Some(_), true)) => "Открепить в папке",
-                        Some((Some(_), false)) => "Закрепить в папке",
-                        Some((None, true)) => "Открепить чат",
-                        _ => "Закрепить чат",
-                    },
-                );
-                let remove = self.ui.button(cx, ids!(remove_dialog));
-                remove.set_visible(cx, !removing && !chat.owned(&channel.id));
-                let (label, warning) = match channel.kind {
-                    ChannelKind::Direct => (
-                        "Удалить диалог…",
-                        "Удалить историю только у себя в Telegram?",
-                    ),
-                    ChannelKind::Announcement => {
-                        ("Покинуть канал…", "Выйти из канала и убрать его из списка?")
-                    }
-                    _ => ("Покинуть группу…", "Выйти из группы и убрать её из списка?"),
-                };
-                remove.set_text(cx, label);
-                self.ui
-                    .view(cx, ids!(remove_prompt))
-                    .set_visible(cx, removing);
-                self.ui
-                    .label(cx, ids!(remove_warning))
-                    .set_text(cx, warning);
-                let unpin = self.ui.button(cx, ids!(unpin_all));
-                self.ui
-                    .button(cx, ids!(mute_dialog))
-                    .set_visible(cx, !removing);
-                self.ui
-                    .button(cx, ids!(archive_dialog))
-                    .set_visible(cx, !removing);
-                unpin.set_visible(cx, !removing && chat.pinned.is_some());
-                unpin.set_text(
-                    cx,
-                    if chat.confirm_unpin_all {
-                        "Подтвердить открепление всех"
-                    } else {
-                        "Открепить все…"
-                    },
-                );
-                self.ui
-                    .button(cx, ids!(clear_mentions))
-                    .set_visible(cx, !removing && chat.has_mentions(&channel.id));
-                set_content(
-                    cx,
-                    self.ui.widget(cx, ids!(mute_dialog)),
-                    if state.muted(unix_millis() / 1000) {
-                        "Включить уведомления"
-                    } else {
-                        "Выключить уведомления"
-                    },
-                );
-                set_content(
-                    cx,
-                    self.ui.widget(cx, ids!(archive_dialog)),
-                    if state.archived() {
-                        "Из архива"
-                    } else {
-                        "В архив"
-                    },
-                );
-                super::forums::render_topic_options(
-                    self,
-                    cx,
-                    channel.parent.is_some(),
-                    channel
-                        .parent
-                        .as_ref()
-                        .is_some_and(|parent| self.chat.is_forum(parent)),
-                );
-            }
         }
         self.ui
             .view(cx, ids!(navigation))
@@ -490,19 +384,11 @@ impl App {
         self.ui
             .button(cx, ids!(clear_search))
             .set_visible(cx, searching);
-        let scope = self.ui.button(cx, ids!(scope_toggle));
-        scope.set_visible(cx, telegram && channel.is_some());
-        if telegram {
-            set_content(
-                cx,
-                self.ui.widget(cx, ids!(scope_toggle)),
-                if chat.search_scope.is_some() {
-                    "Этот чат"
-                } else {
-                    "Все чаты"
-                },
-            );
-        }
+        let in_chat = telegram && channel.is_some() && chat.search_scope.is_some();
+        self.ui.widget(cx, ids!(chat_search)).set_visible(cx, in_chat);
+        self.ui.widget(cx, ids!(chat_identity)).set_visible(cx, !in_chat);
+        self.ui.button(cx, ids!(clear_search)).set_visible(cx, searching || in_chat);
+        self.ui.button(cx, ids!(focus_search)).set_visible(cx, !in_chat);
         self.ui
             .button(cx, ids!(latest))
             .set_visible(cx, channel.is_some() && !searching);

@@ -1,43 +1,16 @@
-//! The profile card of the open Telegram chat: who or what it is, its
-//! counts and, for groups, its first members.
+//! The profile box of a Telegram chat: who or what it is, its counts and,
+//! for groups, its first members.
 
 use prism_telegram::{ProfileCard, ProfileKind};
 
 use super::*;
 
 impl App {
-    /// "Профиль" in the dialog options and the card's own close button.
-    pub(super) fn profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if self.ui.button(cx, ids!(close_profile)).clicked(actions) {
-            self.close_profile(cx);
-            return true;
-        }
-        let Some(channel) = self
-            .chat
-            .channel
-            .clone()
-            .filter(|_| self.chat.dialog_options && self.chat.is_telegram())
-        else {
-            return false;
-        };
-        if !self.ui.button(cx, ids!(show_profile)).clicked(actions) {
-            return false;
-        }
+    /// Opens the profile box of a chat, from its header avatar or title.
+    pub(super) fn open_profile(&mut self, cx: &mut Cx, channel: EntityId) {
         if self.queue_telegram_action(cx, Request::Profile(channel.clone())) {
-            self.chat.profile = Some((channel, None));
-            self.chat.dialog_options = false;
-            self.refresh_chat(cx);
+            self.open_modal(cx, overlays::Modal::Profile(channel, None));
         }
-        true
-    }
-
-    /// Closes the card; returns whether one was open.
-    pub(super) fn close_profile(&mut self, cx: &mut Cx) -> bool {
-        if self.chat.profile.take().is_none() {
-            return false;
-        }
-        self.refresh_chat(cx);
-        true
     }
 
     pub(super) fn profile_response(
@@ -46,7 +19,7 @@ impl App {
         channel: EntityId,
         card: Result<Box<ProfileCard>, String>,
     ) {
-        let Some((open, text)) = &mut self.chat.profile else {
+        let Some(overlays::Modal::Profile(open, text)) = &mut self.chat.modal else {
             return;
         };
         // A topic or comment thread asks for its forum or discussion group.
@@ -59,37 +32,10 @@ impl App {
             Ok(card) => profile_text(&card, unix_millis() / 1000),
             Err(error) => format!("Не удалось загрузить профиль: {error}"),
         });
-        self.refresh_chat(cx);
-    }
-
-    /// Shows the card while its chat is open.
-    pub(super) fn render_profile(&self, cx: &mut Cx) {
-        let shown = self
-            .chat
-            .profile
-            .as_ref()
-            .filter(|(channel, _)| self.chat.channel.as_ref() == Some(channel));
-        self.ui
-            .view(cx, ids!(chat_profile))
-            .set_visible(cx, shown.is_some());
-        let Some((channel, text)) = shown else {
-            return;
-        };
-        let title = self
-            .chat
-            .snapshot
-            .channels
-            .iter()
-            .find(|item| &item.id == channel)
-            .map_or("Профиль", |item| item.name.as_str());
-        self.ui.label(cx, ids!(profile_title)).set_text(cx, title);
-        self.ui
-            .label(cx, ids!(profile_body))
-            .set_text(cx, text.as_deref().unwrap_or("Загружаю профиль…"));
+        self.render_overlays(cx);
     }
 }
 
-/// The card as text, one fact per line.
 fn profile_text(card: &ProfileCard, now: i64) -> String {
     let mut lines = Vec::new();
     lines.push(

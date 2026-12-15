@@ -1,14 +1,14 @@
-//! Basic group moderation from a page of the message menu: mute, lift
-//! restrictions, promote and remove its author.
+//! Basic group moderation in a box opened from the message menu: mute,
+//! lift restrictions, promote and remove the message's author.
 
-use prism_telegram::{Moderation, split_topic};
+use prism_telegram::split_topic;
 
 use super::*;
 
 impl ChatUi {
     /// The group a chat moderates: a forum topic or comment thread acts on
     /// its forum or discussion group.
-    fn moderated_group(channel: &EntityId) -> EntityId {
+    pub(super) fn moderated_group(channel: &EntityId) -> EntityId {
         split_topic(channel).map_or_else(|| channel.clone(), |(group, _)| group)
     }
 
@@ -25,54 +25,26 @@ impl ChatUi {
 }
 
 impl App {
-    /// Handles a moderation item of the message menu. Removing asks for a
-    /// second click. Returns None when none of them was clicked.
-    pub(super) fn moderation_clicked(&mut self, cx: &mut Cx, actions: &Actions) -> Option<bool> {
-        let menu = self.chat.message_menu.as_ref()?;
-        let (message, cursor, workspace) = (menu.message.clone(), menu.cursor, menu.workspace);
-        let clicked = |app: &Self, cx: &mut Cx, id| app.ui.button(cx, id).clicked(actions);
-        for (id, members) in [(ids!(menu_members), true), (ids!(menu_back), false)] {
-            if clicked(self, cx, id) {
-                self.open_message_menu(cx, &message, cursor, workspace, members);
-                return Some(true);
-            }
+    /// "Модерация" in the message menu opens a box for the message's author.
+    pub(super) fn moderation_clicked(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        if !self.ui.button(cx, ids!(menu_members)).clicked(actions) {
+            return false;
         }
-        let action = if clicked(self, cx, ids!(menu_mute)) {
-            Moderation::Mute
-        } else if clicked(self, cx, ids!(menu_unrestrict)) {
-            Moderation::Unrestrict
-        } else if clicked(self, cx, ids!(menu_promote)) {
-            Moderation::Promote
-        } else if clicked(self, cx, ids!(menu_kick)) {
-            if self.chat.confirm_kick.as_ref() != Some(&message) {
-                self.chat.confirm_kick = Some(message);
-                self.ui
-                    .button(cx, ids!(menu_kick))
-                    .set_text(cx, "Нажмите ещё раз");
-                self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
-                return Some(true);
-            }
-            Moderation::Kick
-        } else {
-            return None;
+        let Some(row) = self.chat.message_menu.as_ref().and_then(|menu| {
+            self.chat.rows.iter().find(|row| row.message.id == menu.message)
+        }) else {
+            return false;
         };
-        let row = self
-            .chat
-            .rows
-            .iter()
-            .find(|row| row.message.id == message)
-            .map(|row| (row.message.channel.clone(), row.message.author.clone()));
-        self.dismiss_message_menu(cx);
-        if let Some((channel, author)) = row
-            && self.chat.can_moderate(&channel, &author)
-            && self.queue_telegram_action(
-                cx,
-                Request::Moderate(ChatUi::moderated_group(&channel), author, action),
-            )
-        {
-            self.status(cx, "Меняю права участника…");
+        let (channel, author) = (row.message.channel.clone(), row.message.author.clone());
+        if !self.chat.can_moderate(&channel, &author) {
+            return false;
         }
-        Some(true)
+        let name = self.chat.user_name(&author).to_owned();
+        self.open_modal(
+            cx,
+            overlays::Modal::Moderation { group: ChatUi::moderated_group(&channel), author, name },
+        );
+        true
     }
 }
 

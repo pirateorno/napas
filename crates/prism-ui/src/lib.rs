@@ -6,6 +6,8 @@ mod login_worker;
 mod telegram_media;
 #[cfg(feature = "telegram")]
 mod telegram_ui;
+#[cfg(feature = "telegram")]
+mod voice;
 
 use chat_ui::ChatUi;
 use login_ui::LoginUi;
@@ -275,7 +277,32 @@ script_mod! {
                 let fill = mix(#b4c7df23, #b4c7df49, max(self.hover, self.focus));
                 sdf.fill_keep(mix(fill, #0d182b77, self.down));
                 sdf.stroke(mix(#b4c7df48, #85c7ff, self.focus), 0.8);
-                if self.glyph > 6.5 {
+                if self.glyph > 10.5 {
+                    sdf.box(11.0, 11.0, 10.0, 10.0, 2.0);
+                    sdf.fill(#ff7a7a);
+                } else if self.glyph > 9.5 {
+                    sdf.box(13.0, 7.0, 6.0, 11.0, 3.0);
+                    sdf.stroke(#dbe5f1, 1.2);
+                    sdf.move_to(10.0, 15.0);
+                    sdf.line_to(11.0, 18.5);
+                    sdf.line_to(13.5, 20.5);
+                    sdf.line_to(18.5, 20.5);
+                    sdf.line_to(21.0, 18.5);
+                    sdf.line_to(22.0, 15.0);
+                    sdf.move_to(16.0, 20.5);
+                    sdf.line_to(16.0, 25.0);
+                } else if self.glyph > 8.5 {
+                    sdf.box(11.0, 10.0, 3.5, 12.0, 1.0);
+                    sdf.fill(#dbe5f1);
+                    sdf.box(17.5, 10.0, 3.5, 12.0, 1.0);
+                    sdf.fill(#dbe5f1);
+                } else if self.glyph > 7.5 {
+                    sdf.move_to(13.0, 10.0);
+                    sdf.line_to(23.0, 16.0);
+                    sdf.line_to(13.0, 22.0);
+                    sdf.close_path();
+                    sdf.fill(#dbe5f1);
+                } else if self.glyph > 6.5 {
                     sdf.circle(16.0,16.0,9.0);
                     sdf.stroke(#dbe5f1,1.5);
                     sdf.circle(13.0,14.0,1.1);
@@ -516,6 +543,7 @@ script_mod! {
             visible: false, width: Fill, height: Fit, flow: Right, spacing: 6
             padding: Inset{ left: 9, right: 5, top: 5, bottom: 5 }, align: Align{ y: 0.5 }
             draw_bg +: { corner: 12.0, tint: #263c51, transmission: 0.36, surface_alpha: 0.82 }
+            voice_play := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 8.0 } }
             View{
                 width: Fill, height: Fit, flow: Down, spacing: 3
                 document_name := StrongLabel{ width: Fill, flow: Right }
@@ -1207,7 +1235,13 @@ script_mod! {
                                                     text_style +: { font_size: 12.5 }
                                                 }
                                             }
+                                            record_status := SmallLabel{
+                                                visible: false, width: Fill, height: Fit, margin: Inset{ left: 8 }
+                                                draw_text +: { color: #ff9a9a }
+                                            }
+                                            record_cancel := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 2.0 } }
                                             choose_sticker := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 7.0 } }
+                                            record_voice := RoundAction{ visible: false, text: "", draw_bg +: { glyph: 10.0 } }
                                             send := SendButton{}
                                         }
                                     }

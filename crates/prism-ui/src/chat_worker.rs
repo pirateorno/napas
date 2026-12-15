@@ -91,6 +91,12 @@ pub enum Request {
     SendMedia(ChatMessage, MediaDraft),
     #[cfg(feature = "telegram")]
     FullPhoto(u64, EntityId, EntityId, Option<i64>),
+    /// Download and decode a voice note: channel, message.
+    #[cfg(feature = "telegram")]
+    Voice(EntityId, EntityId),
+    /// Encode and send a recording: local row, mono samples, their sample rate.
+    #[cfg(feature = "telegram")]
+    SendVoice(ChatMessage, Vec<f32>, f64),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -196,6 +202,9 @@ pub enum Response {
     PostPreview(u64, EntityId, Option<i64>, Option<DecodedPostPreview>),
     #[cfg(feature = "telegram")]
     FullPhoto(u64, ChatResult<makepad_widgets::image_cache::ImageBuffer>),
+    /// Decoded voice note samples at 48 kHz.
+    #[cfg(feature = "telegram")]
+    Voice(EntityId, ChatResult<std::sync::Arc<[f32]>>),
     #[cfg(feature = "telegram")]
     StickerPacks(u64, ChatResult<Vec<prism_telegram::StickerPack>>),
     #[cfg(feature = "telegram")]
@@ -395,7 +404,12 @@ fn start_worker(
                 Request::Telegram(_) => continue,
                 #[cfg(not(target_os = "android"))]
                 Request::DownloadFile(..) if active != Service::Telegram => continue,
-                Request::DialogPhoto(..)
+                // Must match the Telegram-only arms that the local session treats as
+                // unreachable: a request raced by a service switch is dropped, not a panic.
+                Request::EditText(..)
+                | Request::Voice(..)
+                | Request::SendVoice(..)
+                | Request::DialogPhoto(..)
                 | Request::Translate(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
@@ -484,6 +498,8 @@ fn start_worker(
                 Request::Select(_)
                 | Request::Telegram(_)
                 | Request::EditText(..)
+                | Request::Voice(..)
+                | Request::SendVoice(..)
                 | Request::DialogPhoto(..)
                 | Request::Translate(..)
                 | Request::ReplyOriginal(..)
@@ -712,5 +728,35 @@ mod tests {
         assert!(local.media().get(1).unwrap().is_none());
         assert!(remote.media().get(1).unwrap().is_none());
         assert_eq!(fs::read(session_path).unwrap(), b"session data");
+    }
+
+    #[cfg(feature = "telegram")]
+    #[test]
+    fn telegram_request_raced_by_a_service_switch_keeps_the_worker_alive() {
+        let directory = tempfile::tempdir().unwrap();
+        let incoming = makepad_widgets::ToUIReceiver::<Response>::default();
+        let (requests, worker) =
+            start_worker(incoming.sender(), directory.path().into(), [true, false]);
+        let channel = seed().channels[0].id.clone();
+        requests
+            .send(Request::EditText(channel.clone(), channel))
+            .unwrap();
+        requests
+            .send(Request::Search(7, "Prism".into(), None))
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "worker stopped answering"
+            );
+            match incoming.try_recv() {
+                Ok(Response::Search(7, _)) => break,
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+        drop(requests);
+        worker.join().expect("chat worker panicked");
     }
 }

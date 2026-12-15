@@ -20,8 +20,9 @@ use std::{io, path::PathBuf, sync::Arc};
 use grammers_client::{InvocationError, SignInError};
 
 pub use client::{
-    DialogFolder, FolderEdit, LinkPreview, MAX_PHOTO_BYTES, MediaSource, PackSticker, PostPreview,
-    StickerPack, TelegramClient, TelegramDialogs, TelegramEvent, TelegramMessage,
+    DialogFolder, FolderEdit, LinkPreview, MAX_PHOTO_BYTES, MAX_VOICE_BYTES, MediaSource,
+    PackSticker, PostPreview, StickerPack, TelegramClient, TelegramDialogs, TelegramEvent,
+    TelegramMessage, VoiceNote,
 };
 pub use config::TelegramConfig;
 pub use dialog_state::{DialogChange, DialogState, UserPresence};

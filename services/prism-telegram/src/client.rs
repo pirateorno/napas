@@ -41,6 +41,8 @@ pub use folders::FolderEdit;
 mod albums;
 mod stickers;
 pub use stickers::{PackSticker, StickerPack};
+mod voice;
+pub use voice::{MAX_VOICE_BYTES, VoiceNote};
 
 const EVENT_CAPACITY: usize = 256;
 pub const MAX_PHOTO_BYTES: usize = 16 * 1024 * 1024;

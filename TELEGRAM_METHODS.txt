@@ -57,7 +57,7 @@ grammers_client::Client (50 собственных публичных метод
     [x] Client::pin_message
     [x] Client::search_all_messages
     [x] Client::search_messages
-    [ ] Client::send_album
+    [x] Client::send_album
     [x] Client::send_message
     [x] Client::send_reactions
     [x] Client::unpin_all_messages
@@ -708,9 +708,9 @@ tl::functions::messages (269)
     [ ] SendEncryptedFile
     [ ] SendEncryptedService
     [ ] SendInlineBotResult
-    [ ] SendMedia
+    [x] SendMedia
     [ ] SendMessage
-    [ ] SendMultiMedia
+    [x] SendMultiMedia
     [ ] SendPaidReaction
     [ ] SendQuickReplyMessages
     [ ] SendReaction

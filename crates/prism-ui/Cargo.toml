@@ -10,7 +10,8 @@ default = ["fixture-preview", "telegram"]
 fixture-preview = []
 telegram = [
     "dep:prism-telegram", "dep:image", "dep:flate2", "dep:rasterlottie",
-    "dep:rusty_vp9", "dep:webm-iterable", "dep:arboard", "dep:rfd", "tokio/rt", "tokio/time",
+    "dep:rusty_vp9", "dep:webm-iterable", "dep:arboard", "dep:rfd", "dep:makepad-opus",
+    "dep:makepad-audio-decode", "tokio/rt", "tokio/time",
 ]
 # Native sign-in screen. Links BoringSSL through the Discord transport.
 discord-login = ["prism-discord/transport", "tokio/rt", "tokio/time", "tokio/net"]
@@ -23,6 +24,8 @@ rasterlottie = { version = "0.3", default-features = false, optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"], optional = true }
 makepad-widgets.workspace = true
+makepad-opus = { workspace = true, optional = true }
+makepad-audio-decode = { workspace = true, optional = true }
 prism-core.workspace = true
 prism-discord = { path = "../../services/prism-discord", default-features = false }
 prism-telegram = { path = "../../services/prism-telegram", optional = true }

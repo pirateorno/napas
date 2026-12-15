@@ -1,0 +1,852 @@
+//! Applies worker responses to the chat state and keeps the scroll position stable.
+
+use super::*;
+
+impl App {
+    pub(crate) fn drain_chat_responses(&mut self, cx: &mut Cx) {
+        let start = Instant::now();
+        self.chat.deferred_refresh = Some(false);
+        #[cfg(all(feature = "telegram", not(target_os = "android")))]
+        if let Ok((revision, result)) = self.chat.desktop_results.try_recv() {
+            self.finish_desktop_job(cx, revision, result);
+        }
+        for index in 0..MAX_CHAT_RESPONSES_PER_SIGNAL {
+            let Ok(response) = self.chat.incoming.try_recv() else {
+                break;
+            };
+            match response {
+                #[cfg(feature = "telegram")]
+                Response::Telegram(response)
+                    if self.chat.is_telegram() && self.chat.enabled(Service::Telegram) =>
+                {
+                    self.chat_response(cx, *response);
+                }
+                #[cfg(feature = "telegram")]
+                Response::Telegram(_) => {}
+                response @ (Response::Cache(_) | Response::ModuleStatus(_)) => {
+                    self.chat_response(cx, response);
+                }
+                response if !self.chat.is_telegram() && self.chat.enabled(Service::Discord) => {
+                    self.chat_response(cx, response);
+                }
+                _ => {}
+            }
+            if index + 1 == MAX_CHAT_RESPONSES_PER_SIGNAL || start.elapsed() >= CHAT_SIGNAL_BUDGET {
+                SignalToUI::set_ui_signal();
+                break;
+            }
+        }
+        if self.chat.deferred_refresh.take() == Some(true) {
+            self.refresh_chat(cx);
+        }
+    }
+
+    pub(crate) fn chat_response(&mut self, cx: &mut Cx, response: Response) {
+        match response {
+            Response::Cache(result) => {
+                self.chat.cache_pending = false;
+                self.ui.button(cx, ids!(clear_cache)).set_enabled(cx, true);
+                let text = match result {
+                    Ok(bytes) if bytes < 1024 => format!("{bytes} Б"),
+                    Ok(bytes) if bytes < 1024 * 1024 => format!("{:.1} КиБ", bytes as f64 / 1024.0),
+                    Ok(bytes) => format!("{:.1} МиБ", bytes as f64 / (1024.0 * 1024.0)),
+                    Err(error) => format!("Кэш недоступен · {error}"),
+                };
+                self.ui.label(cx, ids!(cache_size)).set_text(cx, &text);
+            }
+            Response::ModuleStatus(text) => {
+                self.ui.label(cx, ids!(home_status)).set_text(cx, &text)
+            }
+            #[cfg(feature = "telegram")]
+            Response::DialogFilters(folders, bots) => {
+                self.chat.folders = folders;
+                self.chat.bots = bots;
+                if !self
+                    .chat
+                    .rail_folders()
+                    .iter()
+                    .any(|(folder, _)| *folder == self.chat.folder)
+                {
+                    self.chat.folder = TelegramFolder::All;
+                }
+                self.chat.rebuild_navigation();
+                self.refresh_chat(cx);
+            }
+            #[cfg(feature = "telegram")]
+            Response::TelegramDialogStates(dialogs, presence) => {
+                let changed = |id: &EntityId| {
+                    dialogs.get(id).and_then(|state| state.photo_id)
+                        != self
+                            .chat
+                            .telegram_dialogs
+                            .get(id)
+                            .and_then(|state| state.photo_id)
+                };
+                self.chat.photos.retain(|id, _| !changed(id));
+                self.chat.loaded_photos.retain(|id| !changed(id));
+                if self.chat.pending_photos.iter().any(changed) {
+                    self.chat.photo_generation += 1;
+                    self.chat.pending_photos.clear();
+                    self.chat.pending_previews.clear();
+                }
+                self.chat.telegram_dialogs = dialogs;
+                self.chat.presence = presence;
+                self.chat.rebuild_navigation();
+            }
+            #[cfg(feature = "telegram")]
+            Response::TelegramDialogChanged(channel, dialog) => {
+                let previous = self.chat.dialog_state(&channel);
+                self.chat.telegram_dialogs.insert(channel.clone(), dialog);
+                if previous.folder_id != dialog.folder_id {
+                    self.chat.rebuild_navigation();
+                } else if previous.mute_until == dialog.mute_until
+                    && previous.read_outbox_max_id == dialog.read_outbox_max_id
+                    && self.chat.channel.as_ref() != Some(&channel)
+                {
+                    return;
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::TelegramPresence(user, presence) => {
+                let current = self.chat.channel.as_ref() == Some(&user);
+                let previous = self.chat.presence.insert(user, presence);
+                if !current || previous == Some(presence) {
+                    return;
+                }
+            }
+            Response::Ready(state) => {
+                self.stop_typing(cx);
+                self.cancel_compose(cx);
+                self.clear_search(cx);
+                self.chat.channel = None;
+                #[cfg(feature = "telegram")]
+                {
+                    self.chat.pinned = None;
+                    self.chat.attachment_drafts.clear();
+                    self.chat.pending_media.clear();
+                    self.chat.scheduled.clear();
+                }
+                self.chat.guild = None;
+                self.chat.anchor = None;
+                self.chat.rows.clear();
+                self.clear_message_pointer(cx);
+                self.chat.pending.clear();
+                #[cfg(feature = "telegram")]
+                self.chat.pending_reactions.clear();
+                self.chat.saving.clear();
+                self.chat.formatted.clear();
+                self.chat.revealed.clear();
+                self.chat.drafts.clear();
+                self.chat.page_revision += 1;
+                self.ui.text_input(cx, ids!(draft)).set_text(cx, "");
+                self.chat.snapshot = *state;
+                self.chat.media_reveals.clear();
+                self.chat.post_previews.clear();
+                #[cfg(feature = "telegram")]
+                self.chat.reset_originals();
+                #[cfg(feature = "telegram")]
+                {
+                    self.chat.photo_generation += 1;
+                    self.chat.older_history = OlderHistory::default();
+                    self.chat.pending_photos.clear();
+                    self.chat.photos.clear();
+                    self.chat.loaded_photos.clear();
+                    self.chat.pending_previews.clear();
+                    self.chat.preview_order.clear();
+                }
+                #[cfg(feature = "telegram")]
+                if self.chat.is_telegram() {
+                    self.chat.tab = Tab::All;
+                    self.chat.folder = TelegramFolder::All;
+                    self.chat.folders.clear();
+                    self.chat.bots.clear();
+                    self.chat.telegram_dialogs.clear();
+                    self.chat.presence.clear();
+                    self.chat.telegram_name = self
+                        .chat
+                        .snapshot
+                        .users
+                        .first()
+                        .map(|user| user.display_name.clone());
+                    if !self.chat.snapshot.users.is_empty() {
+                        self.show_telegram(cx, false);
+                        self.status(cx, "");
+                    }
+                }
+                self.chat.rebuild_navigation();
+                let initial =
+                    if self.chat.is_telegram() && !self.chat.snapshot.recent_messages.is_empty() {
+                        self.chat.nav.first().and_then(|entry| match &entry.target {
+                            Destination::Channel(id) => Some(id.clone()),
+                            _ => None,
+                        })
+                    } else {
+                        self.chat
+                            .snapshot
+                            .channels
+                            .iter()
+                            .find(|channel| channel.kind == ChannelKind::Direct)
+                            .or_else(|| self.chat.snapshot.channels.first())
+                            .map(|channel| channel.id.clone())
+                    };
+                if let Some(initial) = initial {
+                    self.open_chat(cx, initial, None);
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::DialogRemoved(id) => {
+                self.chat.snapshot.channels.retain(|item| item.id != id);
+                self.chat
+                    .snapshot
+                    .read_states
+                    .retain(|read| read.channel != id);
+                self.chat
+                    .snapshot
+                    .recent_messages
+                    .retain(|item| item.channel != id);
+                self.chat.telegram_dialogs.remove(&id);
+                self.chat.hits.retain(|hit| hit.channel != id);
+                if self.chat.channel.as_ref() == Some(&id) {
+                    self.close_stickers(cx);
+                    self.chat.pinned = None;
+                    self.chat.reset_originals();
+                    self.switch_tab(cx, Tab::All);
+                }
+                self.chat.drafts.remove(&id);
+                self.chat.rebuild_navigation();
+            }
+            #[cfg(feature = "telegram")]
+            Response::Dialogs(state) => {
+                self.chat.snapshot = *state;
+                self.chat.rebuild_navigation();
+                if !self.chat.snapshot.users.is_empty() {
+                    self.show_telegram(cx, false);
+                }
+                if self.chat.channel.is_none()
+                    && let Some(entry) = self.chat.nav.first()
+                    && let Destination::Channel(channel) = &entry.target
+                {
+                    self.open_chat(cx, channel.clone(), None);
+                }
+            }
+            Response::Opened(revision, anchor, result) => match result {
+                _ if revision != self.chat.page_revision => return,
+                Ok((mut rows, read)) => {
+                    let first_page = self.chat.opened_revision != Some(revision);
+                    self.chat.opened_revision = Some(revision);
+                    let entries = &mut self.chat.snapshot.read_states;
+                    if let Some(existing) = entries
+                        .iter_mut()
+                        .find(|existing| existing.channel == read.channel)
+                    {
+                        *existing = read;
+                    } else {
+                        entries.push(read);
+                    }
+                    self.chat.rebuild_navigation();
+                    rows.extend(
+                        self.chat
+                            .pending
+                            .values()
+                            .filter(|row| {
+                                Some(&row.message.channel) == self.chat.channel.as_ref()
+                                    && !rows
+                                        .iter()
+                                        .any(|existing| existing.message.id == row.message.id)
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    );
+                    if self.chat.query.is_empty() {
+                        self.position_opened_page(cx, &rows, anchor.as_ref(), first_page);
+                        self.status(cx, "");
+                    }
+                    self.chat.replace_page(rows);
+                }
+                Err(error) if self.chat.query.is_empty() => self.status(cx, &error.to_string()),
+                Err(_) => {}
+            },
+            #[cfg(feature = "telegram")]
+            Response::HistorySynced(revision) if revision == self.chat.page_revision => {
+                self.chat.older_history.synced = true;
+                if self.chat.older_history.near_start {
+                    let list = self.ui.portal_list(cx, ids!(chat));
+                    self.maybe_load_older_history(cx, &list);
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::OlderHistory(revision, before, result)
+                if revision == self.chat.page_revision
+                    && self.chat.older_history.pending.as_ref() == Some(&before) =>
+            {
+                self.chat.older_history.pending = None;
+                match result {
+                    Ok((rows, has_more)) => self.prepend_history(cx, rows, has_more),
+                    Err(error) if self.chat.query.is_empty() => self.status(cx, &error.to_string()),
+                    Err(_) => {}
+                }
+            }
+            Response::Search(revision, result) if revision == self.chat.query_revision => {
+                match result {
+                    Ok(hits) => {
+                        self.status(
+                            cx,
+                            if hits.is_empty() {
+                                "Ничего не найдено"
+                            } else {
+                                ""
+                            },
+                        );
+                        self.chat.hits = hits;
+                        let list = self.ui.portal_list(cx, ids!(chat));
+                        list.set_tail_range(false);
+                        list.set_first_id_and_scroll(0, 0.0);
+                    }
+                    Err(error) => self.status(cx, &error.to_string()),
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::Translation(revision, result)
+                if revision == self.chat.edit_history_revision =>
+            {
+                self.ui.label(cx, ids!(edit_history_body)).set_text(
+                    cx,
+                    result
+                        .as_deref()
+                        .unwrap_or("Перевод недоступен. Попробуйте позже."),
+                );
+            }
+            Response::MessageEdits(revision, result)
+                if revision == self.chat.edit_history_revision =>
+            {
+                let text = match result {
+                    Ok(edits) if edits.is_empty() => "Предыдущих версий нет".into(),
+                    Ok(edits) => edits
+                        .into_iter()
+                        .rev()
+                        .map(|(time, body)| {
+                            let time = local_time(time).map_or_else(String::new, |date| {
+                                date.format("%d.%m.%Y %H:%M:%S").to_string()
+                            });
+                            let body = if body.is_empty() {
+                                "(пустой текст)"
+                            } else {
+                                &body
+                            };
+                            format!("{time}\n{body}")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n"),
+                    Err(error) => error.to_string(),
+                };
+                self.ui
+                    .label(cx, ids!(edit_history_body))
+                    .set_text(cx, &text);
+            }
+            #[cfg(feature = "telegram")]
+            Response::Pinned(revision, channel, row)
+                if revision == self.chat.page_revision
+                    && self.chat.channel.as_ref() == Some(&channel) =>
+            {
+                if self.chat.pinned.as_ref().map(|row| &row.message.id)
+                    != row.as_ref().map(|row| &row.message.id)
+                {
+                    self.dismiss_message_menu(cx);
+                }
+                self.chat.confirm_unpin_all = false;
+                self.chat.pinned = row;
+            }
+            #[cfg(feature = "telegram")]
+            Response::ReactionsChanged(channel, id, reactions) => {
+                self.show_reactions(&channel, &id, reactions);
+            }
+            #[cfg(feature = "telegram")]
+            Response::ReactionToggled(channel, id, result) => {
+                self.chat.pending_reactions.remove(&id);
+                match result {
+                    Ok(reactions) => self.show_reactions(&channel, &id, reactions),
+                    Err(error) => self.status(cx, &format!("Не удалось изменить реакцию: {error}")),
+                }
+            }
+            Response::Saved(id, channel, result) => {
+                #[cfg(feature = "telegram")]
+                if let Some(pending) = self.chat.scheduled.remove(&id) {
+                    match result {
+                        Ok(_) => self.schedule_complete(cx, pending),
+                        Err(error) => {
+                            self.status(cx, &format!("Не удалось запланировать отправку. {error}"))
+                        }
+                    }
+                    self.refresh_chat(cx);
+                    return;
+                }
+                #[cfg(feature = "telegram")]
+                if let Some(attachment) = self.chat.pending_media.remove(&id)
+                    && result.is_err()
+                {
+                    self.chat
+                        .attachment_drafts
+                        .entry(channel.clone())
+                        .or_insert(attachment);
+                    if self.chat.channel.as_ref() != Some(&channel)
+                        && let Some(row) = self.chat.pending.get(&id)
+                    {
+                        self.chat
+                            .drafts
+                            .entry(channel.clone())
+                            .or_insert_with(|| row.message.body.clone());
+                    }
+                }
+                #[cfg(feature = "telegram")]
+                if let Ok(row) = &result {
+                    let available = row.as_ref().filter(|row| row.deleted_at_ms.is_none());
+                    if self.chat.pinned.as_ref().is_some_and(|pinned| {
+                        pinned.message.id == id && pinned.message.channel == channel
+                    }) {
+                        self.chat.pinned = available.cloned();
+                    }
+                    if available.is_none()
+                        && self
+                            .chat
+                            .forward_picker
+                            .as_ref()
+                            .is_some_and(|picker| picker.message == id && picker.source == channel)
+                    {
+                        self.close_forward_picker(cx);
+                    }
+                }
+                let pending = self.chat.pending.remove(&id);
+                self.chat.saving.remove(&id);
+                if let Ok(row) = &result {
+                    let telegram = self.chat.is_telegram();
+                    let recent = &mut self.chat.snapshot.recent_messages;
+                    recent.retain(|message| {
+                        message.id != id
+                            && row.as_ref().is_none_or(|row| message.id != row.message.id)
+                    });
+                    if let Some(row) = row {
+                        if !telegram {
+                            recent.push(row.message.clone());
+                            recent.sort_by_key(|message| message.sent_at_unix_ms);
+                            recent.drain(..recent.len().saturating_sub(100));
+                        } else if !recent.iter().any(|message| {
+                            message.channel == channel
+                                && message.sent_at_unix_ms > row.message.sent_at_unix_ms
+                        }) {
+                            recent.retain(|message| message.channel != channel);
+                            recent.push(row.message.clone());
+                        }
+                    }
+                    self.chat.rebuild_navigation();
+                }
+                if self.chat.channel.as_ref() == Some(&channel) {
+                    self.chat.formatted.remove(&id);
+                    self.chat.revealed.remove(&id);
+                    match result {
+                        Ok(row) => {
+                            if row.as_ref().is_some_and(|row| row.deleted_at_ms.is_some()) {
+                                #[cfg(feature = "telegram")]
+                                if self.chat.edit_loading.as_ref() == Some(&id) {
+                                    self.chat.edit_loading = None;
+                                }
+                                if matches!(&self.chat.compose, Some(Compose::Edit(target) | Compose::Reply(target)) if *target == id)
+                                {
+                                    self.cancel_compose(cx);
+                                }
+                                if self
+                                    .chat
+                                    .message_menu
+                                    .as_ref()
+                                    .is_some_and(|menu| menu.message == id)
+                                {
+                                    self.dismiss_message_menu(cx);
+                                }
+                            }
+                            if let Some(updated) = &row
+                                && matches!(&self.chat.compose, Some(Compose::Edit(target)) if *target == id)
+                                && self.edit_body_matches(cx, &updated.message.body)
+                            {
+                                self.cancel_compose(cx);
+                            }
+                            if let Some(row) = &row
+                                && row.message.id != id
+                            {
+                                self.chat.formatted.remove(&row.message.id);
+                                self.chat.revealed.remove(&row.message.id);
+                                self.chat
+                                    .rows
+                                    .retain(|existing| existing.message.id != row.message.id);
+                            }
+                            if let Some(index) = self
+                                .chat
+                                .rows
+                                .iter()
+                                .position(|existing| existing.message.id == id)
+                            {
+                                if let Some(row) = &row {
+                                    self.chat.rows[index] = row.clone();
+                                } else {
+                                    self.chat.rows.remove(index);
+                                }
+                            } else if let Some(row) = &row
+                                && (!self.chat.is_telegram()
+                                    || self.chat.anchor.is_none()
+                                    || pending.is_some())
+                            {
+                                self.chat.rows.push(row.clone());
+                            }
+                            self.chat
+                                .rows
+                                .sort_by_key(|row| row.message.sent_at_unix_ms);
+                            for reply in self
+                                .chat
+                                .rows
+                                .iter_mut()
+                                .filter(|reply| reply.reply_to.as_ref() == Some(&id))
+                            {
+                                reply.reply_preview =
+                                    row.as_ref().map(|row| preview(&row.message.body));
+                            }
+                            if row.is_none() {
+                                self.chat.hits.retain(|hit| hit.id != id);
+                            }
+                            self.status(cx, "");
+                        }
+                        Err(error) => {
+                            if let Some(pending) = pending {
+                                self.chat.rows.retain(|row| row.message.id != id);
+                                let draft = self.ui.text_input(cx, ids!(draft));
+                                if draft.text().is_empty() && sticker_id(&pending.message).is_none()
+                                {
+                                    draft.set_text(cx, &pending.message.body);
+                                }
+                            }
+                            self.status(cx, &error.to_string());
+                        }
+                    }
+                } else if let Err(error) = result {
+                    self.status(cx, &error.to_string());
+                }
+                if !self.chat.query.is_empty() {
+                    self.search(cx, self.chat.query.clone());
+                }
+            }
+            Response::Typing(channel, user, active)
+                if self.chat.channel.as_ref() == Some(&channel) && !self.chat.owned(&user) =>
+            {
+                if active || self.chat.peer_typing.as_ref() == Some(&user) {
+                    cx.stop_timer(self.chat.peer_timer);
+                    self.chat.peer_typing = active.then_some(user);
+                    self.chat.peer_timer = if active {
+                        cx.start_timeout(if self.chat.is_telegram() { 6.0 } else { 8.0 })
+                    } else {
+                        Timer::default()
+                    };
+                }
+            }
+            Response::Status(status) => self.status(cx, &status),
+            #[cfg(any(feature = "discord-login", feature = "telegram"))]
+            Response::Users(users) => {
+                for user in users {
+                    if let Some(existing) = self
+                        .chat
+                        .snapshot
+                        .users
+                        .iter_mut()
+                        .find(|item| item.id == user.id)
+                    {
+                        *existing = user;
+                    } else {
+                        self.chat.snapshot.users.push(user);
+                    }
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::TelegramLogin(update) => self.telegram_login(cx, update),
+            #[cfg(feature = "telegram")]
+            Response::EditText(id, channel, result) => {
+                if self.chat.channel.as_ref() == Some(&channel)
+                    && self.chat.edit_loading.as_ref() == Some(&id)
+                {
+                    self.chat.edit_loading = None;
+                    match result {
+                        Ok(text) => {
+                            self.begin_edit(cx, id, &text);
+                            self.status(cx, "");
+                        }
+                        Err(error) => self.status(cx, &error.to_string()),
+                    }
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::Read(read) => {
+                let entries = &mut self.chat.snapshot.read_states;
+                if let Some(existing) = entries
+                    .iter_mut()
+                    .find(|entry| entry.channel == read.channel)
+                {
+                    *existing = read;
+                } else {
+                    entries.push(read);
+                }
+                self.chat.rebuild_navigation();
+            }
+            #[cfg(feature = "telegram")]
+            Response::DialogPreview(channel, message) => {
+                let recent = &mut self.chat.snapshot.recent_messages;
+                recent.retain(|last| last.channel != channel);
+                recent.extend(message);
+                self.chat.rebuild_navigation();
+            }
+            #[cfg(feature = "telegram")]
+            reply @ (Response::StickerPacks(..)
+            | Response::PackStickers(..)
+            | Response::PackPreview(..)) => {
+                self.sticker_response(cx, reply);
+                return;
+            }
+            #[cfg(feature = "telegram")]
+            Response::TelegramMediaReset => {
+                self.chat.photo_generation += 1;
+                self.chat.pending_photos.clear();
+                self.chat.pending_previews.clear();
+                self.chat.photos.retain(|_, photo| photo.is_some());
+                self.chat
+                    .loaded_photos
+                    .retain(|id| self.chat.photos.contains_key(id));
+                self.chat
+                    .post_previews
+                    .retain(|_, preview| preview.is_some());
+                self.chat
+                    .preview_order
+                    .retain(|id| self.chat.post_previews.contains_key(id));
+            }
+            #[cfg(feature = "telegram")]
+            Response::ReplyOriginal(rev, id, original) if rev == self.chat.page_revision => {
+                if self.chat.pending_originals.remove(&id) {
+                    let original = original.filter(|message| {
+                        message.id == id && Some(&message.channel) == self.chat.channel.as_ref()
+                    });
+                    cache_preview(
+                        &mut self.chat.originals,
+                        &mut self.chat.original_order,
+                        128,
+                        id,
+                        original,
+                    );
+                    self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::PostPreview(generation, id, revealed, preview)
+                if generation == self.chat.photo_generation =>
+            {
+                self.chat.pending_previews.remove(&id);
+                if revealed != self.chat.media_reveals.get(&id).copied() {
+                    self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+                    return;
+                }
+                // PortalList owns tail tracking during row height changes. A late
+                // thumbnail must never override a wheel gesture or an active fling.
+                let preview = preview.map(|preview| PostPreview {
+                    photo: preview
+                        .image
+                        .filter(|image| image.width > 0 && image.height > 0)
+                        .map(|image| PostPhoto {
+                            aspect: media_aspect(
+                                (image.width, image.height),
+                                image
+                                    .animation
+                                    .as_ref()
+                                    .map(|frame| (frame.width, frame.height)),
+                            ),
+                            texture: image.into_new_texture(cx),
+                        }),
+                    link: preview.link.map(|link| PostLink {
+                        url: link.url,
+                        site: link.site,
+                        title: link.title,
+                        description: link.description,
+                    }),
+                });
+                cache_preview(
+                    &mut self.chat.post_previews,
+                    &mut self.chat.preview_order,
+                    48,
+                    id,
+                    preview,
+                );
+                self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+                return;
+            }
+            #[cfg(feature = "telegram")]
+            Response::Voice(id, result) => {
+                self.voice_loaded(cx, id, result.map_err(|error| error.to_string()));
+            }
+            #[cfg(feature = "telegram")]
+            Response::FullPhoto(revision, result)
+                if revision == self.chat.lightbox_revision && self.chat.lightbox.is_some() =>
+            {
+                match result {
+                    Ok(buffer) => {
+                        let texture = buffer.into_new_texture(cx);
+                        self.ui
+                            .image(cx, ids!(lightbox_image))
+                            .set_texture(cx, Some(texture));
+                        self.lightbox_status(cx, "");
+                    }
+                    Err(error) => self
+                        .lightbox_status(cx, &format!("Фото в полном размере недоступно: {error}")),
+                }
+            }
+            #[cfg(all(feature = "telegram", not(target_os = "android")))]
+            Response::FileSaved(id, result) => {
+                let status = match result {
+                    Ok(path) => format!("Файл сохранён: {}", path.display()),
+                    Err(error) => format!("Не удалось сохранить файл: {error}"),
+                };
+                self.status(cx, &status);
+                if self
+                    .chat
+                    .lightbox
+                    .as_ref()
+                    .is_some_and(|photo| photo.message == id)
+                {
+                    self.lightbox_status(cx, &status);
+                }
+            }
+            #[cfg(feature = "telegram")]
+            Response::DialogPhoto(generation, channel, image)
+                if generation == self.chat.photo_generation =>
+            {
+                self.chat.pending_photos.remove(&channel);
+                let photo = image.map(|image| image.into_new_texture(cx));
+                cache_preview(
+                    &mut self.chat.photos,
+                    &mut self.chat.loaded_photos,
+                    128,
+                    channel,
+                    photo,
+                );
+            }
+            _ => return,
+        }
+        self.refresh_chat(cx);
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(crate) fn maybe_load_older_history(&mut self, cx: &mut Cx, list: &PortalListRef) {
+        // Preload about one viewport before reaching the first loaded row.
+        // Scroll actions can arrive before PortalList updates first_id during draw.
+        self.chat.older_history.near_start = near_history_start(list);
+        if !self.chat.older_history.synced
+            || !self.chat.older_history.near_start
+            || !self.chat.is_telegram()
+            || !self.ui.view(cx, ids!(chat_root)).visible()
+            || !self.chat.query.is_empty()
+            || !self.chat.older_history.has_more
+            || self.chat.older_history.pending.is_some()
+        {
+            return;
+        }
+        let (Some(channel), Some(first)) = (&self.chat.channel, self.chat.rows.first()) else {
+            return;
+        };
+        let before = first.message.id.clone();
+        if !self.chat.pending.contains_key(&before)
+            && self.chat.send(Request::OlderHistory(
+                self.chat.page_revision,
+                channel.clone(),
+                before.clone(),
+            ))
+        {
+            self.chat.older_history.pending = Some(before);
+            self.status(cx, "");
+        }
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(crate) fn prepend_history(
+        &mut self,
+        cx: &mut Cx,
+        mut older: Vec<ChatMessage>,
+        has_more: bool,
+    ) {
+        {
+            let mut known: HashSet<_> = self
+                .chat
+                .rows
+                .iter()
+                .map(|row| row.message.id.clone())
+                .collect();
+            older.retain(|row| known.insert(row.message.id.clone()));
+        }
+        self.chat.older_history.has_more = has_more && !older.is_empty();
+        let added = older.len();
+        if added == 0 {
+            return;
+        }
+        let list = self.ui.portal_list(cx, ids!(chat));
+        if self.chat.query.is_empty() && !self.chat.rows.is_empty() {
+            let first = list.first_id().min(self.chat.rows.len() - 1);
+            let mut offset = list.scroll_position();
+            if first == 0 {
+                // The old first row loses its header spacer. It can also lose its
+                // date divider and author when the boundary joins a message group.
+                offset += self.chat.chat_insets.top;
+                let row = &self.chat.rows[0].message;
+                let previous = &older[added - 1].message;
+                let date = local_time(row.sent_at_unix_ms).map(|time| time.date_naive());
+                if date.is_some()
+                    && date == local_time(previous.sent_at_unix_ms).map(|time| time.date_naive())
+                    && let Some((_, item)) = list.get_item(0)
+                {
+                    offset += drawn_height(cx, item.view(cx, ids!(date_line)).area());
+                    if grouped_rows(&older[added - 1], &self.chat.rows[0]) {
+                        offset += 3.0 + drawn_height(cx, item.view(cx, ids!(author_header)).area());
+                    }
+                }
+            }
+            list.set_tail_range(false);
+            list.set_first_id_and_scroll_in_place(first + added, offset);
+            self.chat.older_history.near_start = false;
+        }
+        older.append(&mut self.chat.rows);
+        self.chat.rows = older;
+        list.redraw(cx);
+    }
+
+    pub(crate) fn position_opened_page(
+        &self,
+        cx: &mut Cx,
+        rows: &[ChatMessage],
+        anchor: Option<&EntityId>,
+        first_page: bool,
+    ) {
+        let list = self.ui.portal_list(cx, ids!(chat));
+        let index =
+            |rows: &[ChatMessage], id: &EntityId| rows.iter().position(|row| &row.message.id == id);
+        let anchor_index = anchor.and_then(|id| index(rows, id));
+        let found_anchor =
+            anchor_index.is_some() && anchor.and_then(|id| index(&self.chat.rows, id)).is_none();
+        if first_page || found_anchor {
+            list.set_tail_range(anchor_index.is_none());
+            list.set_first_id_and_scroll(
+                anchor_index.unwrap_or_else(|| rows.len().saturating_sub(1)),
+                self.chat.chat_insets.anchor_offset(anchor_index),
+            );
+        } else if anchor.is_none() && list.is_at_end() {
+            if self.chat.rows.last().map(|row| &row.message.id)
+                != rows.last().map(|row| &row.message.id)
+            {
+                list.set_tail_range(true);
+                list.set_first_id_and_scroll(rows.len().saturating_sub(1), 0.0);
+            }
+        } else if let Some(first) = self.chat.rows.get(list.first_id())
+            && let Some(first_index) = index(rows, &first.message.id)
+        {
+            list.set_first_id_and_scroll_in_place(first_index, list.scroll_position());
+        }
+        list.redraw(cx);
+    }
+}

@@ -1,0 +1,1033 @@
+//! Drawing of the chat PortalLists: dialog list, folder rail and message rows.
+
+use super::*;
+
+impl App {
+    pub(crate) fn draw_chat(&mut self, cx: &mut Cx2d) {
+        #[cfg(feature = "telegram")]
+        {
+            let profile = self.ui.widget(cx, ids!(profile_avatar));
+            let account = self
+                .chat
+                .snapshot
+                .users
+                .first()
+                .filter(|_| self.chat.is_telegram())
+                .map(|u| u.id.clone());
+            let photo = account.and_then(|id| self.chat.avatar_photo(&id));
+            set_visibility(cx, profile.clone(), photo.is_some());
+            bind_avatar_photo(cx, &profile, photo);
+            let header = self.ui.widget(cx, ids!(channel_icon));
+            let peer = self.chat.channel.clone();
+            let photo = peer
+                .filter(|_| header.visible())
+                .and_then(|peer| self.chat.avatar_photo(&peer));
+            bind_avatar_photo(cx, &header, photo);
+        }
+        let mut scope = Scope::empty();
+        let chat = self.ui.portal_list(cx, ids!(chat));
+        let navigation = self.ui.portal_list(cx, ids!(nav_list));
+        #[cfg(feature = "telegram")]
+        let forward_dialogs = self.ui.portal_list(cx, ids!(forward_dialogs));
+        #[cfg(feature = "telegram")]
+        let folders = self.ui.portal_list(cx, ids!(folder_list));
+        #[cfg(feature = "telegram")]
+        let emoji_grid = self.ui.portal_list(cx, ids!(emoji_grid));
+        let count = if !self.chat.query.is_empty() {
+            self.chat.hits.len()
+        } else if self.chat.tab == Tab::Friends {
+            self.chat
+                .snapshot
+                .relationships
+                .iter()
+                .filter(|user| user.kind == RelationshipKind::Friend)
+                .count()
+        } else {
+            self.chat.rows.len()
+        };
+        if chat.first_id() > 0 && chat.first_id() >= count {
+            chat.set_first_id_and_scroll(count.saturating_sub(1), 0.0);
+        }
+        #[cfg(feature = "telegram")]
+        let tiles = self.ui.portal_list(cx, ids!(sticker_tiles));
+        #[cfg(feature = "telegram")]
+        let mut load_more_stickers = false;
+        while let Some(next) = self.ui.draw(cx, &mut scope).step() {
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = folders.borrow_mut_if_eq(&next) {
+                let entries = self.chat.rail_folders();
+                let badges = self.chat.folder_badges(&entries, unix_millis() / 1000);
+                list.set_item_range(cx, 0, entries.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    let Some(&(folder, title)) = entries.get(index) else {
+                        continue;
+                    };
+                    let item = list.item(cx, index, id!(RailFolder));
+                    let pick = item.widget(cx, ids!(folder_pick));
+                    pick.set_action_data(folder);
+                    let target = item.button(cx, ids!(folder_pick));
+                    set_selected(cx, target, self.chat.folder == folder, Animate::No);
+                    let glyph = match folder {
+                        TelegramFolder::All | TelegramFolder::Direct => 1.0,
+                        TelegramFolder::Archive => 2.0,
+                        _ => 0.0,
+                    };
+                    let accent = if self.chat.folder == folder {
+                        vec4(0.36, 0.73, 1.0, 1.0)
+                    } else {
+                        vec4(0.50, 0.59, 0.68, 1.0)
+                    };
+                    {
+                        let mut target = item.widget(cx, ids!(folder_symbol));
+                        script_apply_eval!(cx,target,{draw_bg +: { glyph: #(glyph), accent: #(accent) }});
+                    }
+                    set_content(cx, pick, &shorten_label(title, 78));
+                    let (unread, muted) = badges[index];
+                    let has_badge = unread != 0;
+                    let color = if muted {
+                        vec4(0.46, 0.55, 0.63, 1.0)
+                    } else {
+                        vec4(0.32, 0.69, 0.98, 1.0)
+                    };
+                    {
+                        let mut target = item.widget(cx, ids!(folder_badge));
+                        script_apply_eval!(cx,target,{draw_bg +: {color: #(color)}});
+                    }
+                    let count = if unread > 999 {
+                        "999+".to_owned()
+                    } else {
+                        unread.to_string()
+                    };
+                    let target = item.widget(cx, ids!(folder_badge));
+                    set_visibility(cx, target, has_badge);
+                    let target = item.widget(cx, ids!(folder_count));
+                    set_content(cx, target, &count);
+                    item.draw_all(cx, &mut scope);
+                }
+            }
+            if let Some(mut list) = navigation.borrow_mut_if_eq(&next) {
+                list.set_item_range(cx, 0, self.chat.nav.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    if let Some(entry) = self.chat.nav.get(index) {
+                        let dialog = matches!(entry.target, Destination::Channel(_));
+                        let item =
+                            list.item(cx, index, if dialog { id!(DialogRow) } else { id!(NavRow) });
+                        let selected = match &entry.target {
+                            Destination::Channel(id) => self.chat.channel.as_ref() == Some(id),
+                            Destination::Guild(id) => self.chat.guild.as_ref() == Some(id),
+                            Destination::Folder(_) => false,
+                        };
+                        item.widget(cx, ids!(nav_pick))
+                            .set_action_data(entry.target.clone());
+                        let target = item.button(cx, ids!(nav_pick));
+                        set_selected(cx, target, selected, Animate::No);
+                        if let Destination::Channel(channel) = &entry.target {
+                            #[cfg(feature = "telegram")]
+                            let receipt = entry
+                                .outgoing_id
+                                .map(|id| id <= self.chat.dialog_state(channel).read_outbox_max_id);
+                            #[cfg(not(feature = "telegram"))]
+                            let receipt: Option<bool> = None;
+                            let target = item.widget(cx, ids!(nav_sent));
+                            set_visibility(cx, target, receipt == Some(false));
+                            let target = item.widget(cx, ids!(nav_read));
+                            set_visibility(cx, target, receipt == Some(true));
+                            let meta = label_width(&entry.counts).saturating_add(16).max(
+                                label_width(&entry.time) + if receipt.is_some() { 20 } else { 0 },
+                            );
+                            let budget =
+                                292_u32.saturating_sub(meta + if entry.pinned { 14 } else { 0 });
+                            let target = item.widget(cx, ids!(nav_pin));
+                            set_visibility(cx, target, entry.pinned);
+                            let initial: String = entry
+                                .label
+                                .trim_start_matches(['#', ' '])
+                                .chars()
+                                .next()
+                                .map_or('?'.into(), |ch| ch.to_uppercase().collect());
+                            // Color emoji ignore the transparent text color of the hit target.
+                            let target = item.widget(cx, ids!(nav_pick));
+                            set_content(cx, target, "");
+                            let target = item.widget(cx, ids!(avatar));
+                            set_content(cx, target, &initial);
+                            let target = item.widget(cx, ids!(nav_title));
+                            set_content(cx, target, &shorten_label(&entry.label, budget));
+                            let target = item.widget(cx, ids!(nav_preview));
+                            set_content(cx, target, &shorten_label(&entry.preview, budget));
+                            let target = item.widget(cx, ids!(nav_time));
+                            set_content(cx, target, &entry.time);
+                            #[cfg(feature = "telegram")]
+                            let muted = self.chat.is_telegram()
+                                && self.chat.dialog_state(channel).muted(unix_millis() / 1000);
+                            #[cfg(not(feature = "telegram"))]
+                            let muted = false;
+                            let count = if muted {
+                                ids!(nav_muted_count)
+                            } else {
+                                ids!(nav_count)
+                            };
+                            let target = item.widget(cx, count);
+                            set_content(cx, target, &entry.counts);
+                            let target = item.widget(cx, ids!(nav_badge));
+                            set_visibility(cx, target, !entry.counts.is_empty() && !muted);
+                            let target = item.widget(cx, ids!(nav_muted_badge));
+                            set_visibility(cx, target, !entry.counts.is_empty() && muted);
+                            #[cfg(feature = "telegram")]
+                            {
+                                let peer = channel.clone();
+                                let photo = self.chat.avatar_photo(&peer);
+                                bind_avatar_photo(cx, &item, photo);
+                            }
+                            #[cfg(not(feature = "telegram"))]
+                            let _ = channel;
+                        } else {
+                            let target = item.widget(cx, ids!(nav_pick));
+                            set_content(cx, target, &shorten_label(&entry.label, 228));
+                        }
+                        item.draw_all(cx, &mut scope);
+                    }
+                }
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = forward_dialogs.borrow_mut_if_eq(&next) {
+                let dialogs = self
+                    .chat
+                    .forward_picker
+                    .as_ref()
+                    .map_or(&[][..], |picker| picker.dialogs.as_slice());
+                list.set_item_range(cx, 0, dialogs.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    if let Some((_, name)) = dialogs.get(index) {
+                        let item = list.item(cx, index, id!(ForwardDialog));
+                        let target = item.widget(cx, ids!(forward_to));
+                        set_content(cx, target, name);
+                        item.draw_all(cx, &mut scope);
+                    }
+                }
+            }
+            if let Some(mut list) = chat.borrow_mut_if_eq(&next) {
+                self.draw_rows(cx, &mut scope, &mut list);
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = tiles.borrow_mut_if_eq(&next) {
+                load_more_stickers |= self.draw_stickers(cx, &mut scope, &mut list);
+            }
+            #[cfg(feature = "telegram")]
+            if self.chat.picker.open
+                && self.chat.picker.tab == stickers::Tab::Emoji
+                && let Some(mut list) = emoji_grid.borrow_mut_if_eq(&next)
+            {
+                self.draw_emoji(cx, &mut scope, &mut list);
+            }
+        }
+        // Updating the pack status redraws sticker_tiles and must happen after
+        // the PortalList borrow and the entire widget draw pass have ended.
+        #[cfg(feature = "telegram")]
+        if load_more_stickers {
+            self.fetch_next_pack(cx);
+        }
+        #[cfg(feature = "telegram")]
+        if self.chat.is_telegram() && self.chat.query.is_empty() {
+            // Observe crossings during a fling even without another wheel event.
+            // Avoid retrying failed requests on every animation frame.
+            if chat.visible_items() > 0
+                && !self.chat.rows.is_empty()
+                && self.chat.older_history.near_start != near_history_start(&chat)
+            {
+                self.maybe_load_older_history(cx, &chat);
+            }
+        }
+        if std::mem::take(&mut self.chat.focus_search) {
+            self.ui.widget(cx, ids!(search)).set_key_focus(cx);
+        }
+    }
+
+    pub(crate) fn draw_rows(&mut self, cx: &mut Cx2d, scope: &mut Scope, list: &mut PortalList) {
+        self.chat.message_areas.clear();
+        let insets = self.chat.chat_insets;
+        if !self.chat.query.is_empty() {
+            list.set_item_range(cx, 0, self.chat.hits.len());
+            while let Some(index) = list.next_visible_item(cx) {
+                if let Some(hit) = self.chat.hits.get(index) {
+                    let channel = self
+                        .chat
+                        .snapshot
+                        .channels
+                        .iter()
+                        .find(|channel| channel.id == hit.channel);
+                    let channel = channel.map_or("Канал", |channel| &channel.name);
+                    let item = list.item(cx, index, id!(SearchRow));
+                    insets.apply_to_row(&item, index, self.chat.hits.len(), 6.0, 0.0);
+                    let target = item.widget(cx, ids!(result));
+                    set_content(
+                        cx,
+                        target,
+                        &format!("{channel}  ·  {}", preview(&hit.snippet)),
+                    );
+                    item.draw_all(cx, scope);
+                }
+            }
+            return;
+        }
+        if self.chat.tab == Tab::Friends {
+            let friends: Vec<_> = self
+                .chat
+                .snapshot
+                .relationships
+                .iter()
+                .filter(|user| user.kind == RelationshipKind::Friend)
+                .collect();
+            list.set_item_range(cx, 0, friends.len());
+            while let Some(index) = list.next_visible_item(cx) {
+                if let Some(friend) = friends.get(index) {
+                    let item = list.item(cx, index, id!(FriendRow));
+                    insets.apply_to_row(&item, index, friends.len(), 5.0, 5.0);
+                    let status = match friend.presence {
+                        PresenceStatus::Online => "В сети",
+                        PresenceStatus::Idle => "Неактивен",
+                        PresenceStatus::DoNotDisturb => "Не беспокоить",
+                        PresenceStatus::Offline => "Не в сети",
+                        PresenceStatus::Unknown => "Статус неизвестен",
+                    };
+                    let status = friend
+                        .custom_status
+                        .as_ref()
+                        .map_or_else(|| status.into(), |custom| format!("{status} · {custom}"));
+                    let target = item.widget(cx, ids!(friend));
+                    set_content(cx, target, self.chat.user_name(&friend.user));
+                    let target = item.widget(cx, ids!(presence));
+                    set_content(cx, target, &status);
+                    item.draw_all(cx, scope);
+                }
+            }
+            return;
+        }
+        let channel = self
+            .chat
+            .snapshot
+            .channels
+            .iter()
+            .find(|channel| Some(&channel.id) == self.chat.channel.as_ref());
+        let direct = channel.is_some_and(|channel| channel.kind == ChannelKind::Direct);
+        let telegram = self.chat.is_telegram();
+        let broadcast =
+            telegram && channel.is_some_and(|channel| channel.kind == ChannelKind::Announcement);
+        let channel_name = channel
+            .map(|channel| channel.name.clone())
+            .unwrap_or_default();
+        list.set_item_range(cx, 0, self.chat.rows.len());
+        while let Some(index) = list.next_visible_item(cx) {
+            #[cfg(feature = "telegram")]
+            if telegram && index < self.chat.rows.len() {
+                self.chat.request_original(index);
+            }
+            let Some(row) = self.chat.rows.get(index) else {
+                continue;
+            };
+            let album = if telegram {
+                albums::span(&self.chat.rows, index)
+            } else {
+                index..index + 1
+            };
+            let mosaic = album.len() > 1;
+            if album.start != index {
+                list.item(cx, index, id!(AlbumContinuation))
+                    .draw_all(cx, scope);
+                continue;
+            }
+            #[cfg(feature = "telegram")]
+            if mosaic {
+                for other in &self.chat.rows[album.clone()] {
+                    let m = &other.message;
+                    if self.chat.pending_previews.len() >= 6 {
+                        break;
+                    }
+                    if !self.chat.post_previews.contains_key(&m.id)
+                        && !self.chat.pending_previews.contains(&m.id)
+                        && self.chat.send(Request::PostPreview(
+                            self.chat.photo_generation,
+                            m.channel.clone(),
+                            m.id.clone(),
+                            None,
+                            None,
+                        ))
+                    {
+                        self.chat.pending_previews.insert(m.id.clone());
+                    }
+                }
+            }
+            let message = &row.message;
+            let body = if telegram && message.body.trim().is_empty() {
+                "Вложение или служебное сообщение"
+            } else {
+                &message.body
+            };
+            let mine = self.chat.owned(&message.author);
+            let time = local_time(message.sent_at_unix_ms);
+            let date = time.map(|time| time.date_naive());
+            let previous = index
+                .checked_sub(1)
+                .map(|index| &self.chat.rows[index].message);
+            let new_day = date.is_some()
+                && date
+                    != previous
+                        .and_then(|message| local_time(message.sent_at_unix_ms))
+                        .map(|time| time.date_naive());
+            let grouped = !new_day && index > 0 && grouped_rows(&self.chat.rows[index - 1], row);
+            let local = mine && !broadcast;
+            let show_author = !direct && !local && (broadcast || !grouped);
+            let group_end = mosaic
+                || !self.chat.rows.get(index + 1).is_some_and(|next| {
+                    grouped_rows(row, next)
+                        && date == local_time(next.message.sent_at_unix_ms).map(|t| t.date_naive())
+                });
+            let busy = self.chat.pending.contains_key(&message.id)
+                || self.chat.saving.contains(&message.id);
+            let item = list.item(
+                cx,
+                index,
+                if local {
+                    id!(LocalRow)
+                } else {
+                    id!(MessageRow)
+                },
+            );
+            insets.apply_to_row(&item, index, self.chat.rows.len(), 0.0, 0.0);
+            let viewport_width = cx.turtle().inner_size().x;
+            let lane_width = if telegram {
+                viewport_width.min(544.0)
+            } else {
+                viewport_width.min(960.0)
+            };
+            let side_inset = if telegram {
+                14.0
+            } else {
+                20.0 + (viewport_width - lane_width) * 0.5
+            };
+            let target = item.widget(cx, ids!(date_line));
+            set_visibility(cx, target, new_day);
+            if new_day && let Some(mut line) = item.view(cx, ids!(date_line)).borrow_mut() {
+                line.walk.width = if telegram {
+                    Size::Fixed(lane_width)
+                } else {
+                    Size::fill()
+                };
+            }
+            if let Some(date) = date.filter(|_| new_day) {
+                let target = item.widget(cx, ids!(date_text));
+                set_content(cx, target, &date_title(date));
+            }
+            if let Some(mut view) = item.view(cx, ids!(message_lane)).borrow_mut() {
+                view.layout.align.x = if local && !telegram { 1.0 } else { 0.0 };
+                view.layout.align.y = 1.0;
+                view.layout.padding.left = side_inset;
+                view.layout.padding.right = side_inset;
+                view.layout.padding.top = if grouped { 2.0 } else { 4.0 };
+                view.layout.padding.bottom = if telegram && !broadcast { 2.0 } else { 4.0 };
+                view.layout.spacing = if direct && !telegram { 0.0 } else { 8.0 };
+            }
+            if !local {
+                let target = item.widget(cx, ids!(share_post));
+                set_visibility(
+                    cx,
+                    target,
+                    broadcast && !busy && row.deleted_at_ms.is_none(),
+                );
+            }
+            let horizontal_gutters = if local && telegram {
+                80.0
+            } else if broadcast {
+                72.0
+            } else if local || (direct && !telegram) {
+                40.0
+            } else {
+                80.0
+            };
+            let available =
+                (lane_width - horizontal_gutters).clamp(1.0, if broadcast { 456.0 } else { 660.0 });
+            let mut details =
+                time.map_or_else(String::new, |time| time.format("%H:%M").to_string());
+            if !mosaic && row.grouped_id.is_some() && !grouped {
+                details.insert_str(0, "Альбом · ");
+            }
+            if row.edited_at_ms.is_some() {
+                details.push_str(" · ред.");
+            }
+            if row.deleted_at_ms.is_some() {
+                details.push_str(" · удалено");
+            }
+            if busy {
+                details.push_str(" · Сохраняю…");
+            }
+            #[cfg(feature = "telegram")]
+            let receipt = if telegram && local && !busy && row.deleted_at_ms.is_none() {
+                telegram_receipt(message, self.chat.dialog_state(&message.channel))
+            } else {
+                None
+            };
+            #[cfg(not(feature = "telegram"))]
+            let receipt: Option<bool> = None;
+            if local {
+                let target = item.widget(cx, ids!(sent_check));
+                set_visibility(cx, target, receipt == Some(false));
+                let target = item.widget(cx, ids!(read_check));
+                set_visibility(cx, target, receipt == Some(true));
+            }
+            let hidden = telegram && self.chat.media_hidden(message);
+            let retry = !hidden
+                && spoiler_id(message).is_some()
+                && self
+                    .chat
+                    .post_previews
+                    .get(&message.id)
+                    .is_some_and(Option::is_none)
+                && telegram_document(row).is_none();
+            let sticker = telegram.then(|| sticker_id(message)).flatten();
+            let gif = body == "[GIF]"
+                || message.attachments.iter().any(|f| {
+                    f.id.remote.starts_with("gif:")
+                        || f.id.remote.ends_with(":gif")
+                        || f.content_type.as_deref() == Some("image/gif")
+                });
+            let receipt_width = if receipt.is_some() { 21.0 } else { 0.0 };
+            #[cfg(feature = "telegram")]
+            if telegram
+                && !busy
+                && !hidden
+                && (sticker.is_some()
+                    || gif
+                    || body == "[Фото]"
+                    || message.attachments.iter().any(|file| {
+                        matches!(
+                            file.content_type.as_deref(),
+                            Some("image/jpeg" | "image/png" | "image/webp")
+                        )
+                    })
+                    || body.contains("https://")
+                    || body.contains("http://"))
+                && !self.chat.post_previews.contains_key(&message.id)
+                && self.chat.pending_previews.len() < 6
+                && !self.chat.pending_previews.contains(&message.id)
+                && self.chat.send(Request::PostPreview(
+                    self.chat.photo_generation,
+                    message.channel.clone(),
+                    message.id.clone(),
+                    sticker,
+                    spoiler_id(message),
+                ))
+            {
+                self.chat.pending_previews.insert(message.id.clone());
+            }
+            let post = self
+                .chat
+                .post_previews
+                .get(&message.id)
+                .filter(|_| !hidden)
+                .and_then(Option::as_ref);
+            let link = post.and_then(|post| post.link.as_ref());
+            let photo = post.and_then(|post| post.photo.as_ref());
+            let document = if telegram && !hidden && !gif {
+                telegram_document(row)
+            } else {
+                None
+            };
+            let mut formatted =
+                self.chat.formatted.remove(&message.id).unwrap_or_else(|| {
+                    FormattedBody::new(body, self.chat.revealed.get(&message.id))
+                });
+            let plain = formatted.plain.as_str();
+            let display_body = !((mosaic && (body == "[Фото]" || message.body.is_empty()))
+                || (hidden && matches!(body, "[Фото]" | "[Файл]" | "[Видео]"))
+                || link.is_some_and(|link| {
+                    markdown::is_web_link(&link.url) && plain.trim() == link.url
+                })
+                || (photo.is_some()
+                    && (matches!(body, "[Фото]" | "[GIF]")
+                        || (gif && body == "[Видео]")
+                        || (sticker.is_some() && body == "[Стикер]")))
+                || (document.is_some() && body == "[Файл]"));
+            let text = item.html(cx, ids!(message));
+            let (body_width, details_width) = if let Some(mut html) = text.borrow_mut() {
+                html.draw_text.text_style.font_size = html.font_size;
+                let font_size = f64::from(html.font_size);
+                let width = match formatted.width {
+                    Some((size, width)) if size == font_size => width,
+                    _ => {
+                        let width = text_layout_width(cx, &html.draw_text, plain.trim_end());
+                        formatted.width = Some((font_size, width));
+                        width
+                    }
+                };
+                html.draw_text.text_style.font_size = 9.5;
+                let details_width =
+                    text_layout_width(cx, &html.draw_text, &details).ceil() + receipt_width;
+                html.draw_text.text_style.font_size = html.font_size;
+                (width.ceil(), details_width)
+            } else {
+                (
+                    f64::from(body.lines().map(label_width).max().unwrap_or(0)),
+                    f64::from(label_width(&details)) + receipt_width,
+                )
+            };
+            let reply_preview = self.chat.reply_quote(row);
+            let inline = telegram
+                && !mosaic
+                && !broadcast
+                && !busy
+                && row.deleted_at_ms.is_none()
+                && row.reactions.is_empty()
+                && reply_preview.is_none()
+                && !hidden
+                && post.is_none()
+                && document.is_none()
+                && display_body
+                && !body.contains(['\n', '\r'])
+                && plain.trim_end() == body
+                && body_width + details_width + 44.0 <= available;
+            let text_width = if inline {
+                body_width + details_width + 8.0
+            } else {
+                body_width.max(details_width)
+            };
+            let quote_width = reply_preview.as_ref().map_or(0.0, |(author, text)| {
+                (f64::from(label_width(text).max(label_width(author))) + 22.0).clamp(112.0, 336.0)
+            });
+            let compact = (mosaic || photo.is_some())
+                && !display_body
+                && link.is_none()
+                && reply_preview.is_none()
+                && !broadcast;
+            let media_padding = if compact { 6.0 } else { 24.0 };
+            let post_width = if mosaic {
+                430.0 + media_padding
+            } else if hidden || retry {
+                240.0
+            } else if link.is_some() {
+                388.0
+            } else {
+                photo.map_or(0.0, |photo| {
+                    inline_media_size(photo.aspect, 364.0, sticker.is_some()).x + media_padding
+                })
+            };
+            let heading_width = if broadcast && show_author {
+                f64::from(label_width(&channel_name)).min(248.0) + 24.0
+            } else {
+                0.0
+            };
+            let bubble_width = post_width
+                .max(heading_width)
+                .max(if document.is_some() { 255.0 } else { 0.0 })
+                .max(text_width.max(quote_width).ceil() + 26.0)
+                .max(if telegram && !row.reactions.is_empty() {
+                    24.0 + row
+                        .reactions
+                        .iter()
+                        .map(|reaction| 42.0 + 7.0 * f64::from(reaction.count.max(1).ilog10()))
+                        .sum::<f64>()
+                } else {
+                    0.0
+                })
+                .min(available);
+            let show_avatar = if local {
+                let target = item.widget(cx, ids!(own_slot));
+                set_visibility(cx, target, telegram);
+                let visible = telegram && group_end;
+                let target = item.widget(cx, ids!(own_avatar));
+                set_visibility(cx, target, visible);
+                visible
+            } else {
+                incoming_sender(
+                    cx,
+                    &item,
+                    telegram,
+                    direct,
+                    broadcast,
+                    show_author,
+                    group_end,
+                )
+            };
+            let author = (show_avatar || (!broadcast && show_author))
+                .then(|| self.chat.user_name(&message.author));
+            let author_width = author
+                .filter(|_| show_author)
+                .map_or(0.0, |author| f64::from(label_width(author)));
+            if let Some(mut column) = item.view(cx, ids!(message_column)).borrow_mut() {
+                column.walk.width = Size::Fixed(bubble_width.max(author_width).min(available));
+            }
+            let bubble = item.view(cx, ids!(bubble));
+            if let Some(mut view) = bubble.borrow_mut() {
+                view.walk.width = Size::Fixed(bubble_width);
+                view.layout.padding.left = if compact { 3.0 } else { 11.0 };
+                view.layout.padding.right = view.layout.padding.left;
+                view.layout.padding.top = if compact { 3.0 } else { 6.0 };
+                view.layout.padding.bottom = view.layout.padding.top;
+                view.layout.flow = if inline { Flow::right() } else { Flow::Down };
+                view.layout.align.y = if inline { 0.5 } else { 0.0 };
+                view.layout.spacing = if inline { 7.0 } else { 4.0 };
+            }
+            if let Some(mut view) = item.view(cx, ids!(message_body)).borrow_mut() {
+                view.walk.width = if inline {
+                    Size::Fixed(body_width + 4.0)
+                } else {
+                    Size::fill()
+                };
+            }
+            if let Some(mut view) = item.view(cx, ids!(metadata)).borrow_mut() {
+                view.walk.width = if inline { Size::fit() } else { Size::fill() };
+            }
+            if !local {
+                let target = item.widget(cx, ids!(post_header));
+                set_visibility(cx, target, broadcast && show_author);
+                if broadcast && show_author {
+                    let target = item.widget(cx, ids!(post_author));
+                    set_content(
+                        cx,
+                        target,
+                        &shorten_label(&channel_name, (bubble_width - 24.0) as u32),
+                    );
+                }
+            }
+            let target = item.widget(cx, ids!(message_body));
+            set_visibility(cx, target, display_body);
+            let target = item.widget(cx, ids!(media));
+            set_visibility(
+                cx,
+                target,
+                mosaic
+                    || hidden
+                    || retry
+                    || link.is_some()
+                    || photo.is_some()
+                    || document.is_some(),
+            );
+            let target = item.widget(cx, ids!(reveal_media));
+            set_visibility(cx, target, hidden || retry);
+            if hidden || retry {
+                let target = item.widget(cx, ids!(reveal_media));
+                set_content(
+                    cx,
+                    target,
+                    if retry {
+                        "Повторить загрузку"
+                    } else {
+                        "Спойлер · Показать"
+                    },
+                );
+            }
+            let target = item.widget(cx, ids!(post_link));
+            set_visibility(cx, target, link.is_some());
+            let target = item.widget(cx, ids!(document_card));
+            set_visibility(cx, target, document.is_some());
+            if let Some(file) = document {
+                let target = item.widget(cx, ids!(document_name));
+                set_content(
+                    cx,
+                    target,
+                    &row.voice_waveform
+                        .as_deref()
+                        .filter(|v| !v.is_empty())
+                        .map(|v| {
+                            let bars = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+                            v.chunks(v.len().div_ceil(12))
+                                .map(|chunk| {
+                                    bars[usize::from(
+                                        chunk.iter().copied().max().unwrap_or(0).min(31) / 4,
+                                    )]
+                                })
+                                .collect::<String>()
+                        })
+                        .unwrap_or_else(|| {
+                            shorten_label(&file.filename, (bubble_width - 112.0).max(60.0) as u32)
+                                .into_owned()
+                        }),
+                );
+                #[cfg(feature = "telegram")]
+                let voice_state = row
+                    .voice_waveform
+                    .is_some()
+                    .then(|| self.chat.voice.row(&message.id));
+                #[cfg(feature = "telegram")]
+                let voice_label = voice_state.as_ref().and_then(|state| state.label.clone());
+                #[cfg(not(feature = "telegram"))]
+                let voice_label: Option<String> = None;
+                let target = item.widget(cx, ids!(voice_play));
+                #[cfg(feature = "telegram")]
+                set_visibility(
+                    cx,
+                    target,
+                    voice_state.is_some() && !busy && row.deleted_at_ms.is_none(),
+                );
+                #[cfg(not(feature = "telegram"))]
+                set_visibility(cx, target, false);
+                #[cfg(feature = "telegram")]
+                if let Some(state) = &voice_state {
+                    let glyph = if state.playing { 9.0 } else { 8.0 };
+                    let mut target = item.widget(cx, ids!(voice_play));
+                    script_apply_eval!(cx, target, { draw_bg +: { glyph: #(glyph) } });
+                }
+                let target = item.widget(cx, ids!(document_size));
+                match voice_label {
+                    Some(label) => set_content(cx, target, &label),
+                    None => set_content(cx, target, &file_size(file.size_bytes)),
+                }
+                let target = item.widget(cx, ids!(document_save));
+                set_visibility(
+                    cx,
+                    target,
+                    cfg!(not(target_os = "android")) && !busy && row.deleted_at_ms.is_none(),
+                );
+            }
+            albums::draw(cx, &item, &self.chat, album, bubble_width - media_padding);
+            let inline_photo = photo.filter(|_| !mosaic && link.is_none());
+            let frame = item.view(cx, ids!(post_photo_frame));
+            frame.set_visible(cx, inline_photo.is_some());
+            let target = item.widget(cx, ids!(post_photo_open));
+            set_visibility(cx, target, sticker.is_none());
+            if let Some(photo) = inline_photo
+                && let Some(mut view) = frame.borrow_mut()
+            {
+                let size = inline_media_size(
+                    photo.aspect,
+                    bubble_width - media_padding,
+                    sticker.is_some(),
+                );
+                view.walk.width = Size::Fixed(size.x);
+                view.walk.height = Size::Fixed(size.y);
+            }
+            post_image(
+                cx,
+                &item,
+                ids!(post_photo),
+                inline_photo.map(|photo| &photo.texture),
+            );
+            post_image(
+                cx,
+                &item,
+                ids!(post_link_photo),
+                photo.filter(|_| link.is_some()).map(|photo| &photo.texture),
+            );
+            if let Some(link) = link {
+                let text_width =
+                    (bubble_width - if photo.is_some() { 116.0 } else { 40.0 }).max(0.0) as u32;
+                let target = item.widget(cx, ids!(post_link_site));
+                set_content(cx, target, &shorten_label(&link.site, text_width));
+                let title = if link.title.is_empty() {
+                    &link.url
+                } else {
+                    &link.title
+                };
+                let target = item.widget(cx, ids!(post_link_title));
+                set_content(cx, target, &shorten_label(title, text_width));
+                let target = item.widget(cx, ids!(post_link_summary));
+                set_content(cx, target, &link.description);
+            }
+            if let Some(author) = author {
+                let initial = author
+                    .chars()
+                    .next()
+                    .map_or("", |c| &author[..c.len_utf8()]);
+                let target = item.widget(cx, ids!(avatar));
+                set_content(cx, target, initial);
+                if show_author {
+                    let target = item.widget(cx, ids!(author));
+                    set_content(cx, target, &shorten_label(author, available as u32));
+                }
+            }
+            let label = item.widget(cx, ids!(details));
+            if let Some(mut strip) = item
+                .widget(cx, ids!(reactions))
+                .borrow_mut::<ReactionStrip>()
+            {
+                #[cfg(feature = "telegram")]
+                let interactive = telegram
+                    && !busy
+                    && row.deleted_at_ms.is_none()
+                    && !self.chat.pending_reactions.contains(&message.id);
+                #[cfg(not(feature = "telegram"))]
+                let interactive = false;
+                strip.update(cx, if telegram { &row.reactions } else { &[] }, interactive);
+            }
+            if label.text() != details {
+                let color = if row.deleted_at_ms.is_some() {
+                    vec4(0.97, 0.73, 0.57, 1.0)
+                } else {
+                    if local {
+                        vec4(0.68, 0.83, 0.96, 1.0)
+                    } else {
+                        vec4(0.56, 0.67, 0.78, 1.0)
+                    }
+                };
+                {
+                    let mut target = label.clone();
+                    script_apply_eval!(cx,target,{draw_text +: { color: #(color) }});
+                }
+                label.set_text(cx, &details);
+            }
+            let target = item.widget(cx, ids!(quote));
+            set_visibility(cx, target, reply_preview.is_some());
+            if let Some((author, text)) = reply_preview {
+                let budget = (bubble_width - 46.0).max(0.0) as u32;
+                let target = item.widget(cx, ids!(quote_author));
+                set_content(cx, target, &shorten_label(author, budget));
+                let target = item.widget(cx, ids!(quote_body));
+                set_content(cx, target, &shorten_label(&text, budget));
+            }
+            let target = item.widget(cx, ids!(message));
+            set_content(cx, target, &formatted.html);
+            let id = message.id.clone();
+            self.chat.formatted.insert(id.clone(), formatted);
+            #[cfg(feature = "telegram")]
+            if show_avatar {
+                let peer = message.author.clone();
+                let photo = self.chat.avatar_photo(&peer);
+                bind_avatar_photo(cx, &item, photo);
+            }
+            item.draw_all(cx, scope);
+            self.chat.message_areas.push((id, bubble.area()));
+        }
+    }
+}
+
+pub(crate) fn spoiler_id(message: &UnifiedMessage) -> Option<i64> {
+    message.attachments.iter().find_map(|file| {
+        let (id, kind) = file.id.remote.strip_prefix("spoiler:")?.split_once(':')?;
+        if matches!(kind, "photo" | "document" | "gif") {
+            id.parse().ok()
+        } else {
+            None
+        }
+    })
+}
+
+pub(crate) fn sticker_id(message: &UnifiedMessage) -> Option<i64> {
+    message
+        .attachments
+        .iter()
+        .find_map(|file| file.id.remote.strip_prefix("sticker:")?.parse().ok())
+}
+
+#[cfg(feature = "telegram")]
+/// Aspect ratio of a preview. Animated media use the frame size, unless a
+/// malformed frame has no area: a zero or NaN ratio would break the row layout.
+pub(crate) fn media_aspect(image: (usize, usize), frame: Option<(usize, usize)>) -> f64 {
+    let ratio = |(width, height): (usize, usize)| width as f64 / height as f64;
+    frame
+        .map(ratio)
+        .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
+        .unwrap_or_else(|| ratio(image))
+}
+
+pub(crate) fn inline_media_size(aspect: f64, max_width: f64, sticker: bool) -> DVec2 {
+    let width = if sticker {
+        max_width.clamp(0.0, 180.0).min(180.0 * aspect)
+    } else {
+        max_width.max(0.0).min(260.0 * aspect)
+    };
+    dvec2(width, width / aspect)
+}
+
+pub(crate) fn telegram_document(
+    row: &ChatMessage,
+) -> Option<&prism_core::model::UnifiedAttachment> {
+    row.message
+        .attachments
+        .iter()
+        .find(|file| file.id.remote.ends_with(":document"))
+}
+
+pub(crate) fn file_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} Б")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} КиБ", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} МиБ", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+pub(crate) fn post_image(cx: &mut Cx, row: &WidgetRef, id: &[LiveId], texture: Option<&Texture>) {
+    if let Some(mut image) = row.image(cx, id).borrow_mut() {
+        image.set_texture(texture.cloned(), 0);
+    }
+    set_visibility(cx, row.widget(cx, id), texture.is_some());
+}
+
+#[cfg(feature = "telegram")]
+pub(crate) fn bind_avatar_photo(cx: &mut Cx, widget: &WidgetRef, texture: Option<Texture>) {
+    let has_photo = texture.is_some();
+    if let Some(mut image) = widget.image(cx, ids!(avatar_photo)).borrow_mut() {
+        image.set_texture(texture, 0);
+    }
+    set_visibility(cx, widget.widget(cx, ids!(avatar_fallback)), !has_photo);
+    set_visibility(cx, widget.widget(cx, ids!(avatar_photo)), has_photo);
+}
+
+#[cfg(feature = "telegram")]
+pub(crate) fn telegram_receipt(
+    message: &UnifiedMessage,
+    dialog: prism_telegram::DialogState,
+) -> Option<bool> {
+    receipt_id(message).map(|id| id <= dialog.read_outbox_max_id)
+}
+
+pub(crate) fn incoming_sender(
+    cx: &mut Cx,
+    item: &WidgetRef,
+    telegram: bool,
+    direct: bool,
+    broadcast: bool,
+    show_author: bool,
+    group_end: bool,
+) -> bool {
+    let direct_avatar = telegram && direct;
+    let group = !direct && !broadcast;
+    let header = group && show_author;
+    set_visibility(
+        cx,
+        item.widget(cx, ids!(avatar_slot)),
+        direct_avatar || group,
+    );
+    let visible = if telegram {
+        (direct_avatar || group) && group_end
+    } else {
+        header
+    };
+    set_visibility(cx, item.widget(cx, ids!(sender_avatar)), visible);
+    set_visibility(cx, item.widget(cx, ids!(author_header)), header);
+    visible
+}
+
+pub(crate) fn text_layout_width(cx: &mut Cx, draw: &DrawText, text: &str) -> f64 {
+    f64::from(
+        draw.layout(cx, 0.0, 0.0, None, false, Align::default(), text)
+            .size_in_lpxs
+            .width,
+    )
+}
+
+pub(crate) fn grouped_rows(a: &ChatMessage, b: &ChatMessage) -> bool {
+    match (a.grouped_id, b.grouped_id) {
+        (None, None) => same_message_group(&a.message, &b.message),
+        (Some(x), Some(y)) => {
+            x == y && a.message.channel == b.message.channel && a.message.author == b.message.author
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn same_message_group(previous: &UnifiedMessage, current: &UnifiedMessage) -> bool {
+    previous.author == current.author
+        && current
+            .sent_at_unix_ms
+            .saturating_sub(previous.sent_at_unix_ms)
+            <= 300_000
+}
+
+#[cfg(feature = "telegram")]
+pub(crate) fn drawn_height(cx: &Cx, area: Area) -> f64 {
+    if area.is_valid(cx) {
+        area.rect(cx).size.y
+    } else {
+        0.0
+    }
+}

@@ -150,6 +150,8 @@ impl Live {
             | Request::NextPin(..)
             | Request::SendMedia(..)
             | Request::FullPhoto(..)
+            | Request::Voice(..)
+            | Request::SendVoice(..)
             | Request::EditFolder(..)
             | Request::SwapFolders(..)
             | Request::PinDialog(..)

@@ -261,8 +261,10 @@ fn voice_waveform(media: Option<&Media>) -> Option<Vec<u8>> {
         if !audio.voice {
             return None;
         }
-        let bytes = audio.waveform.as_deref().filter(|b| !b.is_empty())?;
-        Some(unpack_waveform(bytes))
+        // An empty waveform still marks the document as a playable voice note.
+        Some(unpack_waveform(
+            audio.waveform.as_deref().unwrap_or_default(),
+        ))
     })
 }
 

@@ -1979,6 +1979,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "makepad-audio-decode"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad.git?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "relax-attr",
+]
+
+[[package]]
 name = "makepad-base64"
 version = "1.0.0"
 source = "git+https://github.com/makepad/makepad.git?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
@@ -2300,6 +2308,11 @@ dependencies = [
 [[package]]
 name = "makepad-objc-sys"
 version = "1.0.0"
+source = "git+https://github.com/makepad/makepad.git?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-opus"
+version = "0.1.0"
 source = "git+https://github.com/makepad/makepad.git?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
@@ -3295,6 +3308,8 @@ dependencies = [
  "chrono",
  "flate2",
  "image",
+ "makepad-audio-decode",
+ "makepad-opus",
  "makepad-widgets",
  "prism-core",
  "prism-discord",

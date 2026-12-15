@@ -1,0 +1,515 @@
+//! Message context menu, quick reactions, forwarding and the detail overlay.
+
+use super::*;
+
+impl App {
+    pub(crate) fn message_menu_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        match event {
+            Event::MouseDown(mouse) => {
+                #[cfg(feature = "telegram")]
+                {
+                    let menu = self.ui.view(cx, ids!(send_options));
+                    if mouse.button.is_secondary()
+                        && self.can_compose_telegram()
+                        && !self.chat.schedule_open
+                        && area_contains(cx, self.ui.widget(cx, ids!(send)).area(), mouse.abs)
+                    {
+                        menu.set_visible(cx, true);
+                        self.ui.redraw(cx);
+                        return true;
+                    }
+                    if menu.visible() && !area_contains(cx, menu.area(), mouse.abs) {
+                        menu.set_visible(cx, false);
+                    }
+                }
+                if self
+                    .chat
+                    .message_menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.bounds.contains(mouse.abs))
+                {
+                    if mouse.button.is_primary() {
+                        self.ui.widget(cx, ids!(message_overlay)).handle_event(
+                            cx,
+                            event,
+                            &mut Scope::empty(),
+                        );
+                    }
+                    return true;
+                }
+                self.dismiss_message_menu(cx);
+                if !mouse.button.is_secondary()
+                    || !self.ui.view(cx, ids!(chat_root)).visible()
+                    || !self.chat.query.is_empty()
+                    || !area_contains(cx, self.ui.portal_list(cx, ids!(chat)).area(), mouse.abs)
+                    || area_contains(cx, self.ui.view(cx, ids!(chat_top)).area(), mouse.abs)
+                    || area_contains(cx, self.ui.view(cx, ids!(chat_footer)).area(), mouse.abs)
+                {
+                    return false;
+                }
+                let Some(message) =
+                    self.chat.message_areas.iter().find_map(|(id, area)| {
+                        area_contains(cx, *area, mouse.abs).then(|| id.clone())
+                    })
+                else {
+                    return false;
+                };
+                let workspace = self.ui.view(cx, ids!(workspace)).area();
+                if !workspace.is_valid(cx) {
+                    return false;
+                }
+                self.show_message_menu(cx, &message, mouse.abs, workspace.clipped_rect(cx));
+                true
+            }
+            Event::KeyDown(key) if key.key_code == KeyCode::Escape => {
+                if self.ui.view(cx, ids!(send_options)).visible() {
+                    self.ui.view(cx, ids!(send_options)).set_visible(cx, false);
+                    return true;
+                }
+                if self.dismiss_message_menu(cx) {
+                    return true;
+                }
+                #[cfg(feature = "telegram")]
+                if self.chat.forward_picker.is_some() {
+                    self.close_forward_picker(cx);
+                    return true;
+                }
+                #[cfg(feature = "telegram")]
+                if self.chat.dialog_options {
+                    self.chat.dialog_options = false;
+                    self.refresh_chat(cx);
+                    return true;
+                }
+                false
+            }
+            Event::MouseUp(mouse) if self.chat.message_menu.is_some() => {
+                if mouse.button.is_primary() {
+                    self.ui.widget(cx, ids!(message_overlay)).handle_event(
+                        cx,
+                        event,
+                        &mut Scope::empty(),
+                    );
+                }
+                true
+            }
+            Event::Scroll(_)
+            | Event::WindowLostFocus(_)
+            | Event::Background
+            | Event::WindowGeomChange(_) => {
+                self.dismiss_message_menu(cx);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn show_message_menu(
+        &mut self,
+        cx: &mut Cx,
+        message: &EntityId,
+        cursor: DVec2,
+        workspace: Rect,
+    ) {
+        let Some(row) = self.chat.rows.iter().find(|row| &row.message.id == message) else {
+            return;
+        };
+        let own = self.chat.owned(&row.message.author);
+        let busy = self.chat.pending.contains_key(message) || self.chat.saving.contains(message);
+        let deleted = row.deleted_at_ms.is_some();
+        let telegram = self.chat.is_telegram();
+        let translate = self.chat.can_translate(row);
+        let rows = (2
+            + u32::from(translate)
+            + 2 * u32::from(own)
+            + u32::from(row.has_edits)
+            + 2 * u32::from(telegram)) as f64;
+        #[cfg(feature = "telegram")]
+        let quick = telegram && !busy && !deleted && !self.chat.pending_reactions.contains(message);
+        #[cfg(not(feature = "telegram"))]
+        let quick = false;
+        let quick_height = if quick { 40.0 } else { 0.0 };
+        let size = dvec2(
+            208.0,
+            quick_height + 16.0 + rows * 32.0 + (rows - 1.0) * 4.0,
+        );
+        let bounds = message_menu_bounds(workspace, cursor, size);
+        let quick_reactions = self.ui.view(cx, ids!(quick_reactions));
+        quick_reactions.set_visible(cx, quick);
+        if let Some(mut view) = quick_reactions.borrow_mut() {
+            view.walk.abs_pos = Some(bounds.pos);
+            view.walk.width = Size::Fixed(bounds.size.x);
+        }
+        #[cfg(feature = "telegram")]
+        if quick {
+            for (button, emoji) in QUICK_REACTIONS {
+                set_selected(
+                    cx,
+                    self.ui.button(cx, button),
+                    reaction_chosen(row, emoji),
+                    Animate::No,
+                );
+            }
+        }
+        let menu = self.ui.view(cx, ids!(message_menu));
+        if let Some(mut view) = menu.borrow_mut() {
+            view.walk.abs_pos = Some(bounds.pos + dvec2(0.0, quick_height));
+            view.walk.width = Size::Fixed(bounds.size.x);
+            view.walk.height = Size::Fixed((bounds.size.y - quick_height).max(0.0));
+        }
+        self.ui
+            .button(cx, ids!(menu_reply))
+            .set_enabled(cx, !busy && !deleted && !self.chat.read_only());
+        self.ui
+            .button(cx, ids!(menu_copy))
+            .set_enabled(cx, !row.message.body.trim().is_empty());
+        self.ui
+            .button(cx, ids!(menu_history))
+            .set_visible(cx, row.has_edits);
+        self.ui
+            .button(cx, ids!(menu_translate))
+            .set_visible(cx, translate);
+        self.ui.button(cx, ids!(menu_pin)).set_visible(cx, telegram);
+        self.ui
+            .button(cx, ids!(menu_forward))
+            .set_visible(cx, telegram);
+        #[cfg(feature = "telegram")]
+        if telegram {
+            let pinned = self
+                .chat
+                .pinned
+                .as_ref()
+                .is_some_and(|pinned| &pinned.message.id == message);
+            let pin = self.ui.button(cx, ids!(menu_pin));
+            pin.set_text(
+                cx,
+                if pinned {
+                    "Открепить"
+                } else {
+                    "Закрепить"
+                },
+            );
+            pin.set_enabled(cx, !busy && (pinned || !deleted));
+            self.ui
+                .button(cx, ids!(menu_forward))
+                .set_enabled(cx, !busy && !deleted);
+        }
+        for (id, enabled) in [
+            (ids!(menu_edit), !deleted && !self.chat.read_only()),
+            (ids!(menu_delete), true),
+        ] {
+            let button = self.ui.button(cx, id);
+            button.set_visible(cx, own);
+            button.set_enabled(cx, !busy && enabled);
+        }
+        self.chat.message_menu = Some(MessageMenu {
+            message: message.clone(),
+            bounds,
+        });
+        menu.set_visible(cx, true);
+        self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
+    }
+
+    pub(crate) fn dismiss_message_menu(&mut self, cx: &mut Cx) -> bool {
+        if self.chat.message_menu.take().is_none() {
+            return false;
+        }
+        self.ui.view(cx, ids!(message_menu)).set_visible(cx, false);
+        self.ui
+            .view(cx, ids!(quick_reactions))
+            .set_visible(cx, false);
+        self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
+        true
+    }
+
+    pub(crate) fn clear_message_pointer(&mut self, cx: &mut Cx) {
+        self.chat.message_areas.clear();
+        self.dismiss_message_menu(cx);
+        self.close_edit_history(cx);
+        #[cfg(feature = "telegram")]
+        {
+            self.chat.folder_editor = None;
+            self.ui
+                .text_input(cx, ids!(folder_new_name))
+                .set_text(cx, "");
+            self.chat.dialog_options = false;
+            self.ui
+                .view(cx, ids!(dialog_options))
+                .set_visible(cx, false);
+            self.close_forward_picker(cx);
+            self.close_lightbox(cx);
+        }
+    }
+
+    pub(crate) fn close_edit_history(&mut self, cx: &mut Cx) {
+        self.chat.edit_history_revision += 1;
+        self.ui.view(cx, ids!(edit_history)).set_visible(cx, false);
+        self.ui.label(cx, ids!(edit_history_body)).set_text(cx, "");
+    }
+
+    pub(crate) fn message_menu_action(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        let Some(message) = self.chat.message_menu.as_ref().map(|menu| &menu.message) else {
+            return false;
+        };
+        let reply = self.ui.button(cx, ids!(menu_reply)).clicked(actions);
+        let copy = self.ui.button(cx, ids!(menu_copy)).clicked(actions);
+        let translate = self.ui.button(cx, ids!(menu_translate)).clicked(actions);
+        let history = self.ui.button(cx, ids!(menu_history)).clicked(actions);
+        let edit = self.ui.button(cx, ids!(menu_edit)).clicked(actions);
+        let delete = self.ui.button(cx, ids!(menu_delete)).clicked(actions);
+        let pin = self.ui.button(cx, ids!(menu_pin)).clicked(actions);
+        let forward = self.ui.button(cx, ids!(menu_forward)).clicked(actions);
+        #[cfg(feature = "telegram")]
+        let reaction = QUICK_REACTIONS
+            .into_iter()
+            .find(|(button, _)| self.ui.button(cx, button).clicked(actions))
+            .map(|(_, emoji)| emoji);
+        #[cfg(not(feature = "telegram"))]
+        let reaction: Option<&str> = None;
+        if !(reply
+            || copy
+            || translate
+            || history
+            || edit
+            || delete
+            || pin
+            || forward
+            || reaction.is_some())
+        {
+            return false;
+        }
+        let row = self
+            .chat
+            .rows
+            .iter()
+            .find(|row| &row.message.id == message)
+            .cloned();
+        self.dismiss_message_menu(cx);
+        let Some(row) = row else { return true };
+        #[cfg(feature = "telegram")]
+        if let Some(emoji) = reaction {
+            self.toggle_reaction(cx, &row, emoji);
+            return true;
+        }
+        let translate = translate && self.chat.can_translate(&row);
+        let id = row.message.id;
+        if copy {
+            cx.copy_to_clipboard(markdown::plain_text(&row.message.body).trim_end_matches('\n'));
+            return true;
+        }
+        if translate || (history && row.has_edits) {
+            let revision = self.chat.edit_history_revision + 1;
+            let (request, title) = match translate {
+                #[cfg(feature = "telegram")]
+                true => (
+                    Request::Translate(revision, row.message.channel, id),
+                    "Перевод на русский",
+                ),
+                _ => (Request::MessageEdits(revision, id), "История правок"),
+            };
+            if self.chat.send(request) {
+                self.ui
+                    .label(cx, ids!(message_detail_title))
+                    .set_text(cx, title);
+                self.chat.edit_history_revision = revision;
+                self.ui
+                    .label(cx, ids!(edit_history_body))
+                    .set_text(cx, "Загружаю…");
+                self.ui
+                    .view(cx, ids!(edit_history_scroll))
+                    .set_scroll_pos(cx, dvec2(0.0, 0.0));
+                self.ui.view(cx, ids!(edit_history)).set_visible(cx, true);
+            } else {
+                self.status(cx, "Не удалось поставить загрузку в очередь");
+            }
+            return true;
+        }
+        if (row.deleted_at_ms.is_some() || self.chat.read_only()) && (reply || edit) {
+            return true;
+        }
+        if self.chat.pending.contains_key(&id) || self.chat.saving.contains(&id) {
+            return true;
+        }
+        #[cfg(feature = "telegram")]
+        if self.chat.is_telegram() && (pin || forward) {
+            let channel = row.message.channel;
+            if pin
+                && self
+                    .chat
+                    .pinned
+                    .as_ref()
+                    .is_some_and(|pinned| pinned.message.id == id)
+            {
+                self.queue_telegram_action(
+                    cx,
+                    Request::Unpin {
+                        channel,
+                        message: id,
+                    },
+                );
+            } else if row.deleted_at_ms.is_none() {
+                if pin {
+                    self.queue_telegram_action(
+                        cx,
+                        Request::Pin {
+                            channel,
+                            message: id,
+                            notify: false,
+                        },
+                    );
+                } else {
+                    self.open_forward_picker(cx, channel, id);
+                }
+            }
+            return true;
+        }
+        if reply {
+            self.cancel_compose(cx);
+            self.chat.compose = Some(Compose::Reply(id));
+            self.ui
+                .label(cx, ids!(compose_title))
+                .set_text(cx, &format!("Ответ: {}", preview(&row.message.body)));
+        } else if edit && self.chat.owned(&row.message.author) {
+            #[cfg(feature = "telegram")]
+            if self.chat.is_telegram() {
+                self.cancel_compose(cx);
+                if self
+                    .chat
+                    .send(Request::EditText(id.clone(), row.message.channel))
+                {
+                    self.chat.edit_loading = Some(id);
+                    self.status(cx, "Загружаю текст сообщения…");
+                } else {
+                    self.status(cx, "Не удалось поставить загрузку в очередь");
+                }
+                return true;
+            }
+            self.begin_edit(cx, id, &row.message.body);
+        } else if delete && self.chat.owned(&row.message.author) {
+            if self
+                .chat
+                .send(Request::Delete(id.clone(), row.message.channel))
+            {
+                self.chat.saving.insert(id.clone());
+                if matches!(&self.chat.compose, Some(Compose::Edit(target) | Compose::Reply(target)) if *target == id)
+                {
+                    self.cancel_compose(cx);
+                }
+            } else {
+                self.status(cx, "Не удалось поставить удаление в очередь");
+            }
+        }
+        self.refresh_chat(cx);
+        true
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(crate) fn open_forward_picker(&mut self, cx: &mut Cx, source: EntityId, message: EntityId) {
+        let dialogs: Vec<_> = self
+            .chat
+            .snapshot
+            .channels
+            .iter()
+            .filter(|channel| channel.id.service == source.service && self.chat.can_write(channel))
+            .map(|channel| (channel.id.clone(), channel.name.clone()))
+            .collect();
+        if dialogs.is_empty() {
+            self.status(cx, "Нет доступных чатов для пересылки");
+            return;
+        }
+        self.close_edit_history(cx);
+        self.chat.forward_picker = Some(ForwardPicker {
+            source,
+            message,
+            dialogs,
+        });
+        self.ui
+            .portal_list(cx, ids!(forward_dialogs))
+            .set_first_id_and_scroll(0, 0.0);
+        self.ui.view(cx, ids!(forward_picker)).set_visible(cx, true);
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(crate) fn close_forward_picker(&mut self, cx: &mut Cx) {
+        if self.chat.forward_picker.take().is_some() {
+            self.ui
+                .view(cx, ids!(forward_picker))
+                .set_visible(cx, false);
+        }
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(crate) fn toggle_reaction(&mut self, cx: &mut Cx, row: &ChatMessage, emoji: &str) {
+        let message = &row.message.id;
+        if !self.chat.is_telegram()
+            || row.deleted_at_ms.is_some()
+            || self.chat.pending.contains_key(message)
+            || self.chat.saving.contains(message)
+            || self.chat.pending_reactions.contains(message)
+        {
+            return;
+        }
+        if self.chat.send(Request::ToggleReaction {
+            channel: row.message.channel.clone(),
+            message: message.clone(),
+            emoji: emoji.into(),
+            add: !reaction_chosen(row, emoji),
+        }) {
+            self.chat.pending_reactions.insert(message.clone());
+            self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+        } else {
+            self.status(cx, "Не удалось поставить реакцию в очередь");
+        }
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(crate) fn show_reactions(
+        &mut self,
+        channel: &EntityId,
+        id: &EntityId,
+        reactions: Vec<prism_core::model::MessageReaction>,
+    ) {
+        if self.chat.channel.as_ref() == Some(channel)
+            && let Some(row) = self
+                .chat
+                .rows
+                .iter_mut()
+                .find(|row| &row.message.id == id && row.deleted_at_ms.is_none())
+        {
+            row.reactions = reactions;
+        }
+    }
+}
+
+#[cfg(feature = "telegram")]
+pub(crate) fn reaction_chosen(row: &ChatMessage, emoji: &str) -> bool {
+    row.reactions.iter().any(|reaction| {
+        reaction.chosen
+            && reaction.emoji.trim_end_matches('\u{fe0f}') == emoji.trim_end_matches('\u{fe0f}')
+    })
+}
+
+pub(crate) fn message_menu_bounds(workspace: Rect, cursor: DVec2, requested: DVec2) -> Rect {
+    let size = dvec2(
+        requested.x.min(workspace.size.x),
+        requested.y.min(workspace.size.y),
+    );
+    let end = workspace.pos + workspace.size;
+    let origin = cursor + dvec2(4.0, 4.0);
+    let x = if origin.x + size.x > end.x {
+        cursor.x - size.x - 4.0
+    } else {
+        origin.x
+    };
+    let y = if origin.y + size.y > end.y {
+        cursor.y - size.y - 4.0
+    } else {
+        origin.y
+    };
+    Rect {
+        pos: dvec2(
+            x.clamp(workspace.pos.x, end.x - size.x),
+            y.clamp(workspace.pos.y, end.y - size.y),
+        ),
+        size,
+    }
+}

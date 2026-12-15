@@ -12,8 +12,18 @@ use crate::voice::{self, Playback, Recording, SharedPlayback, SharedRecording};
 /// Progress refresh while a note plays or records.
 const TICK: f64 = 0.25;
 
+/// What to do once the device list arrives.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Waiting {
+    Play,
+    Record,
+}
+
 #[derive(Default)]
 pub(super) struct VoiceUi {
+    /// Makepad lists the audio devices only after the first audio command.
+    listed: bool,
+    waiting: Option<Waiting>,
     outputs: Vec<AudioDeviceId>,
     inputs: Vec<AudioDeviceId>,
     output_installed: bool,
@@ -84,7 +94,11 @@ impl App {
     pub(super) fn voice_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
         match event {
             Event::AudioDevices(devices) => {
+                for desc in &devices.descs {
+                    log!("audio device: {desc}");
+                }
                 let voice = &mut self.chat.voice;
+                voice.listed = true;
                 voice.outputs = devices.default_output();
                 voice.inputs = devices.default_input();
                 if voice.output_open {
@@ -92,6 +106,11 @@ impl App {
                 }
                 if voice.recording() {
                     cx.use_audio_inputs(&voice.inputs);
+                }
+                match voice.waiting.take() {
+                    Some(Waiting::Play) => self.open_output(cx),
+                    Some(Waiting::Record) => self.start_recording(cx),
+                    None => {}
                 }
                 false
             }
@@ -174,7 +193,25 @@ impl App {
         self.ui.portal_list(cx, ids!(chat)).redraw(cx);
     }
 
+    /// Asks Makepad for the device list without opening a device. Returns
+    /// false, and remembers `then`, while the list is not there yet.
+    fn devices_ready(&mut self, cx: &mut Cx, then: Waiting) -> bool {
+        let voice = &mut self.chat.voice;
+        if voice.listed {
+            return true;
+        }
+        if voice.waiting.is_none() {
+            // An empty selection opens nothing but makes the HAL list the devices.
+            cx.use_audio_inputs(&[]);
+        }
+        voice.waiting = Some(then);
+        false
+    }
+
     fn open_output(&mut self, cx: &mut Cx) {
+        if !self.devices_ready(cx, Waiting::Play) {
+            return;
+        }
         let voice = &mut self.chat.voice;
         if voice.outputs.is_empty() {
             voice.stop_playback();
@@ -286,9 +323,16 @@ impl App {
         else {
             return;
         };
+        if !self.devices_ready(cx, Waiting::Record) {
+            self.status(cx, "Подключаю микрофон…");
+            return;
+        }
         let voice = &mut self.chat.voice;
         if voice.inputs.is_empty() {
-            self.status(cx, "Микрофон не найден");
+            self.status(
+                cx,
+                "Микрофон не найден: в Windows не выбрано устройство записи по умолчанию",
+            );
             return;
         }
         voice.stop_playback();
@@ -436,4 +480,43 @@ fn voice_row_shows_loading_then_progress_of_the_current_note() {
     assert!(voice.row(&id("b")).label.is_none());
     voice.stop_playback();
     assert!(!voice.row(&id("a")).playing);
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview"))]
+#[test]
+fn microphone_waits_for_the_device_list_and_takes_the_default_input() {
+    use makepad_widgets::makepad_platform::audio::{
+        AudioDeviceDesc, AudioDeviceType, AudioDevicesEvent,
+    };
+
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    // Makepad sends no device list before the first audio command.
+    assert!(!app.devices_ready(&mut cx, Waiting::Record));
+    assert_eq!(app.chat.voice.waiting, Some(Waiting::Record));
+    let device = |id: u64, device_type, is_default| AudioDeviceDesc {
+        device_id: AudioDeviceId(LiveId(id)),
+        device_type,
+        is_default,
+        has_failed: false,
+        channel_count: 1,
+        name: format!("device {id}"),
+    };
+    let devices = AudioDevicesEvent {
+        descs: vec![
+            device(1, AudioDeviceType::Loopback, true),
+            device(2, AudioDeviceType::Input, false),
+            device(3, AudioDeviceType::Input, true),
+            device(4, AudioDeviceType::Output, true),
+        ],
+    };
+    app.voice_event(&mut cx, &Event::AudioDevices(devices));
+    let voice = &app.chat.voice;
+    assert!(voice.listed);
+    assert_eq!(voice.waiting, None);
+    assert_eq!(voice.inputs, [AudioDeviceId(LiveId(3))]);
+    assert_eq!(voice.outputs, [AudioDeviceId(LiveId(4))]);
+    // No chat is open, so the waiting recording must not start.
+    assert!(!voice.recording());
+    assert!(app.devices_ready(&mut cx, Waiting::Record));
 }

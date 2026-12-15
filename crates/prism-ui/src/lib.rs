@@ -175,7 +175,7 @@ script_mod! {
 
     let IncomingBubble = View{
         width: Fill, height: Fit, flow: Down, spacing: 8
-        padding: Inset{ left: 11, right: 11, top: 6, bottom: 6 }
+        padding: Inset{ left: 12, right: 12, top: 8, bottom: 8 }
         show_bg: true
         draw_bg +: {
             top_color: uniform(#2b3d4f)
@@ -329,7 +329,7 @@ script_mod! {
 
     let ModuleCard = GlassIsland{
         width: Fill, height: Fit, flow: Right
-        align: Align{ y: 0.5 }, padding: 18, spacing: 16
+        align: Align{ y: 0.5 }, padding: 20, spacing: 16
         draw_bg +: { corner: 32.0, tint: (C_SURFACE), transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
     }
 
@@ -471,7 +471,7 @@ script_mod! {
             draw_text +: { color: (C_TEXT) }
         }
         mosaic := View{
-            visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 3
+            visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 4
             photo_0 := AlbumTile{}
             photo_1 := AlbumTile{}
             photo_2 := AlbumTile{}
@@ -508,12 +508,12 @@ script_mod! {
             post_photo_open := ChatAction{ width: Fill, height: Fill, text: "" }
         }
         document_card := GlassIsland{
-            visible: false, width: Fill, height: Fit, flow: Right, spacing: 6
-            padding: Inset{ left: 9, right: 5, top: 5, bottom: 5 }, align: Align{ y: 0.5 }
+            visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+            padding: Inset{ left: 8, right: 4, top: 4, bottom: 4 }, align: Align{ y: 0.5 }
             draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.36, surface_alpha: 0.82 }
             voice_play := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
             View{
-                width: Fill, height: Fit, flow: Down, spacing: 3
+                width: Fill, height: Fit, flow: Down, spacing: 4
                 document_name := StrongLabel{ width: Fill, flow: Right }
                 document_size := SmallLabel{ width: Fill }
             }
@@ -641,7 +641,7 @@ script_mod! {
 
     let MessageMenuItem = Button{
         width: Fill, height: 32, margin: 0
-        align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 10, right: 8 }, spacing: 12
+        align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 12, right: 8 }, spacing: 12
         icon_walk: Walk{ width: 16, height: 16 }
         draw_icon +: { color: (C_ICON) }
         draw_bg +: {
@@ -672,10 +672,10 @@ script_mod! {
                     width: Fill, height: Fill, flow: Down
                     Surface{
                         width: Fill, height: 56, flow: Right
-                        padding: Inset{ left: 18, right: 12, top: 4, bottom: 4 }
+                        padding: Inset{ left: 20, right: 12, top: 4, bottom: 4 }
                         spacing: 4, align: Align{ y: 0.5 }
                         PrismMark{ width: 30, height: 30 }
-                        StrongLabel{ text: "Prism", margin: Inset{ left: 6, right: 24 }, draw_text +: { text_style +: { font_size: 15 } } }
+                        StrongLabel{ text: "Prism", margin: Inset{ left: 8, right: 24 }, draw_text +: { text_style +: { font_size: 15 } } }
                         home_service := ServiceButton{ text: "Главная" }
                         discord_service := ServiceButton{ text: "Discord" }
                         telegram_service := ServiceButton{ text: "Telegram", visible: false }
@@ -694,7 +694,7 @@ script_mod! {
 
                             telegram_rail := SolidView{
                                 visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: (C_PANEL) }
-                                padding: Inset{ top: 14, bottom: 14 }, spacing: 10
+                                padding: Inset{ top: 16, bottom: 16 }, spacing: 8
                                 View{
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
                                     View{
@@ -756,7 +756,7 @@ script_mod! {
                                             }
                                         }
                                         View{
-                                            width: Fill, height: 44, padding: Inset{ right: 3, top: 2 }
+                                            width: Fill, height: 44, padding: Inset{ right: 4, top: 2 }
                                             align: Align{ x: 1.0, y: 0.0 }
                                             folder_badge := RoundedView{
                                                 width: Fit, height: 17, padding: Inset{ left: 4, right: 4 }
@@ -776,14 +776,14 @@ script_mod! {
 
                             View{
                                 width: 366, height: Fill, flow: Down
-                                padding: Inset{ bottom: 6 }, spacing: 0
+                                padding: Inset{ bottom: 8 }, spacing: 0
 
                                 View{
                                     visible: false
                                     service_title := StrongLabel{ text: "Чаты" }
                                 }
                                 View{
-                                    width: Fill, height: 56, padding: Inset{left: 6, right: 6}, align: Align{y: 0.5}
+                                    width: Fill, height: 56, padding: Inset{left: 8, right: 8}, align: Align{y: 0.5}
                                     show_bg: true, draw_bg +: { color: (C_PANEL) }
                                     search_box := GlassCapsule{
                                         width: Fill, height: 36, flow: Right, align: Align{ y: 0.5 }
@@ -819,7 +819,7 @@ script_mod! {
                                     folder_down := ChatAction{ text: "Ниже", height: 28 }
                                 }
                                 folder_editor := GlassIsland{
-                                    width: Fill, height: Fit, flow: Down, spacing: 5, visible: false, padding: 6
+                                    width: Fill, height: Fit, flow: Down, spacing: 4, visible: false, padding: 8
                                     folder_rename_row := View{
                                         width: Fill, height: Fit, flow: Right, spacing: 4
                                         folder_title := SearchInput{ width: Fill, empty_text: "Название" }
@@ -827,7 +827,7 @@ script_mod! {
                                     }
                                     folder_member := ChatAction{ text: "Добавить чат" }
                                     folder_delete_row := View{
-                                        width: Fill, height: Fit, flow: Down, spacing: 5, visible: false
+                                        width: Fill, height: Fit, flow: Down, spacing: 4, visible: false
                                         SmallLabel{ text: "Удалить папку? Чаты останутся." }
                                         folder_delete_confirm := ChatAction{ text: "Подтвердить удаление" }
                                     }
@@ -910,13 +910,13 @@ script_mod! {
                                                 }
                                                 nav_badge := RoundedView{
                                                     width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
-                                                    padding: Inset{ left: 6, right: 6 }
+                                                    padding: Inset{ left: 8, right: 8 }
                                                     draw_bg +: { color: (C_PRIMARY), border_radius: 5.0 }
                                                     nav_count := StrongLabel{ draw_text +: { color: (C_TEXT), text_style +: { font_size: 10.5 } } }
                                                 }
                                                 nav_muted_badge := RoundedView{
                                                     width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
-                                                    padding: Inset{ left: 6, right: 6 }
+                                                    padding: Inset{ left: 8, right: 8 }
                                                     draw_bg +: { color: (C_SURFACE_HIGH), border_radius: 5.0 }
                                                     nav_muted_count := StrongLabel{ draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } } }
                                                 }
@@ -961,14 +961,14 @@ script_mod! {
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
                                 dialog_options := GlassIsland{
                                     visible: false, width: Fill, height: Fit, flow: Right{wrap: true}
-                                    padding: 4, spacing: 6
+                                    padding: 4, spacing: 4
                                     draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
                                     show_profile := ChatAction{ text: "Профиль", height: 30 }
                                     pin_dialog := ChatAction{ text: "Закрепить чат", height: 30 }
                                     mute_dialog := ChatAction{ text: "Выключить уведомления", height: 30 }
                                     remove_dialog := ChatAction{ text: "Удалить диалог…", height: 30 }
                                     remove_prompt := View{
-                                        width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 6, visible: false
+                                        width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 4, visible: false
                                         remove_warning := SmallLabel{ width: Fill, flow: Right{wrap: true} }
                                         cancel_remove := ChatAction{ text: "Отмена", height: 30 }
                                         confirm_remove := ChatAction{ text: "Подтвердить", height: 30, draw_text +: { color: (C_DANGER) } }
@@ -977,19 +977,19 @@ script_mod! {
                                     clear_mentions := ChatAction{ text: "Прочитать упоминания", height: 30, visible: false }
                                     archive_dialog := ChatAction{ text: "В архив", height: 30 }
                                     folder_create_row := View{
-                                        width: Fill, height: Fit, flow: Right, spacing: 5
+                                        width: Fill, height: Fit, flow: Right, spacing: 4
                                         folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
                                         folder_create := ChatAction{ text: "Создать с этим чатом" }
                                     }
                                     topic_create_row := View{
-                                        width: Fill, height: Fit, flow: Right, spacing: 5, visible: false
+                                        width: Fill, height: Fit, flow: Right, spacing: 4, visible: false
                                         topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
                                         topic_create := ChatAction{ text: "Создать тему" }
                                     }
                                 }
                                 chat_profile := GlassIsland{
                                     visible: false, width: Fill, height: 300, flow: Down
-                                    padding: 10, spacing: 6
+                                    padding: 12, spacing: 4
                                     draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
                                     View{
                                         width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
@@ -1006,7 +1006,7 @@ script_mod! {
                                 }
                                 pinned_bar := GlassIsland{
                                     visible: false, width: Fill, height: 40, flow: Right
-                                    padding: Inset{ left: 12, right: 6 }, align: Align{ y: 0.5 }, spacing: 6
+                                    padding: Inset{ left: 12, right: 8 }, align: Align{ y: 0.5 }, spacing: 4
                                     View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: (C_PRIMARY)} }
                                     draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.33, surface_alpha: 0.84 }
                                     View{
@@ -1032,13 +1032,13 @@ script_mod! {
                                 auto_tail: true
                                 align_top_when_empty: false
                                 SearchRow := View{
-                                    width: Fill, height: Fit, padding: Inset{ left: 16, right: 16, top: 6 }
+                                    width: Fill, height: Fit, padding: Inset{ left: 16, right: 16, top: 8 }
                                     result := NavItemButton{ height: 38 }
                                 }
                                 FriendRow := View{
-                                    width: Fill, height: Fit, padding: Inset{ left: 18, right: 18, top: 5, bottom: 5 }
+                                    width: Fill, height: Fit, padding: Inset{ left: 20, right: 20, top: 4, bottom: 4 }
                                     IncomingBubble{
-                                        spacing: 3
+                                        spacing: 4
                                         friend := StrongLabel{}
                                         presence := SmallLabel{}
                                     }
@@ -1082,7 +1082,7 @@ script_mod! {
                                                 }
                                                 reactions := ReactionStrip{}
                                                 metadata := View{
-                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 3
+                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 4
                                                     details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                                 }
                                                 post_comments := ChatAction{ visible: false, width: Fill, height: 30, text: "" }
@@ -1123,7 +1123,7 @@ script_mod! {
                                                 }
                                                 reactions := ReactionStrip{}
                                                 metadata := View{
-                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 3
+                                                    width: Fit, height: Fit, flow: Right, align: Align{ x: 1.0, y: 0.5 }, spacing: 4
                                                     details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                                     sent_check := Receipt{}
                                                     read_check := Receipt{ draw_bg +: { paired: 1.0 } }
@@ -1140,11 +1140,11 @@ script_mod! {
                                     width: Fill, height: Fit, flow: Down, cursor: Default
                                     View{
                                         width: Fill, height: Fit, flow: Down, spacing: 4
-                                        padding: Inset{ left: 18, right: 18, top: 4 }
+                                        padding: Inset{ left: 20, right: 20, top: 4 }
                                         status := SmallLabel{ width: Fill }
                                         forward_picker := GlassIsland{
                                             visible: false, width: Fill, height: 208, flow: Down
-                                            padding: 10, spacing: 6
+                                            padding: 12, spacing: 4
                                             View{
                                                 width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                                 StrongLabel{ width: Fill, text: "Переслать в чат" }
@@ -1161,7 +1161,7 @@ script_mod! {
                                         }
                                         edit_history := GlassIsland{
                                             visible: false, width: Fill, height: 160, flow: Down
-                                            padding: 10, spacing: 6
+                                            padding: 12, spacing: 4
                                             View{
                                                 width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                                 message_detail_title := StrongLabel{ width: Fill, text: "История правок" }
@@ -1185,8 +1185,8 @@ script_mod! {
                                             cancel_compose := ChatAction{ text: "Отмена" }
                                         }
                                         attachment_draft := GlassIsland{
-                                            visible: false, width: Fill, height: Fit, flow: Right, spacing: 5
-                                            padding: Inset{ left: 10, right: 5, top: 4, bottom: 4 }, align: Align{ y: 0.5 }
+                                            visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                            padding: Inset{ left: 12, right: 4, top: 4, bottom: 4 }, align: Align{ y: 0.5 }
                                             draw_bg +: { corner: 12.0, tint: (C_SURFACE_RAISED), transmission: 0.36, surface_alpha: 0.82 }
                                             attachment_name := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: (C_TEXT) } }
                                             attachment_mode := ChatAction{ text: "Как файл" }
@@ -1196,7 +1196,7 @@ script_mod! {
 
                                     link_join_bar := View{
                                         visible: false, width: Fill, height: Fit, flow: Right, spacing: 8
-                                        align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 12, top: 6, bottom: 6 }
+                                        align: Align{ y: 0.5 }, padding: Inset{ left: 16, right: 12, top: 8, bottom: 8 }
                                         link_join_label := SmallLabel{ width: Fill }
                                         link_join_cancel := ChatAction{ text: "Отмена", height: 32 }
                                         link_join := ChatAction{ text: "Вступить", height: 32 }
@@ -1206,12 +1206,12 @@ script_mod! {
                                         SmallLabel{ text: "Канал только для чтения" }
                                     }
                                     send_options := GlassIsland{
-                                        width: Fill, height: Fit, visible: false, flow: Right{wrap: true}, align: Align{x: 1.0}, padding: 6, spacing: 6
+                                        width: Fill, height: Fit, visible: false, flow: Right{wrap: true}, align: Align{x: 1.0}, padding: 8, spacing: 4
                                         quiet_send := ChatAction{text: "Отправить без звука", height: 32}
                                         schedule_toggle := ChatAction{text: "Запланировать…", height: 32}
                                     }
                                     schedule_bar := View{
-                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 6
+                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
                                         padding: Inset{ left: 12, right: 12 }
                                         SmallLabel{ text: "Местное время" }
                                         schedule_date := SearchInput{ width: 196, empty_text: "ДД.ММ.ГГГГ ЧЧ:ММ" }
@@ -1231,7 +1231,7 @@ script_mod! {
                                     }
                                     composer := View{
                                         width: Fill, height: Fit
-                                        padding: Inset{ left: 12, top: 6, bottom: 10, right: 12 }
+                                        padding: Inset{ left: 12, top: 8, bottom: 12, right: 12 }
                                         GlassCapsule{
                                             width: Fill, height: Fit, flow: Right
                                             padding: Inset{ left: 8, right: 8, top: 4, bottom: 4 }
@@ -1240,7 +1240,7 @@ script_mod! {
                                             attach_file := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/paperclip.svg") } }
                                             draft := TextInput{
                                                 width: Fill, height: 40, margin: 0
-                                                padding: Inset{ left: 8, right: 8, top: 11, bottom: 11 }
+                                                padding: Inset{ left: 8, right: 8, top: 12, bottom: 12 }
                                                 empty_text: "Сообщение…"
                                                 draw_bg +: { pixel: fn() { return #00000000; } }
                                                 draw_text +: {
@@ -1264,7 +1264,7 @@ script_mod! {
                             }
                         }
                         stickers := SolidView{
-                            width: 298, height: Fill, flow: Down, spacing: 8, padding: 10, visible: false
+                            width: 298, height: Fill, flow: Down, spacing: 8, padding: 12, visible: false
                             show_bg: true, draw_bg +: {color: (C_PANEL)}
                             View{
                                 width: Fill, height: Fit, flow: Right, spacing: 2
@@ -1319,7 +1319,7 @@ script_mod! {
                         visible: false
                         width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
                         GlassIsland{
-                            width: 354, height: Fit, flow: Down, padding: 20, spacing: 10
+                            width: 354, height: Fit, flow: Down, padding: 20, spacing: 8
                             StrongLabel{ text: "Вход в Telegram", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
                             telegram_api := View{
                                 width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
@@ -1353,12 +1353,12 @@ script_mod! {
                         align: Align{ x: 0.5, y: 0.5 }
                         GlassIsland{
                             width: 380, height: Fit, flow: Down
-                            padding: 24, spacing: 10
+                            padding: 24, spacing: 8
                             View{
                                 width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
                                 PrismMark{}
                                 View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 3
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
                                     StrongLabel{ text: "Вход в Discord", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
                                     SmallLabel{ text: "Подключение из .env" }
                                 }
@@ -1405,63 +1405,38 @@ script_mod! {
                             StrongLabel{ text: "Главная", margin: Inset{ bottom: 4 }, draw_text +: { text_style: theme.font_bold { font_size: 26 } } }
                             SmallLabel{ text: "ПРИЛОЖЕНИЯ", draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 10 } } }
                             ModuleCard{
+                                // Brand marks are Simple Icons SVGs (CC0) on a disc in the brand colour.
                                 View{
-                                    width: 44, height: 44, show_bg: true
-                                    draw_bg +: {
-                                        pixel: fn() {
-                                            let sdf = Sdf2d.viewport(self.pos * 44.0);
-                                            sdf.box(0.5, 0.5, 43.0, 43.0, 6.5);
-                                            sdf.fill(mix(#868aff, #5255d9, self.pos.y));
-                                            sdf.box(9.0, 14.0, 26.0, 16.0, 4.0);
-                                            sdf.fill(#ffffff);
-                                            sdf.circle(13.0, 27.0, 4.5);
-                                            sdf.fill(#ffffff);
-                                            sdf.circle(31.0, 27.0, 4.5);
-                                            sdf.fill(#ffffff);
-                                            sdf.circle(17.0, 22.0, 2.6);
-                                            sdf.fill(#6266e9);
-                                            sdf.circle(27.0, 22.0, 2.6);
-                                            sdf.fill(#6266e9);
-                                            return sdf.result;
-                                        }
-                                    }
+                                    width: 44, height: 44, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
+                                    draw_bg +: { pixel: fn() {
+                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                        sdf.circle(22.0, 22.0, 22.0);
+                                        sdf.fill(#5865f2);
+                                        return sdf.result;
+                                    } }
+                                    Icon{ icon_walk: Walk{ width: 24, height: 24 }, draw_icon +: { color: #ffffff, svg: crate_resource("self:resources/icons/discord.svg") } }
                                 }
                                 View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 5
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
                                     StrongLabel{ text: "Discord" }
                                     profile_discord := SmallLabel{ width: Fill }
                                 }
                                 discord_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
                             }
                             telegram_module := ModuleCard{
+                                // White under the mark so its cut-out plane reads white.
                                 View{
-                                    width: 44, height: 44, show_bg: true
-                                    draw_bg +: {
-                                        pixel: fn() {
-                                            let sdf = Sdf2d.viewport(self.pos * 44.0);
-                                            sdf.box(0.5, 0.5, 43.0, 43.0, 6.5);
-                                            sdf.fill(mix(#55c7fa, #1987db, self.pos.y));
-                                            sdf.move_to(7.0, 22.0);
-                                            sdf.line_to(35.0, 11.0);
-                                            sdf.line_to(15.0, 25.0);
-                                            sdf.close_path();
-                                            sdf.fill(#ffffff);
-                                            sdf.move_to(15.0, 25.0);
-                                            sdf.line_to(35.0, 11.0);
-                                            sdf.line_to(17.0, 32.0);
-                                            sdf.close_path();
-                                            sdf.fill(#bbdfff);
-                                            sdf.move_to(19.0, 25.0);
-                                            sdf.line_to(35.0, 11.0);
-                                            sdf.line_to(30.0, 33.0);
-                                            sdf.close_path();
-                                            sdf.fill(#ffffff);
-                                            return sdf.result;
-                                        }
-                                    }
+                                    width: 44, height: 44, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
+                                    draw_bg +: { pixel: fn() {
+                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                        sdf.circle(22.0, 22.0, 19.0);
+                                        sdf.fill(#ffffff);
+                                        return sdf.result;
+                                    } }
+                                    Icon{ icon_walk: Walk{ width: 44, height: 44 }, draw_icon +: { color: #26a5e4, svg: crate_resource("self:resources/icons/telegram.svg") } }
                                 }
                                 View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 5
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
                                     StrongLabel{ text: "Telegram" }
                                     profile_telegram_row := View{
                                         width: Fill, height: Fit
@@ -1476,7 +1451,7 @@ script_mod! {
                                 View{
                                     width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                     View{
-                                        width: Fill, height: Fit, flow: Down, spacing: 5
+                                        width: Fill, height: Fit, flow: Down, spacing: 4
                                         StrongLabel{ text: "Дисковый кэш" }
                                         cache_size := SmallLabel{ text: "Вычисляю размер…" }
                                     }
@@ -1484,7 +1459,7 @@ script_mod! {
                                 }
                                 Line{}
                                 View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 5
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
                                     StrongLabel{ text: "Папка профиля" }
                                     profile_path := SmallLabel{ width: Fill }
                                 }
@@ -1502,7 +1477,7 @@ script_mod! {
                             width: Fill, height: Fill, flow: Overlay
                             quick_reactions := GlassIsland{
                                 width: 208, height: 36, flow: Right, visible: false
-                                padding: 4, spacing: 3
+                                padding: 4, spacing: 4
                                 draw_bg +: { corner: 18.0, transmission: 0.30, surface_alpha: 0.90, tint: (C_SURFACE_RAISED), edge_light: 0.57 }
                                 react_fire := QuickReaction{ text: "🔥" }
                                 react_heart := QuickReaction{ text: "❤️" }
@@ -1541,12 +1516,12 @@ script_mod! {
                             }
                             lightbox := View{
                                 visible: false, width: Fill, height: Fill, flow: Down
-                                padding: Inset{ top: 14, left: 20, right: 20, bottom: 20 }, spacing: 12
+                                padding: Inset{ top: 16, left: 20, right: 20, bottom: 20 }, spacing: 12
                                 show_bg: true
                                 draw_bg +: { pixel: fn() { return #090f19f2; } }
                                 lightbox_toolbar := GlassIsland{
                                     width: Fill, height: 42, flow: Right, spacing: 8
-                                    padding: Inset{ left: 12, right: 6 }, align: Align{ y: 0.5 }, spacing: 6
+                                    padding: Inset{ left: 12, right: 8 }, align: Align{ y: 0.5 }, spacing: 4
                                     View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: (C_PRIMARY)} }
                                     draw_bg +: { corner: 16.0, tint: (C_SURFACE_RAISED), transmission: 0.38, surface_alpha: 0.87 }
                                     lightbox_status := SmallLabel{ width: Fill, flow: Right }

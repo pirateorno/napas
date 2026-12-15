@@ -4,7 +4,10 @@ use super::*;
 
 impl App {
     pub(crate) fn status(&self, cx: &mut Cx, text: &str) {
-        self.ui.label(cx, ids!(status)).set_text(cx, text);
+        let label = self.ui.label(cx, ids!(status));
+        label.set_text(cx, text);
+        // An empty line would still push the composer away from the last message.
+        label.set_visible(cx, !text.is_empty());
     }
 
     pub(crate) fn show_home(&mut self, cx: &mut Cx, visible: bool) {

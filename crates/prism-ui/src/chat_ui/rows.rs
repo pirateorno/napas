@@ -422,8 +422,9 @@ impl App {
                 view.layout.align.y = 1.0;
                 view.layout.padding.left = side_inset;
                 view.layout.padding.right = side_inset;
-                view.layout.padding.top = if grouped { 2.0 } else { 4.0 };
-                view.layout.padding.bottom = if telegram && !broadcast { 2.0 } else { 4.0 };
+                // 4 px inside a sender's run, 12 px between runs, so grouping reads at a glance.
+                view.layout.padding.top = if grouped { 2.0 } else { 10.0 };
+                view.layout.padding.bottom = 2.0;
                 view.layout.spacing = if direct && !telegram { 0.0 } else { 8.0 };
             }
             if !local {

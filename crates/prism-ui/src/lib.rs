@@ -1141,7 +1141,7 @@ script_mod! {
                                     View{
                                         width: Fill, height: Fit, flow: Down, spacing: 4
                                         padding: Inset{ left: 20, right: 20, top: 4 }
-                                        status := SmallLabel{ width: Fill }
+                                        status := SmallLabel{ width: Fill, visible: false }
                                         forward_picker := GlassIsland{
                                             visible: false, width: Fill, height: 208, flow: Down
                                             padding: 12, spacing: 4

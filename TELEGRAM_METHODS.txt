@@ -25,7 +25,7 @@ grammers_client::Client (50 собственных публичных метод
     [x] Client::get_me
     [ ] Client::get_permissions
     [x] Client::iter_participants
-    [ ] Client::iter_profile_photos
+    [x] Client::iter_profile_photos
     [x] Client::join_chat
     [ ] Client::kick_participant
     [x] Client::parse_invite_link
@@ -348,14 +348,14 @@ tl::functions::channels (58)
     [ ] GetAdminLog
     [ ] GetChannelRecommendations
     [ ] GetChannels
-    [ ] GetFullChannel
+    [x] GetFullChannel
     [ ] GetGroupsForDiscussion
     [ ] GetInactiveChannels
     [ ] GetLeftChannels
     [ ] GetMessageAuthor
     [ ] GetMessages
     [ ] GetParticipant
-    [ ] GetParticipants
+    [x] GetParticipants
     [ ] GetSendAs
     [ ] InviteToChannel
     [x] JoinChannel
@@ -593,7 +593,7 @@ tl::functions::messages (269)
     [ ] GetFeaturedStickers
     [x] GetForumTopics
     [ ] GetForumTopicsById
-    [ ] GetFullChat
+    [x] GetFullChat
     [ ] GetFutureChatCreatorAfterLeave
     [ ] GetGameHighScores
     [ ] GetHistory
@@ -890,7 +890,7 @@ tl::functions::phone (43)
 
 tl::functions::photos (5)
     [ ] DeletePhotos
-    [ ] GetUserPhotos
+    [x] GetUserPhotos
     [ ] UpdateProfilePhoto
     [ ] UploadContactProfilePhoto
     [ ] UploadProfilePhoto
@@ -989,7 +989,7 @@ tl::functions::upload (8)
     [ ] SaveFilePart
 
 tl::functions::users (7)
-    [ ] GetFullUser
+    [x] GetFullUser
     [ ] GetRequirementsToContact
     [ ] GetSavedMusic
     [ ] GetSavedMusicById

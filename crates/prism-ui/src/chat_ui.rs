@@ -35,6 +35,8 @@ mod folders;
 #[cfg(feature = "telegram")]
 mod forums;
 #[cfg(feature = "telegram")]
+mod profile;
+#[cfg(feature = "telegram")]
 mod schedule;
 #[cfg(feature = "telegram")]
 mod stickers;
@@ -369,6 +371,9 @@ pub struct ChatUi {
     /// Forums whose topics are listed under them in the chat list.
     #[cfg(feature = "telegram")]
     forums_open: HashSet<EntityId>,
+    /// The chat whose profile card is open, and the card once it arrived.
+    #[cfg(feature = "telegram")]
+    profile: Option<(EntityId, Option<String>)>,
     /// Forums whose topic list was asked for and has not failed since.
     #[cfg(feature = "telegram")]
     topics_requested: HashSet<EntityId>,

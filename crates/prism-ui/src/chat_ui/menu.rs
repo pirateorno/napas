@@ -75,6 +75,10 @@ impl App {
                     return true;
                 }
                 #[cfg(feature = "telegram")]
+                if self.close_profile(cx) {
+                    return true;
+                }
+                #[cfg(feature = "telegram")]
                 if self.chat.dialog_options {
                     self.chat.dialog_options = false;
                     self.refresh_chat(cx);

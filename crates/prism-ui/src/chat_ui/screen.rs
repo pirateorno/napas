@@ -375,6 +375,7 @@ impl App {
                     .button(cx, ids!(folder_down))
                     .set_enabled(cx, chat.folder_neighbor(false).is_some());
             }
+            self.render_profile(cx);
             let options = channel.filter(|_| telegram && !searching);
             self.ui
                 .button(cx, ids!(dialog_options_toggle))

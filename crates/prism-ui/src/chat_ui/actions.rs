@@ -369,7 +369,7 @@ impl App {
 
     #[cfg(feature = "telegram")]
     pub(crate) fn telegram_dialog_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if self.folder_actions(cx, actions) {
+        if self.folder_actions(cx, actions) || self.profile_actions(cx, actions) {
             return true;
         }
         for (button, up) in [(ids!(folder_up), true), (ids!(folder_down), false)] {

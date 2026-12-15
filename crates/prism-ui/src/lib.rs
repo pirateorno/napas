@@ -1021,6 +1021,7 @@ script_mod! {
                                     visible: false, width: Fill, height: Fit, flow: Right{wrap: true}
                                     padding: 4, spacing: 6
                                     draw_bg +: { corner: 12.0, tint: #21374d, transmission: 0.33, surface_alpha: 0.84 }
+                                    show_profile := ChatAction{ text: "Профиль", height: 30 }
                                     pin_dialog := ChatAction{ text: "Закрепить чат", height: 30 }
                                     mute_dialog := ChatAction{ text: "Выключить уведомления", height: 30 }
                                     remove_dialog := ChatAction{ text: "Удалить диалог…", height: 30 }
@@ -1042,6 +1043,23 @@ script_mod! {
                                         width: Fill, height: Fit, flow: Right, spacing: 5, visible: false
                                         topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
                                         topic_create := ChatAction{ text: "Создать тему" }
+                                    }
+                                }
+                                chat_profile := GlassIsland{
+                                    visible: false, width: Fill, height: 300, flow: Down
+                                    padding: 10, spacing: 6
+                                    draw_bg +: { corner: 12.0, tint: #21374d, transmission: 0.33, surface_alpha: 0.84 }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                        profile_title := StrongLabel{ width: Fill, text: "" }
+                                        close_profile := ChatAction{ text: "Закрыть" }
+                                    }
+                                    profile_scroll := ScrollYView{
+                                        width: Fill, height: Fill, flow: Down
+                                        profile_body := SmallLabel{
+                                            width: Fill, height: Fit
+                                            flow: Right{wrap: true}
+                                        }
                                     }
                                 }
                                 pinned_bar := GlassIsland{

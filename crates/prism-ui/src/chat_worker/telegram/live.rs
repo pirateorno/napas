@@ -361,6 +361,19 @@ impl Live {
                     .map(|message| message.text);
                 Response::EditText(id, channel, result)
             }
+            Request::Profile(channel) => {
+                let card = self.client.profile(&channel);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let card = rpc(card)
+                        .await
+                        .map(Box::new)
+                        .map_err(|error| error.to_string());
+                    publish(&output, Response::Profile(channel, card));
+                    None
+                });
+                return;
+            }
             Request::StickerPacks(rev) => {
                 let sets = self.client.sticker_packs();
                 let output = output.clone();

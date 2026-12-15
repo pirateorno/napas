@@ -45,6 +45,8 @@ pub use stickers::{PackSticker, StickerPack};
 mod drafts;
 mod forum;
 pub use forum::ForumTopic;
+mod profile;
+pub use profile::{ProfileCard, ProfileKind, ProfileMember};
 mod links;
 pub(crate) use links::web_link;
 pub use links::{LinkTarget, TelegramLink};

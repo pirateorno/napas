@@ -146,6 +146,9 @@ pub enum Request {
     /// The comments of a channel post: (channel, post).
     #[cfg(feature = "telegram")]
     OpenComments(EntityId, EntityId),
+    /// The profile card of a chat.
+    #[cfg(feature = "telegram")]
+    Profile(EntityId),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -266,6 +269,9 @@ pub enum Response {
     /// A post's comment thread, listed and ready to open.
     #[cfg(feature = "telegram")]
     CommentsOpened(EntityId),
+    /// A chat's profile card, or why it could not be loaded.
+    #[cfg(feature = "telegram")]
+    Profile(EntityId, Result<Box<prism_telegram::ProfileCard>, String>),
     /// Where a t.me link leads: the link and its target.
     #[cfg(feature = "telegram")]
     Link(String, ChatResult<prism_telegram::LinkTarget>),
@@ -485,6 +491,7 @@ fn start_worker(
                 | Request::ForumTopics(..)
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
+                | Request::Profile(_)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)
@@ -584,6 +591,7 @@ fn start_worker(
                 | Request::ForumTopics(..)
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
+                | Request::Profile(_)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)

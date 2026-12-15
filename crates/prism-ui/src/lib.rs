@@ -21,6 +21,9 @@ script_mod! {
     use mod.prelude.widgets.*
     use mod.widgets.*
     use mod.widgets.ImageFit.*
+    // Type scale: 9.5 caption (time, badges), 10.5 secondary, 11.5 body and
+    // list titles, 13 chat and card titles, 17 screen headings, 26 hero.
+    // Emoji keep their own sizes.
     // Palette. Every colour of a control or label comes from here; only the
     // shader art (background glow, glass, drawn glyphs) keeps its own values.
     let C_BG = #10131f
@@ -48,7 +51,7 @@ script_mod! {
     let C_DANGER_HOVER = #ffd5d1
     let SmallLabel = Label{
         padding: 0
-        draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 11 } }
+        draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } }
     }
 
     let StrongLabel = Label{
@@ -269,7 +272,7 @@ script_mod! {
         }
         avatar_fallback := View{
             width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
-            avatar := StrongLabel{ draw_text +: { color: (C_TEXT), text_style: theme.font_bold { font_size: 12 } } }
+            avatar := StrongLabel{ draw_text +: { color: (C_TEXT), text_style: theme.font_bold { font_size: 11.5 } } }
         }
         avatar_photo := Image{
             width: Fill, height: Fill, fit: Stretch, visible: false
@@ -342,7 +345,7 @@ script_mod! {
         }
         draw_text +: {
             color: (C_TEXT_2), color_hover: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT), color_focus: (C_TEXT_BRIGHT)
-            text_style: theme.font_bold { font_size: 11 }
+            text_style: theme.font_bold { font_size: 10.5 }
         }
     }
 
@@ -384,7 +387,7 @@ script_mod! {
     let RailButton = SelectorButton{
         width: Fill, height: 36, align: Align{ x: 0.5, y: 0.80 }
         draw_bg +: { corner: 12.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
-        draw_text +: { text_style: theme.font_regular { font_size: 10 } }
+        draw_text +: { text_style: theme.font_regular { font_size: 9.5 } }
     }
 
     let ServiceButton = SelectorButton{
@@ -400,7 +403,7 @@ script_mod! {
         align: Align{ x: 0.0, y: 0.5 }
         draw_bg +: { corner: 16.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
         draw_text +: {
-            text_style: theme.font_regular { font_size: 12 }
+            text_style: theme.font_regular { font_size: 11.5 }
         }
     }
 
@@ -410,7 +413,7 @@ script_mod! {
         draw_bg +: { pixel: fn() { return #00000000; } }
         draw_text +: {
             color: (C_TEXT_2), color_hover: (C_ACCENT_TEXT), color_down: (C_ACCENT), color_focus: (C_ACCENT)
-            text_style +: { font_size: 11 }
+            text_style +: { font_size: 10.5 }
         }
     }
 
@@ -430,7 +433,7 @@ script_mod! {
         }
         draw_text +: {
             color: (C_TEXT), color_hover: (C_TEXT), color_down: (C_TEXT_BRIGHT), color_focus: (C_TEXT)
-            text_style +: { font_size: 11 }
+            text_style +: { font_size: 10.5 }
         }
     }
 
@@ -445,7 +448,7 @@ script_mod! {
             }
             View{
                 width: Fill, height: Fill, flow: Down, align: Align{ y: 0.5 }, spacing: 2
-                quote_author := StrongLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT), text_style +: { font_size: 10.5 } } }
+                quote_author := StrongLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT), text_style +: { font_size: 11.5 } } }
                 quote_body := SmallLabel{ width: Fill, draw_text +: { color: (C_TEXT), text_style +: { font_size: 10.5 } } }
             }
         }
@@ -529,7 +532,7 @@ script_mod! {
                 post_link_title := ReplyQuote{
                     align: Align{ x: 0.0, y: 0.5 }, padding: 0
                     draw_bg +: { color: #00000000, color_hover: #ffffff10 }
-                    draw_text +: { text_style: theme.font_bold { font_size: 12 } }
+                    draw_text +: { text_style: theme.font_bold { font_size: 11.5 } }
                 }
                 post_link_summary := SmallLabel{ width: Fill, flow: Right{wrap: true} }
             }
@@ -552,7 +555,7 @@ script_mod! {
         draw_text +: {
             color: (C_TEXT), color_focus: (C_TEXT_BRIGHT)
             color_empty: (C_TEXT_2), color_empty_hover: (C_TEXT_2), color_empty_focus: (C_TEXT_2)
-            text_style +: { font_size: 12 }
+            text_style +: { font_size: 11.5 }
         }
     }
 
@@ -626,7 +629,7 @@ script_mod! {
                 return sdf.result;
             }
         }
-        draw_text +: { color: (C_TEXT), color_disabled: (C_TEXT_3), text_style +: { font_size: 12 } }
+        draw_text +: { color: (C_TEXT), color_disabled: (C_TEXT_3), text_style +: { font_size: 11.5 } }
     }
 
     let ReactionStrip = #(ReactionStrip::register_widget(vm)){
@@ -652,7 +655,7 @@ script_mod! {
         draw_text +: {
             color: (C_TEXT), color_hover: (C_TEXT_BRIGHT), color_focus: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT)
             color_disabled: #a9b6c47a
-            text_style: theme.font_regular { font_size: 12 }
+            text_style: theme.font_regular { font_size: 11.5 }
         }
     }
 
@@ -675,7 +678,7 @@ script_mod! {
                         padding: Inset{ left: 20, right: 12, top: 4, bottom: 4 }
                         spacing: 4, align: Align{ y: 0.5 }
                         PrismMark{ width: 30, height: 30 }
-                        StrongLabel{ text: "Prism", margin: Inset{ left: 8, right: 24 }, draw_text +: { text_style +: { font_size: 15 } } }
+                        StrongLabel{ text: "Prism", margin: Inset{ left: 8, right: 24 }, draw_text +: { text_style +: { font_size: 13 } } }
                         home_service := ServiceButton{ text: "Главная" }
                         discord_service := ServiceButton{ text: "Discord" }
                         telegram_service := ServiceButton{ text: "Telegram", visible: false }
@@ -702,7 +705,7 @@ script_mod! {
                                         telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_icon +: { svg: crate_resource("self:resources/icons/menu.svg") } }
                                         profile_avatar := Avatar{ width: Fill, height: Fill, visible: false }
                                     }
-                                    account_badge := SmallLabel{ draw_text +: { text_style +: { font_size: 10 } } }
+                                    account_badge := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                 }
                                 saved_messages := RailButton{
                                     visible: false, height: 36, text: "", spacing: 0
@@ -718,7 +721,7 @@ script_mod! {
                                         folder_pick := RailButton{
                                             height: 62, align: Align{ x: 0.5, y: 0.82 }
                                             draw_bg +: { corner: 24.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
-                                            draw_text +: { text_style +: { font_size: 9 } }
+                                            draw_text +: { text_style +: { font_size: 9.5 } }
                                         }
                                         folder_glyph := View{
                                             width: Fill, height: 35, align: Align{ x: 0.5, y: 1.0 }
@@ -874,7 +877,7 @@ script_mod! {
                                                 width: Fill, height: Fit, flow: Down, spacing: 2
                                                 View{
                                                     width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
-                                                    nav_title := StrongLabel{ width: Fill, flow: Right, draw_text +: { text_style +: { font_size: 11 } } }
+                                                    nav_title := StrongLabel{ width: Fill, flow: Right, draw_text +: { text_style +: { font_size: 11.5 } } }
                                                 }
                                                 nav_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } } }
                                             }
@@ -906,7 +909,7 @@ script_mod! {
                                                     }
                                                     nav_sent := Receipt{}
                                                     nav_read := Receipt{ draw_bg +: { paired: 1.0 } }
-                                                    nav_time := SmallLabel{ draw_text +: { text_style +: { font_size: 10 } } }
+                                                    nav_time := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                                 }
                                                 nav_badge := RoundedView{
                                                     width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
@@ -950,8 +953,8 @@ script_mod! {
                                     channel_icon := Avatar{ width: 40, height: 40 }
                                     View{
                                         width: Fill, height: Fit, flow: Down, spacing: 2
-                                        channel_title := StrongLabel{ width: Fill, text: "general", draw_text +: { text_style: theme.font_bold { font_size: 12 } } }
-                                        channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10 } } }
+                                        channel_title := StrongLabel{ width: Fill, text: "general", draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
+                                        channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 9.5 } } }
                                     }
                                     focus_search := RoundAction{ text: "Поиск" }
                                     latest := RoundAction{ text: "К новым", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
@@ -1066,7 +1069,7 @@ script_mod! {
                                             width: Fill, height: Fit, flow: Down, spacing: 4
                                             author_header := View{
                                                 width: Fit, height: Fit, visible: false
-                                                author := StrongLabel{ draw_text +: { text_style +: { font_size: 11 } } }
+                                                author := StrongLabel{ draw_text +: { text_style +: { font_size: 11.5 } } }
                                             }
                                             bubble := IncomingBubble{
                                                 spacing: 4
@@ -1246,7 +1249,7 @@ script_mod! {
                                                 draw_text +: {
                                                     color: (C_TEXT), color_focus: (C_TEXT_BRIGHT)
                                                     color_empty: (C_TEXT_2), color_empty_hover: (C_TEXT_2), color_empty_focus: (C_TEXT_2)
-                                                    text_style +: { font_size: 12.5 }
+                                                    text_style +: { font_size: 11.5 }
                                                 }
                                             }
                                             record_status := SmallLabel{
@@ -1403,7 +1406,7 @@ script_mod! {
                             width: Fill, height: Fit, flow: Down
                             padding: Inset{ top: 36, bottom: 32, left: 24, right: 24 }, spacing: 12
                             StrongLabel{ text: "Главная", margin: Inset{ bottom: 4 }, draw_text +: { text_style: theme.font_bold { font_size: 26 } } }
-                            SmallLabel{ text: "ПРИЛОЖЕНИЯ", draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 10 } } }
+                            SmallLabel{ text: "ПРИЛОЖЕНИЯ", draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
                                 // Brand marks are Simple Icons SVGs (CC0) on a disc in the brand colour.
                                 View{
@@ -1445,7 +1448,7 @@ script_mod! {
                                 }
                                 telegram_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
                             }
-                            SmallLabel{ text: "ХРАНИЛИЩЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 10 } } }
+                            SmallLabel{ text: "ХРАНИЛИЩЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
                                 flow: Down, align: Align{ y: 0.0 }, spacing: 16
                                 View{

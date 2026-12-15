@@ -361,6 +361,21 @@ impl Live {
                     .map(|message| message.text);
                 Response::EditText(id, channel, result)
             }
+            Request::Moderate(chat, member, action) => {
+                let done = self.client.moderate(&chat, &member, action);
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(
+                        &output,
+                        match rpc(done).await {
+                            Ok(()) => Response::Status(action.done().into()),
+                            Err(error) => action_error("изменить права участника", error.as_ref()),
+                        },
+                    );
+                    None
+                });
+                return;
+            }
             Request::Profile(channel) => {
                 let card = self.client.profile(&channel);
                 let output = output.clone();

@@ -35,6 +35,8 @@ mod folders;
 #[cfg(feature = "telegram")]
 mod forums;
 #[cfg(feature = "telegram")]
+mod moderation;
+#[cfg(feature = "telegram")]
 mod profile;
 #[cfg(feature = "telegram")]
 mod schedule;
@@ -374,6 +376,9 @@ pub struct ChatUi {
     /// The chat whose profile card is open, and the card once it arrived.
     #[cfg(feature = "telegram")]
     profile: Option<(EntityId, Option<String>)>,
+    /// The message whose author the next click on «Исключить» removes.
+    #[cfg(feature = "telegram")]
+    confirm_kick: Option<EntityId>,
     /// Forums whose topic list was asked for and has not failed since.
     #[cfg(feature = "telegram")]
     topics_requested: HashSet<EntityId>,

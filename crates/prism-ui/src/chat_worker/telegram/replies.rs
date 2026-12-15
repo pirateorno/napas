@@ -104,7 +104,9 @@ pub(super) fn reply_unavailable(
             Response::Link(link, Err(reason.into()))
         }
         Request::ForumTopics(forum) => Response::ForumTopicsFailed(forum, reason.into()),
-        Request::CreateTopic(..) | Request::OpenComments(..) => Response::Status(reason.into()),
+        Request::CreateTopic(..) | Request::OpenComments(..) | Request::Moderate(..) => {
+            Response::Status(reason.into())
+        }
         Request::Profile(channel) => Response::Profile(channel, Err(reason.into())),
         Request::SendVoice(row, ..) | Request::SendRound(row, ..) => {
             Response::Saved(row.message.id, row.message.channel, Err(reason.into()))

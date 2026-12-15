@@ -27,12 +27,12 @@ grammers_client::Client (50 собственных публичных метод
     [x] Client::iter_participants
     [x] Client::iter_profile_photos
     [x] Client::join_chat
-    [ ] Client::kick_participant
+    [x] Client::kick_participant
     [x] Client::parse_invite_link
     [x] Client::resolve_peer
     [x] Client::resolve_username
-    [ ] Client::set_admin_rights
-    [ ] Client::set_banned_rights
+    [x] Client::set_admin_rights
+    [x] Client::set_banned_rights
 
   dialogs (4)
     [x] Client::clear_mentions
@@ -338,8 +338,8 @@ tl::functions::channels (58)
     [ ] DeleteHistory
     [ ] DeleteMessages
     [ ] DeleteParticipantHistory
-    [ ] EditAdmin
-    [ ] EditBanned
+    [x] EditAdmin
+    [x] EditBanned
     [ ] EditLocation
     [ ] EditPhoto
     [ ] EditTitle
@@ -515,7 +515,7 @@ tl::functions::messages (269)
     [x] CreateForumTopic
     [ ] DeclineUrlAuth
     [ ] DeleteChat
-    [ ] DeleteChatUser
+    [x] DeleteChatUser
     [ ] DeleteExportedChatInvite
     [ ] DeleteFactCheck
     [ ] DeleteHistory
@@ -532,7 +532,7 @@ tl::functions::messages (269)
     [ ] DeleteTopicHistory
     [ ] DiscardEncryption
     [ ] EditChatAbout
-    [ ] EditChatAdmin
+    [x] EditChatAdmin
     [ ] EditChatCreator
     [ ] EditChatDefaultBannedRights
     [ ] EditChatParticipantRank

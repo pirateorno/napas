@@ -149,6 +149,9 @@ pub enum Request {
     /// The profile card of a chat.
     #[cfg(feature = "telegram")]
     Profile(EntityId),
+    /// An admin action on a group member: (group, member, action).
+    #[cfg(feature = "telegram")]
+    Moderate(EntityId, EntityId, prism_telegram::Moderation),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
@@ -492,6 +495,7 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::Moderate(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)
@@ -592,6 +596,7 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::Moderate(..)
                 | Request::ReplyOriginal(..)
                 | Request::PostPreview(..)
                 | Request::OlderHistory(..)

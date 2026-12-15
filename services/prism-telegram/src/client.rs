@@ -45,6 +45,8 @@ pub use stickers::{PackSticker, StickerPack};
 mod drafts;
 mod forum;
 pub use forum::ForumTopic;
+mod admin;
+pub use admin::Moderation;
 mod profile;
 pub use profile::{ProfileCard, ProfileKind, ProfileMember};
 mod links;
@@ -1395,6 +1397,7 @@ async fn load_dialogs(
                     },
                     can_post: matches!(dialog.peer(), Peer::Channel(channel)
                         if channel.raw.creator || channel.admin_rights().is_some_and(|rights| rights.post_messages)),
+                    can_moderate: can_moderate(dialog.peer()),
                     photo_id: Some(match dialog.peer() {
                         Peer::User(user) => user.photo().map(|photo| photo.photo_id),
                         Peer::Group(group) => group.photo().map(|photo| photo.photo_id),
@@ -1601,6 +1604,24 @@ async fn peer_ref(session: &FileSession, channel: &EntityId) -> Result<PeerRef> 
         .await
         .map_err(|error| TelegramError::SessionStorage(Box::new(error)))?
         .ok_or(TelegramError::UnknownPeer)
+}
+
+/// Whether the account may remove and restrict members of a group.
+fn can_moderate(peer: &Peer) -> bool {
+    let Peer::Group(group) = peer else {
+        return false;
+    };
+    match &group.raw {
+        tl::enums::Chat::Channel(channel) => {
+            channel.creator
+                || channel.admin_rights.as_ref().is_some_and(|rights| {
+                    let tl::enums::ChatAdminRights::Rights(rights) = rights;
+                    rights.ban_users
+                })
+        }
+        tl::enums::Chat::Chat(chat) => chat.creator || chat.admin_rights.is_some(),
+        _ => false,
+    }
 }
 
 fn add_user(snapshot: &mut StateSnapshot, user_ids: &mut HashSet<EntityId>, user: &User) {

@@ -1579,6 +1579,13 @@ script_mod! {
                                 menu_history := MessageMenuItem{ text: "История правок", visible: false }
                                 menu_pin := MessageMenuItem{ text: "Закрепить", visible: false }
                                 menu_forward := MessageMenuItem{ text: "Переслать", visible: false }
+                                menu_mute := MessageMenuItem{ text: "Запретить писать", visible: false }
+                                menu_unrestrict := MessageMenuItem{ text: "Снять ограничения", visible: false }
+                                menu_promote := MessageMenuItem{ text: "Назначить админом", visible: false }
+                                menu_kick := MessageMenuItem{
+                                    text: "Исключить из группы", visible: false
+                                    draw_text +: { color: #ffc1be, color_hover: #ffdad6, color_focus: #ffdad6, color_down: #ffdad6 }
+                                }
                                 menu_edit := MessageMenuItem{ text: "Изменить" }
                                 menu_delete := MessageMenuItem{
                                     text: "Удалить"

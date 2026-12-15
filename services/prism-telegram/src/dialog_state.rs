@@ -8,6 +8,9 @@ pub struct DialogState {
     pub mute_until: i32,
     #[serde(default)]
     pub can_post: bool,
+    /// The account may remove and restrict members of this group.
+    #[serde(default)]
+    pub can_moderate: bool,
     #[serde(default)]
     pub subscribers: Option<i32>,
     /// None for older sessions, zero when Telegram reports no photo.

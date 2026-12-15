@@ -122,7 +122,14 @@ impl App {
         let deleted = row.deleted_at_ms.is_some();
         let telegram = self.chat.is_telegram();
         let translate = self.chat.can_translate(row);
+        #[cfg(feature = "telegram")]
+        let moderate = self
+            .chat
+            .can_moderate(&row.message.channel, &row.message.author);
+        #[cfg(not(feature = "telegram"))]
+        let moderate = false;
         let rows = (2
+            + 4 * u32::from(moderate)
             + u32::from(translate)
             + 2 * u32::from(own)
             + u32::from(row.has_edits)
@@ -197,6 +204,21 @@ impl App {
                 .button(cx, ids!(menu_forward))
                 .set_enabled(cx, !busy && !deleted);
         }
+        for button in [
+            ids!(menu_mute),
+            ids!(menu_unrestrict),
+            ids!(menu_promote),
+            ids!(menu_kick),
+        ] {
+            self.ui.button(cx, button).set_visible(cx, moderate);
+        }
+        #[cfg(feature = "telegram")]
+        {
+            self.chat.confirm_kick = None;
+            self.ui
+                .button(cx, ids!(menu_kick))
+                .set_text(cx, "Исключить из группы");
+        }
         for (id, enabled) in [
             (ids!(menu_edit), !deleted && !self.chat.read_only()),
             (ids!(menu_delete), true),
@@ -251,6 +273,10 @@ impl App {
     }
 
     pub(crate) fn message_menu_action(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        #[cfg(feature = "telegram")]
+        if let Some(action) = self.moderation_clicked(cx, actions) {
+            return action;
+        }
         let Some(message) = self.chat.message_menu.as_ref().map(|menu| &menu.message) else {
             return false;
         };

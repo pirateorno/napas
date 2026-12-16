@@ -168,6 +168,12 @@ pub enum Request {
     /// Data of a pressed inline callback button.
     #[cfg(feature = "telegram")]
     BotButton(EntityId, EntityId, Vec<u8>),
+    /// `@bot query` typed in a chat; the revision drops stale answers.
+    #[cfg(feature = "telegram")]
+    InlineQuery(u64, EntityId, String, String),
+    /// Sends an inline result: chat, query id and result id.
+    #[cfg(feature = "telegram")]
+    SendInline(EntityId, i64, String),
     /// Public chats outside the dialog list whose name matches: (revision, query).
     #[cfg(feature = "telegram")]
     SearchGlobal(u64, String),
@@ -306,6 +312,10 @@ pub enum Response {
     /// The own profile after `Load`, `None` after a saved change, or the error.
     #[cfg(feature = "telegram")]
     OwnProfile(Result<Option<prism_telegram::OwnProfile>, String>),
+    #[cfg(feature = "telegram")]
+    InlineResults(u64, Result<prism_telegram::InlineResults, String>),
+    #[cfg(feature = "telegram")]
+    InlineSent(EntityId, Result<(), String>),
     #[cfg(feature = "telegram")]
     GlobalSearch(u64, Result<Vec<prism_telegram::GlobalPeer>, String>),
     /// Where a t.me link leads: the link and its target.
@@ -531,6 +541,8 @@ fn start_worker(
                 | Request::OwnProfile(_)
                 | Request::Vote(..)
                 | Request::BotButton(..)
+                | Request::InlineQuery(..)
+                | Request::SendInline(..)
                 | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)
@@ -637,6 +649,8 @@ fn start_worker(
                 | Request::OwnProfile(_)
                 | Request::Vote(..)
                 | Request::BotButton(..)
+                | Request::InlineQuery(..)
+                | Request::SendInline(..)
                 | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)

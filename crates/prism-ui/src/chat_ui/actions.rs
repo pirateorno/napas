@@ -352,6 +352,12 @@ impl App {
             let draft = self.ui.text_input(cx, ids!(draft));
             if let Some(text) = draft.changed(actions) {
                 self.draft_changed(cx, &text);
+                #[cfg(feature = "telegram")]
+                self.inline_draft_changed(cx, &text);
+            }
+            #[cfg(feature = "telegram")]
+            if self.inline_actions(cx, actions) {
+                return;
             }
             if let Some((text, _)) = draft.returned(actions) {
                 self.submit(cx, &text);
@@ -635,6 +641,10 @@ impl App {
                         if !self.follow_link(cx, url) && markdown::is_web_link(url) {
                             open_link(cx, url);
                         }
+                    }
+                    ButtonAction::Text(text) => {
+                        let text = text.clone();
+                        self.submit(cx, &text);
                     }
                     ButtonAction::Copy(text) => {
                         cx.copy_to_clipboard(text);

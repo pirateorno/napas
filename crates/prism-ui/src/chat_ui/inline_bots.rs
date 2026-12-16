@@ -1,0 +1,143 @@
+//! Inline bots: `@bot query` in the composer shows the bot's results above it.
+
+use super::*;
+
+pub(super) const INLINE_SLOTS: [&[LiveId]; 8] = [
+    ids!(inline_0), ids!(inline_1), ids!(inline_2), ids!(inline_3),
+    ids!(inline_4), ids!(inline_5), ids!(inline_6), ids!(inline_7),
+];
+
+/// The query being typed and the bot's last answer to it.
+#[derive(Default)]
+pub(crate) struct InlineBot {
+    revision: u64,
+    /// `(bot, query)` waiting for the typing pause.
+    pending: Option<(String, String)>,
+    asked: Option<(String, String)>,
+    results: Option<prism_telegram::InlineResults>,
+    timer: Timer,
+}
+
+impl InlineBot {
+    pub(crate) fn is_timer(&self, event: &Event) -> bool {
+        self.timer.is_event(event).is_some()
+    }
+}
+
+impl App {
+    /// Called on every draft change: asks the bot after a short pause.
+    pub(super) fn inline_draft_changed(&mut self, cx: &mut Cx, text: &str) {
+        let wanted = self
+            .chat
+            .is_telegram()
+            .then(|| prism_telegram::parse_inline(text))
+            .flatten()
+            .map(|(bot, query)| (bot.to_owned(), query.to_owned()));
+        let inline = &mut self.chat.inline;
+        cx.stop_timer(inline.timer);
+        if wanted.is_none() {
+            inline.pending = None;
+            inline.asked = None;
+            if inline.results.take().is_some() {
+                self.render_inline(cx);
+            }
+            return;
+        }
+        if wanted != inline.asked {
+            inline.pending = wanted;
+            inline.timer = cx.start_timeout(0.35);
+        }
+    }
+
+    /// The typing pause ended: send the pending query.
+    pub(super) fn inline_timer(&mut self, cx: &mut Cx) {
+        let Some((bot, query)) = self.chat.inline.pending.take() else { return };
+        let Some(channel) = self.chat.channel.clone() else { return };
+        self.chat.inline.revision += 1;
+        let revision = self.chat.inline.revision;
+        if self.chat.send(Request::InlineQuery(revision, channel, bot.clone(), query.clone())) {
+            self.chat.inline.asked = Some((bot, query));
+        } else {
+            self.status(cx, "Не удалось спросить бота");
+        }
+    }
+
+    pub(super) fn inline_results(
+        &mut self,
+        cx: &mut Cx,
+        revision: u64,
+        results: Result<prism_telegram::InlineResults, String>,
+    ) {
+        if revision != self.chat.inline.revision || self.chat.inline.asked.is_none() {
+            return;
+        }
+        match results {
+            Ok(results) => self.chat.inline.results = Some(results),
+            Err(error) => {
+                self.chat.inline.results = None;
+                self.status(cx, &format!("Бот не ответил: {error}"));
+            }
+        }
+        self.render_inline(cx);
+    }
+
+    fn render_inline(&mut self, cx: &mut Cx) {
+        let results = self.chat.inline.results.as_ref();
+        let items = results.map_or(&[][..], |r| r.items.as_slice());
+        self.ui.view(cx, ids!(inline_panel)).set_visible(cx, results.is_some());
+        self.ui.label(cx, ids!(inline_title)).set_text(
+            cx,
+            &results.map_or(String::new(), |r| match r.items.len() {
+                0 => format!("@{} ничего не нашёл", r.bot),
+                _ => format!("@{}", r.bot),
+            }),
+        );
+        for (index, slot) in INLINE_SLOTS.into_iter().enumerate() {
+            let button = self.ui.button(cx, slot);
+            let item = items.get(index);
+            button.set_visible(cx, item.is_some());
+            if let Some(item) = item {
+                let text = if item.description.is_empty() {
+                    item.title.clone()
+                } else {
+                    format!("{} — {}", item.title, item.description)
+                };
+                button.set_text(cx, &shorten_label(&text, 420));
+            }
+        }
+        self.ui.widget(cx, ids!(chat_footer)).redraw(cx);
+    }
+
+    pub(super) fn inline_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        let Some(results) = &self.chat.inline.results else { return false };
+        let Some(index) = INLINE_SLOTS
+            .into_iter()
+            .position(|slot| self.ui.button(cx, slot).clicked(actions))
+        else {
+            return false;
+        };
+        let (Some(item), Some(channel)) = (results.items.get(index), self.chat.channel.clone())
+        else {
+            return true;
+        };
+        let request = Request::SendInline(channel, results.query_id, item.id.clone());
+        if self.chat.send(request) {
+            self.ui.text_input(cx, ids!(draft)).set_text(cx, "");
+            self.inline_draft_changed(cx, "");
+            self.status(cx, "Отправляю…");
+        }
+        true
+    }
+
+    pub(super) fn inline_sent(&mut self, cx: &mut Cx, channel: EntityId, result: Result<(), String>) {
+        match result {
+            // The bot's message is not echoed by updates; reload the chat to show it.
+            Ok(()) if self.chat.channel.as_ref() == Some(&channel) => {
+                self.status(cx, "");
+                self.open_chat(cx, channel, None);
+            }
+            Ok(()) => {}
+            Err(error) => self.status(cx, &format!("Не удалось отправить: {error}")),
+        }
+    }
+}

@@ -1300,6 +1300,19 @@ script_mod! {
                                                 }
                                             }
                                         }
+                                        inline_panel := GlassIsland{
+                                            visible: false, width: Fill, height: Fit, flow: Down
+                                            padding: 8, spacing: 2
+                                            inline_title := SmallLabel{ width: Fill, padding: Inset{ left: 6, bottom: 2 }, draw_text +: { color: (C_ACCENT_TEXT) } }
+                                            inline_0 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                            inline_1 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                            inline_2 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                            inline_3 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                            inline_4 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                            inline_5 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                            inline_6 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                            inline_7 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
+                                        }
                                         typing_indicator := View{
                                             width: Fill, height: Fit, visible: false
                                             typing := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }

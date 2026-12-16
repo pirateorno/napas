@@ -52,6 +52,8 @@ mod global_search;
 pub use global_search::GlobalPeer;
 pub use profile::{OwnProfile, ProfileCard, ProfileKind, ProfileMember};
 mod links;
+mod inline;
+pub use inline::{InlineItem, InlineResults, parse_inline};
 pub(crate) use links::web_link;
 pub use links::{LinkTarget, TelegramLink};
 mod video;

@@ -23,7 +23,7 @@ use grammers_client::{InvocationError, SignInError};
 pub use client::{
     DialogFolder, FolderEdit, ForumTopic, GlobalPeer, LinkPreview, LinkTarget, MAX_PHOTO_BYTES,
     MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MediaSource, Moderation, PackSticker, PostPreview,
-    OwnProfile, ProfileCard, ProfileKind, ProfileMember, RoundVideo, StickerPack, TelegramClient,
+    InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, StickerPack, TelegramClient,
     TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, VoiceNote,
 };
 pub use config::TelegramConfig;

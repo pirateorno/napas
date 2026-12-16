@@ -322,7 +322,7 @@ fn created_topic(updates: &tl::enums::Updates) -> Option<i32> {
 }
 
 /// A request ID for Telegram's duplicate detection, not a secret.
-fn random_id() -> i64 {
+pub(super) fn random_id() -> i64 {
     use std::hash::BuildHasher;
     std::collections::hash_map::RandomState::new().hash_one(std::time::SystemTime::now()) as i64
 }

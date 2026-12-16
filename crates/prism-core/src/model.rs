@@ -202,6 +202,8 @@ pub enum ButtonAction {
     Callback(Vec<u8>),
     Url(String),
     Copy(String),
+    /// A reply-keyboard button: pressing it sends its text.
+    Text(String),
     /// A kind Prism does not handle yet.
     Other,
 }

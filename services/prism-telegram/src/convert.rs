@@ -410,6 +410,19 @@ pub(crate) fn message_extras(message: &Message) -> prism_core::model::MessageExt
                     .collect()
             })
             .collect(),
+        Some(tl::enums::ReplyMarkup::ReplyKeyboardMarkup(markup)) => markup
+            .rows
+            .iter()
+            .map(|tl::enums::KeyboardButtonRow::Row(row)| {
+                row.buttons
+                    .iter()
+                    .map(|tl::enums::KeyboardButton::Button(button)| MessageButton {
+                        text: button.text.clone(),
+                        action: ButtonAction::Text(button.text.clone()),
+                    })
+                    .collect()
+            })
+            .collect(),
         _ => Vec::new(),
     };
     MessageExtras { poll, buttons }

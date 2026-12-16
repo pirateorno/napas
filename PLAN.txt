@@ -80,7 +80,7 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
     - [x] Закрепление чатов в пользовательских папках (messages::UpdateDialogFilter)
     - [x] Порядок пользовательских папок (messages::UpdateDialogFiltersOrder)
     - [x] Создание, изменение и удаление папок (messages::UpdateDialogFilter)
-    - [ ] Интерактив: инлайн-кнопки ботов (Update::CallbackQuery, messages::GetBotCallbackAnswer), инлайн-боты (Client::inline_query, SendInlineBotResult)
+    - [x] Интерактив: инлайн-кнопки ботов (Update::CallbackQuery, messages::GetBotCallbackAnswer), инлайн-боты (Client::inline_query, SendInlineBotResult)
     - [x] Перевод текста на русский (TranslateText)
     - [x] Отложенная отправка текста, фотографий и файлов (schedule_date)
     - [x] Опросы (SendVote, GetPollResults)

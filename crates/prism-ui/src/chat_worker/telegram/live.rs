@@ -386,6 +386,26 @@ impl Live {
                 });
                 return;
             }
+            Request::InlineQuery(revision, channel, bot, query) => {
+                let job = self.client.inline_query(&channel, bot, query);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let result = rpc(job).await.map_err(|e| e.to_string());
+                    publish(&output, Response::InlineResults(revision, result));
+                    None
+                });
+                return;
+            }
+            Request::SendInline(channel, query_id, id) => {
+                let job = self.client.send_inline(&channel, query_id, id);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let result = rpc(job).await.map_err(|e| e.to_string());
+                    publish(&output, Response::InlineSent(channel, result));
+                    None
+                });
+                return;
+            }
             Request::BotButton(channel, id, data) => {
                 let press = self.client.bot_callback(&channel, &id, data);
                 let output = output.clone();

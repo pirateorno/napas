@@ -1890,8 +1890,6 @@ script_mod! {
                                     View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: (C_PRIMARY)} }
                                     draw_bg +: { corner: 33.0, tint: (C_SURFACE_RAISED), transmission: 0.38, surface_alpha: 0.87 }
                                     lightbox_status := SmallLabel{ width: Fill, flow: Right }
-                                    lightbox_prev := ChatAction{ visible: false, text: "‹", width: 32, height: 32 }
-                                    lightbox_next := ChatAction{ visible: false, text: "›", width: 32, height: 32 }
                                     lightbox_save := ChatAction{ text: "Сохранить как…", height: 32 }
                                     lightbox_close := ChatAction{ text: "Закрыть", height: 32 }
                                 }
@@ -1918,6 +1916,13 @@ script_mod! {
                                         }
                                     }
                                     lightbox_toggle := ChatAction{ visible: false, width: Fill, height: Fill, text: "" }
+                                    // Arrows at the screen edges, above the image and the video toggle.
+                                    View{
+                                        width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }
+                                        lightbox_prev := ChatAction{ visible: false, text: "‹", width: 48, height: 64, draw_text +: { text_style +: { font_size: 22 } } }
+                                        View{ width: Fill, height: 1 }
+                                        lightbox_next := ChatAction{ visible: false, text: "›", width: 48, height: 64, draw_text +: { text_style +: { font_size: 22 } } }
+                                    }
                                 }
                             }
                         }

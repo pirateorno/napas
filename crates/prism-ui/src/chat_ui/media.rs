@@ -37,11 +37,9 @@ impl App {
                             self.ui.widget(cx, ids!(lightbox_image)).area(),
                             mouse.abs,
                         )
-                        && !area_contains(
-                            cx,
-                            self.ui.widget(cx, ids!(lightbox_toolbar)).area(),
-                            mouse.abs,
-                        ) =>
+                        && ![ids!(lightbox_toolbar), ids!(lightbox_prev), ids!(lightbox_next)]
+                            .into_iter()
+                            .any(|id| area_contains(cx, self.ui.widget(cx, id).area(), mouse.abs)) =>
                 {
                     self.close_lightbox(cx);
                     return true;

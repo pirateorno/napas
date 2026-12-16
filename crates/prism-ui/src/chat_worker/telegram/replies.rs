@@ -84,6 +84,7 @@ pub(super) fn reply_unavailable(
         | Request::SwapFolders(..)
         | Request::PinDialog(..)
         | Request::DeleteDialog(..)
+        | Request::ClearHistory(..)
         | Request::NextPin(..)
         | Request::UnpinAll(..)
         | Request::Unpin { .. }

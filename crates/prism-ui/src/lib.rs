@@ -830,6 +830,22 @@ script_mod! {
         }
     }
 
+    // Icon over a caption, like the round actions under a Telegram profile.
+    let ProfileAction = Button{
+        width: Fill, height: 56, flow: Down, spacing: 4, margin: 0
+        align: Align{ x: 0.5, y: 0.5 }, padding: 6
+        icon_walk: Walk{ width: 20, height: 20 }
+        draw_icon +: { color: (C_ACCENT_TEXT) }
+        draw_bg +: {
+            border_radius: 10.0, border_size: 0.0, color_dither: 0.0
+            color: #ffffff10, color_hover: #ffffff1c, color_focus: #ffffff1c, color_down: #ffffff28
+        }
+        draw_text +: {
+            color: (C_TEXT), color_hover: (C_TEXT_BRIGHT), color_focus: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT)
+            text_style: theme.font_regular { font_size: 9.5 }
+        }
+    }
+
     let SettingsItem = MessageMenuItem{
         height: 42, spacing: 18, padding: Inset{ left: 14, right: 8 }
         icon_walk: Walk{ width: 20, height: 20 }
@@ -1604,6 +1620,8 @@ script_mod! {
                                         topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
                                         topic_create := IconAction{ text: "Создать тему", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
                                     }
+                                    view_profile := MessageMenuItem{ text: "Открыть профиль", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
+                                    clear_history := MessageMenuItem{ text: "Очистить историю", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                     remove_dialog := MessageMenuItem{
                                         text: "Удалить чат"
                                         draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
@@ -1714,19 +1732,36 @@ script_mod! {
                                         profile_page := View{
                                             width: Fill, height: Fit, flow: Down, visible: false
                                             spacing: 10
-                                            profile_header := View{
-                                                visible: false, width: Fill, height: 280, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }
-                                                profile_photo := Image{ width: Fill, height: Fill, fit: Smallest }
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ top: 4, bottom: 6 }
                                                 View{
-                                                    width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }, padding: 6
-                                                    profile_prev := ChatAction{ visible: false, text: "‹", width: 32, height: 32 }
-                                                    View{ width: Fill, height: 1 }
-                                                    profile_next := ChatAction{ visible: false, text: "›", width: 32, height: 32 }
+                                                    width: 96, height: 96, flow: Overlay
+                                                    profile_big_avatar := Avatar{ width: 96, height: 96 }
+                                                    profile_avatar_open := ChatAction{ width: Fill, height: Fill, text: "" }
                                                 }
-                                                View{
-                                                    width: Fill, height: Fill, flow: Down, align: Align{ x: 0.5, y: 1.0 }, padding: 6
-                                                    profile_photo_count := SmallLabel{ text: "" }
-                                                }
+                                                profile_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
+                                                profile_status := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
+                                            }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8
+                                                profile_message := ProfileAction{ text: "Сообщение", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
+                                                profile_mute := ProfileAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                                                profile_more := ProfileAction{ text: "Ещё", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
+                                            }
+                                            profile_phone_row := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
+                                                profile_phone := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                                SmallLabel{ text: "Телефон" }
+                                            }
+                                            profile_about_row := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
+                                                profile_about := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                                SmallLabel{ text: "О себе" }
+                                            }
+                                            profile_username_row := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
+                                                profile_username := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                                SmallLabel{ text: "Имя пользователя" }
                                             }
                                             profile_scroll := ScrollYView{
                                                 width: Fill, height: 360, flow: Down

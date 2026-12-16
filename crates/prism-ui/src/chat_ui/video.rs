@@ -39,6 +39,7 @@ impl App {
             video: Some(kind),
             album: Vec::new(),
             at: 0,
+            profile: false,
         });
         self.ui.button(cx, ids!(lightbox_prev)).set_visible(cx, false);
         self.ui.button(cx, ids!(lightbox_next)).set_visible(cx, false);
@@ -241,6 +242,7 @@ fn lightbox_ignores_stale_videos_and_reports_failures() {
         video: Some(VideoKind::Round),
         album: Vec::new(),
         at: 0,
+        profile: false,
     });
     // An answer for an earlier Lightbox must not start a player.
     app.video_loaded(&mut cx, 2, Ok(vec![0; 16]));

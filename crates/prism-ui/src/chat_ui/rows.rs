@@ -813,7 +813,8 @@ impl App {
                     || retry
                     || link.is_some()
                     || photo.is_some()
-                    || document.is_some(),
+                    || document.is_some()
+                    || !row.extras.is_empty(),
             );
             let target = item.widget(cx, ids!(reveal_media));
             set_visibility(cx, target, hidden || retry);

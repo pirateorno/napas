@@ -830,6 +830,28 @@ impl TelegramClient {
         Ok(())
     }
 
+    /// Clears a private chat's history for this account only.
+    pub async fn clear_history(&self, channel: &EntityId) -> Result<()> {
+        let peer = self.dialog_ref(channel).await?;
+        loop {
+            let tl::enums::messages::AffectedHistory::History(done) = self
+                .client
+                .invoke(&tl::functions::messages::DeleteHistory {
+                    just_clear: true,
+                    revoke: false,
+                    peer: peer.into(),
+                    max_id: 0,
+                    min_date: None,
+                    max_date: None,
+                })
+                .await?;
+            // A non-zero offset means Telegram stopped early; repeat until done.
+            if done.offset <= 0 {
+                return Ok(());
+            }
+        }
+    }
+
     pub async fn clear_mentions(&self, channel: &EntityId) -> Result<()> {
         self.client
             .clear_mentions(self.dialog_ref(channel).await?)

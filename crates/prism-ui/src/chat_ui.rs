@@ -179,6 +179,8 @@ struct Lightbox {
     /// Message ids of the album the photo belongs to; arrows step through them.
     album: Vec<EntityId>,
     at: usize,
+    /// Shows the open profile's photos; arrows step through them.
+    profile: bool,
 }
 
 struct PostPreview {
@@ -399,6 +401,7 @@ pub struct ChatUi {
     topics_requested: HashSet<EntityId>,
     #[cfg(feature = "telegram")]
     confirm_unpin_all: bool,
+    confirm_clear_history: bool,
     /// The chat the next click on «Удалить» in its menu removes.
     #[cfg(feature = "telegram")]
     remove_dialog: Option<EntityId>,

@@ -339,6 +339,17 @@ impl Actor {
                         Request::SwapFolders(first, second) => self.swap_folders(first, second).await,
                         Request::PinDialog(channel, folder, pinned) => self.pin_dialog(channel, folder, pinned).await,
                         Request::DeleteDialog(channel) => self.delete_dialog(channel).await,
+                        Request::ClearHistory(channel) => {
+                            let Some(live) = self.live.as_ref().filter(|live| live.events.is_some()) else {
+                                self.emit(Response::Status("Диалог недоступен".into()));
+                                continue;
+                            };
+                            let status = match rpc(live.client.clear_history(&channel)).await {
+                                Ok(()) => "История очищена".to_owned(),
+                                Err(error) => format!("Не удалось очистить историю: {error}"),
+                            };
+                            self.emit(Response::Status(status));
+                        }
                         Request::NextPin(channel, current) => {
                             if self.pinned_chat.as_ref().is_some_and(|(_,id)| id==&channel)
                                 && let Some(live)=self.live.as_ref().filter(|live|live.events.is_some()) {

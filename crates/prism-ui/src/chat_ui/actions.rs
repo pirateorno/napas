@@ -461,8 +461,8 @@ impl App {
 
     #[cfg(feature = "telegram")]
     pub(crate) fn queue_telegram_action(&self, cx: &mut Cx, request: Request) -> bool {
+        // Success needs no status: the answer updates the screen or says what went wrong.
         if self.chat.send(request) {
-            self.status(cx, "Выполняю…");
             true
         } else {
             self.status(cx, "Не удалось поставить запрос в очередь");

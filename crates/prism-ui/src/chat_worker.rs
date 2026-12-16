@@ -219,6 +219,8 @@ pub enum Request {
     PinDialog(EntityId, Option<i32>, bool),
     #[cfg(feature = "telegram")]
     DeleteDialog(EntityId),
+    /// Clears a private chat's history on this side only.
+    ClearHistory(EntityId),
     #[cfg(feature = "telegram")]
     UnpinAll(EntityId),
     #[cfg(feature = "telegram")]
@@ -551,6 +553,7 @@ fn start_worker(
                 | Request::ClearMentions(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
+                | Request::ClearHistory(..)
                 | Request::PinDialog(..)
                 | Request::SwapFolders(..)
                 | Request::EditFolder(..)
@@ -656,6 +659,7 @@ fn start_worker(
                 | Request::ClearMentions(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
+                | Request::ClearHistory(..)
                 | Request::PinDialog(..)
                 | Request::SwapFolders(..)
                 | Request::EditFolder(..)

@@ -112,6 +112,7 @@ impl App {
         self.dismiss_message_menu(cx);
         self.chat.remove_dialog = None;
         self.chat.confirm_unpin_all = false;
+        self.chat.confirm_clear_history = false;
         self.chat.dialog_menu = Some(DialogMenu {
             channel,
             bounds: Rect { pos: at, size: dvec2(MENU_WIDTH, 0.0) },
@@ -154,6 +155,8 @@ impl App {
             (ids!(unpin_all), main && !topic && open && chat.pinned.is_some()),
             (ids!(dialog_folders), main && !topic && !menu.header && !folders.is_empty()),
             (ids!(dialog_back), !main),
+            (ids!(view_profile), main && menu.header && chat.is_telegram()),
+            (ids!(clear_history), main && menu.header && chat.is_telegram() && channel.kind == ChannelKind::Direct && !chat.owned(id)),
             (ids!(remove_dialog), main && !topic && !chat.owned(id)),
         ];
         let in_forum = channel.parent.as_ref().is_some_and(|parent| chat.is_forum(parent));
@@ -198,6 +201,10 @@ impl App {
         self.ui.button(cx, ids!(unpin_all)).set_text(
             cx,
             if chat.confirm_unpin_all { "Нажмите ещё раз" } else { "Открепить все сообщения" },
+        );
+        self.ui.button(cx, ids!(clear_history)).set_text(
+            cx,
+            if chat.confirm_clear_history { "Нажмите ещё раз" } else { "Очистить историю" },
         );
         let remove = match channel.kind {
             ChannelKind::Direct => "Удалить чат",
@@ -283,6 +290,18 @@ impl App {
                 return true;
             }
             Request::DeleteDialog(channel)
+        } else if clicked(self, cx, ids!(view_profile)) {
+            self.close_dialog_menu(cx);
+            #[cfg(feature = "telegram")]
+            self.open_profile(cx, channel);
+            return true;
+        } else if clicked(self, cx, ids!(clear_history)) {
+            if !self.chat.confirm_clear_history {
+                self.chat.confirm_clear_history = true;
+                self.rerender_dialog_menu(cx);
+                return true;
+            }
+            Request::ClearHistory(channel)
         } else if clicked(self, cx, ids!(mute_dialog)) {
             Request::MuteChat(channel, !state.muted(unix_millis() / 1000))
         } else if clicked(self, cx, ids!(pin_dialog))
@@ -359,19 +378,11 @@ impl App {
                     "Настройки".to_owned()
                 }
             }
-            Some(Modal::Profile(channel, text)) => {
-                let name = self
-                    .chat
-                    .snapshot
-                    .channels
-                    .iter()
-                    .find(|item| &item.id == channel)
-                    .map_or("Профиль", |item| item.name.as_str())
-                    .to_owned();
+            Some(Modal::Profile(_, text)) => {
                 self.ui
                     .label(cx, ids!(profile_body))
                     .set_text(cx, text.as_deref().unwrap_or("Загружаю профиль…"));
-                name
+                "Информация".to_owned()
             }
             Some(Modal::Moderation { name, author, .. }) => {
                 self.ui.button(cx, ids!(menu_kick)).set_text(

@@ -330,6 +330,7 @@ impl App {
             video: None,
             album,
             at,
+            profile: false,
         });
         let many = self.chat.lightbox.as_ref().is_some_and(|l| l.album.len() > 1);
         self.ui.button(cx, ids!(lightbox_prev)).set_visible(cx, many);
@@ -358,6 +359,10 @@ impl App {
     #[cfg(feature = "telegram")]
     pub(crate) fn step_lightbox(&mut self, cx: &mut Cx, step: isize) {
         let Some(lightbox) = &self.chat.lightbox else { return };
+        if lightbox.profile {
+            self.step_profile_photo(cx, step);
+            return;
+        }
         let Some(next) = lightbox
             .at
             .checked_add_signed(step)

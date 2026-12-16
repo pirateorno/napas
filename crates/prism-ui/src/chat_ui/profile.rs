@@ -10,8 +10,13 @@ impl App {
     pub(super) fn open_profile(&mut self, cx: &mut Cx, channel: EntityId) {
         if self.queue_telegram_action(cx, Request::Profile(channel.clone())) {
             self.chat.profile_photos.clear();
-            self.show_profile_photo(cx);
+            self.chat.profile_photo_at = 0;
+            for id in [ids!(profile_phone_row), ids!(profile_about_row), ids!(profile_username_row)] {
+                self.ui.view(cx, id).set_visible(cx, false);
+            }
+            self.ui.label(cx, ids!(profile_status)).set_text(cx, "");
             self.open_modal(cx, overlays::Modal::Profile(channel, None));
+            self.render_profile_header(cx);
         }
     }
 
@@ -25,6 +30,13 @@ impl App {
             || prism_telegram::split_topic(open).is_some_and(|(owner, _)| &owner == channel)
     }
 
+    fn profile_channel(&self) -> Option<EntityId> {
+        match &self.chat.modal {
+            Some(overlays::Modal::Profile(channel, _)) => Some(channel.clone()),
+            _ => None,
+        }
+    }
+
     pub(super) fn profile_photos_response(
         &mut self,
         cx: &mut Cx,
@@ -36,44 +48,114 @@ impl App {
         }
         self.chat.profile_photos = images.into_iter().map(|i| i.into_new_texture(cx)).collect();
         self.chat.profile_photo_at = 0;
-        self.show_profile_photo(cx);
+        self.render_profile_header(cx);
     }
 
-    fn show_profile_photo(&mut self, cx: &mut Cx) {
-        let photos = &self.chat.profile_photos;
-        let at = self.chat.profile_photo_at.min(photos.len().saturating_sub(1));
-        self.ui.view(cx, ids!(profile_header)).set_visible(cx, !photos.is_empty());
+    /// Avatar, name and the mute label of the open profile.
+    fn render_profile_header(&mut self, cx: &mut Cx) {
+        let Some(channel) = self.profile_channel() else { return };
+        let name = self
+            .chat
+            .snapshot
+            .channels
+            .iter()
+            .find(|item| item.id == channel)
+            .map_or(String::new(), |item| item.name.clone());
+        let photo = self
+            .chat
+            .profile_photos
+            .first()
+            .cloned()
+            .or_else(|| self.chat.photos.get(&channel).cloned().flatten());
+        let avatar = self.ui.widget(cx, ids!(profile_big_avatar));
+        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
+        bind_avatar_photo(cx, &avatar, photo);
+        self.ui.label(cx, ids!(profile_name)).set_text(cx, &name);
+        let muted = self.chat.dialog_state(&channel).muted(unix_millis() / 1000);
         self.ui
-            .image(cx, ids!(profile_photo))
-            .set_texture(cx, photos.get(at).cloned());
-        let many = photos.len() > 1;
-        self.ui.button(cx, ids!(profile_prev)).set_visible(cx, many && at > 0);
-        self.ui.button(cx, ids!(profile_next)).set_visible(cx, many && at + 1 < photos.len());
-        self.ui.label(cx, ids!(profile_photo_count)).set_text(
-            cx,
-            &if many { format!("{} из {}", at + 1, photos.len()) } else { String::new() },
-        );
+            .button(cx, ids!(profile_mute))
+            .set_text(cx, if muted { "Включить звук" } else { "Без звука" });
         self.ui.widget(cx, ids!(modal)).redraw(cx);
     }
 
-    pub(super) fn profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        let step: isize = if self.ui.button(cx, ids!(profile_prev)).clicked(actions) {
-            -1
-        } else if self.ui.button(cx, ids!(profile_next)).clicked(actions) {
-            1
-        } else {
-            return false;
-        };
-        if let Some(at) = self
+    /// Opens the profile photos full screen, newest first.
+    fn open_profile_photos(&mut self, cx: &mut Cx) {
+        let Some(texture) = self.chat.profile_photos.first().cloned() else { return };
+        let Some(channel) = self.profile_channel() else { return };
+        self.chat.profile_photo_at = 0;
+        self.chat.lightbox = Some(Lightbox {
+            #[cfg(not(target_os = "android"))]
+            channel: channel.clone(),
+            #[cfg(not(target_os = "android"))]
+            message: channel,
+            #[cfg(not(target_os = "android"))]
+            revealed: None,
+            filename: String::new(),
+            video: None,
+            album: Vec::new(),
+            at: 0,
+            profile: true,
+        });
+        self.ui.button(cx, ids!(lightbox_save)).set_visible(cx, false);
+        self.ui.view(cx, ids!(lightbox)).set_visible(cx, true);
+        self.show_profile_lightbox(cx, texture);
+    }
+
+    pub(super) fn step_profile_photo(&mut self, cx: &mut Cx, step: isize) {
+        let Some(at) = self
             .chat
             .profile_photo_at
             .checked_add_signed(step)
             .filter(|&at| at < self.chat.profile_photos.len())
-        {
-            self.chat.profile_photo_at = at;
-            self.show_profile_photo(cx);
+        else {
+            return;
+        };
+        self.chat.profile_photo_at = at;
+        let texture = self.chat.profile_photos[at].clone();
+        self.show_profile_lightbox(cx, texture);
+    }
+
+    fn show_profile_lightbox(&mut self, cx: &mut Cx, texture: Texture) {
+        let (at, count) = (self.chat.profile_photo_at, self.chat.profile_photos.len());
+        self.ui.image(cx, ids!(lightbox_image)).set_texture(cx, Some(texture));
+        // Arrows only where there is a photo to go to.
+        self.ui.button(cx, ids!(lightbox_prev)).set_visible(cx, at > 0);
+        self.ui.button(cx, ids!(lightbox_next)).set_visible(cx, at + 1 < count);
+        self.lightbox_status(cx, &format!("Фото профиля · {} из {count}", at + 1));
+        self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
+    }
+
+    pub(super) fn profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        let Some(channel) = self.profile_channel() else { return false };
+        if self.ui.button(cx, ids!(profile_avatar_open)).clicked(actions) {
+            self.open_profile_photos(cx);
+            return true;
         }
-        true
+        if self.ui.button(cx, ids!(profile_message)).clicked(actions) {
+            self.close_modal(cx);
+            if self.chat.channel.as_ref() != Some(&channel) {
+                self.open_chat(cx, channel, None);
+            }
+            self.ui.text_input(cx, ids!(draft)).set_key_focus(cx);
+            return true;
+        }
+        if self.ui.button(cx, ids!(profile_mute)).clicked(actions) {
+            let muted = self.chat.dialog_state(&channel).muted(unix_millis() / 1000);
+            self.queue_telegram_action(cx, Request::MuteChat(channel, !muted));
+            self.ui
+                .button(cx, ids!(profile_mute))
+                .set_text(cx, if muted { "Без звука" } else { "Включить звук" });
+            return true;
+        }
+        let more = self.ui.button(cx, ids!(profile_more));
+        if more.clicked(actions) {
+            let rect = more.area().rect(cx);
+            self.close_modal(cx);
+            self.open_dialog_menu(cx, channel, rect.pos + dvec2(0.0, rect.size.y + 4.0), true);
+            return true;
+        }
+        false
     }
 
     pub(super) fn profile_response(
@@ -85,6 +167,25 @@ impl App {
         if !self.profile_open_for(&channel) {
             return;
         }
+        if let Ok(card) = &card {
+            let now = unix_millis() / 1000;
+            let status = card.presence.and_then(|p| presence_label(p, now)).or_else(|| {
+                card.members.map(|n| {
+                    let word = if card.kind == ProfileKind::Channel { "подписчиков" } else { "участников" };
+                    format!("{n} {word}")
+                })
+            });
+            self.ui.label(cx, ids!(profile_status)).set_text(cx, &status.unwrap_or_default());
+            let username = card.username.as_ref().map(|u| format!("@{u}"));
+            for (row, label, value) in [
+                (ids!(profile_phone_row), ids!(profile_phone), card.phone.clone()),
+                (ids!(profile_about_row), ids!(profile_about), card.about.as_ref().map(|a| a.trim().to_owned())),
+                (ids!(profile_username_row), ids!(profile_username), username),
+            ] {
+                self.ui.view(cx, row).set_visible(cx, value.is_some());
+                self.ui.label(cx, label).set_text(cx, value.as_deref().unwrap_or(""));
+            }
+        }
         let Some(overlays::Modal::Profile(_, text)) = &mut self.chat.modal else {
             return;
         };
@@ -93,6 +194,7 @@ impl App {
             Err(error) => format!("Не удалось загрузить профиль: {error}"),
         });
         self.render_overlays(cx);
+        self.render_profile_header(cx);
     }
 }
 
@@ -234,6 +336,7 @@ impl App {
     }
 }
 
+/// What the rows above do not show: kind, counts, role and members.
 fn profile_text(card: &ProfileCard, now: i64) -> String {
     let mut lines = Vec::new();
     lines.push(
@@ -245,23 +348,6 @@ fn profile_text(card: &ProfileCard, now: i64) -> String {
         }
         .to_owned(),
     );
-    if let Some(username) = &card.username {
-        lines.push(format!("@{username} · t.me/{username}"));
-    }
-    if let Some(phone) = &card.phone {
-        lines.push(phone.clone());
-    }
-    if let Some(presence) = card
-        .presence
-        .and_then(|presence| presence_label(presence, now))
-    {
-        lines.push(presence);
-    }
-    if let Some(about) = &card.about {
-        lines.push(String::new());
-        lines.push(about.trim().to_owned());
-        lines.push(String::new());
-    }
     let mut counts = Vec::new();
     if let Some(members) = card.members {
         counts.push(format!(
@@ -360,7 +446,7 @@ mod tests {
         };
         assert_eq!(
             profile_text(&card, 100),
-            "Группа\n@rust_ru · t.me/rust_ru\n\nПро Rust\n\n\
+            "Группа\n\
              Участники: 5 · Администраторы: 1\nВы администратор\n\n\
              Участники:\nАня — Создатель · Онлайн\nБорис · Онлайн\nи ещё 3"
         );

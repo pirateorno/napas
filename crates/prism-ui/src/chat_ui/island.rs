@@ -148,12 +148,13 @@ impl App {
     }
 
     pub(super) fn island_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        let inside = self.ui.widget(cx, ids!(island));
-        let desktop = self.ui.widget(cx, ids!(island_notice));
-        if ![inside, desktop]
-            .iter()
-            .any(|capsule| capsule.button(cx, ids!(island_open)).clicked(actions))
-        {
+        let capsules = [self.ui.widget(cx, ids!(island)), self.ui.widget(cx, ids!(island_notice))];
+        let clicked = |cx: &mut Cx, button| capsules.iter().any(|capsule| capsule.button(cx, button).clicked(actions));
+        if clicked(cx, ids!(island_close)) {
+            self.hide_island(cx);
+            return true;
+        }
+        if !clicked(cx, ids!(island_open)) {
             return false;
         }
         let chat = self.chat.island.chat.take();

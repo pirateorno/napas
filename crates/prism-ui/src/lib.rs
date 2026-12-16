@@ -814,18 +814,23 @@ script_mod! {
     let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
     // Floating Island: a message from another chat, opened with one click.
     let IslandFace = View{
-        width: Fill, height: Fill, flow: Overlay
+        width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }
+        // The open target stops short of the close button so the two never overlap.
         View{
-            width: Fill, height: Fill, flow: Right, spacing: 10
-            padding: Inset{ left: 10, right: 20 }, align: Align{ y: 0.5 }
-            island_avatar := Avatar{ width: 36, height: 36 }
+            width: Fill, height: Fill, flow: Overlay
             View{
-                width: Fill, height: Fit, flow: Down, spacing: 2
-                island_title := StrongLabel{ width: Fill }
-                island_text := SmallLabel{ width: Fill }
+                width: Fill, height: Fill, flow: Right, spacing: 10
+                padding: Inset{ left: 10, right: 8 }, align: Align{ y: 0.5 }
+                island_avatar := Avatar{ width: 36, height: 36 }
+                View{
+                    width: Fill, height: Fit, flow: Down, spacing: 2
+                    island_title := StrongLabel{ width: Fill }
+                    island_text := SmallLabel{ width: Fill }
+                }
             }
+            island_open := ChatAction{ width: Fill, height: Fill, text: "" }
         }
-        island_open := ChatAction{ width: Fill, height: Fill, text: "" }
+        island_close := RoundAction{ width: 28, height: 28, margin: Inset{ right: 12 }, text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
     }
     // Real glass: blurs and bends the window's own content under it.
     let IslandCapsule = LensedRoundedView{

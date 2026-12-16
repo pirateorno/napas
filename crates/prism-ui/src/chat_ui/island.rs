@@ -14,13 +14,13 @@ const MAX_TEXT: usize = 44;
 
 #[derive(Default)]
 pub(super) struct Island {
-    chat: Option<EntityId>,
+    pub(super) chat: Option<EntityId>,
     /// The island shows the playing track and its controls.
     pub(super) music: bool,
     timer: Timer,
     /// Prism's own window is in the background: the island goes to the desktop.
     pub(super) background: bool,
-    notice: bool,
+    pub(super) notice: bool,
     #[cfg(windows)]
     window: crate::island_window::IslandWindow,
 }
@@ -92,6 +92,10 @@ impl App {
         capsule
     }
 
+    pub(super) fn drop_island_timer(&mut self, cx: &mut Cx) {
+        cx.stop_timer(self.chat.island.timer);
+    }
+
     /// Restarts the island's time on screen.
     pub(super) fn keep_island(&mut self, cx: &mut Cx) {
         cx.stop_timer(self.chat.island.timer);
@@ -141,6 +145,8 @@ impl App {
                 if self.chat.island.notice {
                     self.hide_island(cx);
                 }
+                #[cfg(all(windows, feature = "telegram"))]
+                self.sync_music_island(cx);
                 false
             }
             Event::WindowLostFocus(id) if Some(*id) == main => {
@@ -149,6 +155,8 @@ impl App {
             }
             _ if self.chat.island.timer.is_event(event).is_some() => {
                 self.hide_island(cx);
+                #[cfg(all(windows, feature = "telegram"))]
+                self.sync_music_island(cx);
                 true
             }
             _ => false,
@@ -159,7 +167,13 @@ impl App {
         let capsules = [self.ui.widget(cx, ids!(island)), self.ui.widget(cx, ids!(island_notice))];
         let clicked = |cx: &mut Cx, button| capsules.iter().any(|capsule| capsule.button(cx, button).clicked(actions));
         if clicked(cx, ids!(island_close)) {
+            #[cfg(all(windows, feature = "telegram"))]
+            if self.chat.island.music {
+                self.dismiss_music_island();
+            }
             self.hide_island(cx);
+            #[cfg(all(windows, feature = "telegram"))]
+            self.sync_music_island(cx);
             return true;
         }
         if !clicked(cx, ids!(island_open)) {

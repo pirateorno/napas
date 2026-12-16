@@ -18,6 +18,8 @@ pub(super) struct Music {
     state: Option<State>,
     /// The last track played, still shown while Spotify is paused.
     track: Option<(String, String)>,
+    /// The island's close button hid the track until the next one.
+    dismissed: bool,
 }
 
 impl App {
@@ -34,6 +36,7 @@ impl App {
         self.chat.music.open = true;
         self.refresh_screen(cx);
         self.refresh_music(cx);
+        self.sync_music_island(cx);
     }
 
     pub(super) fn music_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
@@ -55,18 +58,51 @@ impl App {
             let next = (track, artist);
             let changed = self.chat.music.track.as_ref() != Some(&next);
             self.chat.music.track = Some(next);
-            // The tab already shows it; at startup a track that was playing is no news.
-            if changed && !first && !(self.chat.music.open && self.chat.home && !self.chat.island.background) {
-                self.show_track_island(cx);
+            if changed {
+                self.chat.music.dismissed = false;
+                // On the desktop a new track shows for a while; at startup it is no news.
+                if !first && self.chat.island.background && !self.island_busy() {
+                    self.show_track_island(cx);
+                }
             }
         }
         self.refresh_music(cx);
+        self.sync_music_island(cx);
     }
 
     fn show_track_island(&mut self, cx: &mut Cx) {
         let Some((track, artist)) = self.chat.music.track.clone() else { return };
         let capsule = self.present_island(cx, &track, &artist, true);
         island_avatar(cx, &capsule, &track, None);
+        self.refresh_music(cx);
+    }
+
+    /// The island shows a message now.
+    fn island_busy(&self) -> bool {
+        self.chat.island.chat.is_some()
+    }
+
+    /// In the window the island holds the track for as long as Spotify has
+    /// one, outside the «Музыка» tab; a message takes its place for a while.
+    pub(super) fn sync_music_island(&mut self, cx: &mut Cx) {
+        if self.chat.island.background || self.island_busy() {
+            return;
+        }
+        let music = &self.chat.music;
+        let running = matches!(music.state, Some(State::Playing { .. } | State::Paused));
+        let want = music.spotify && running && music.track.is_some() && !music.dismissed
+            && !(music.open && self.chat.home);
+        if want {
+            self.show_track_island(cx);
+            // Stays until something else needs the island.
+            self.drop_island_timer(cx);
+        } else if self.chat.island.music && !self.chat.island.notice {
+            self.hide_island(cx);
+        }
+    }
+
+    pub(super) fn dismiss_music_island(&mut self) {
+        self.chat.music.dismissed = true;
     }
 
     /// The tab and the island's play/pause follow Spotify's state.
@@ -119,6 +155,7 @@ impl App {
                 }
             }
             self.refresh_music(cx);
+            self.sync_music_island(cx);
             return true;
         }
         let island = self.chat.island.music;

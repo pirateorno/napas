@@ -8,7 +8,7 @@ use prism_spotify::{Command, NowPlaying};
 
 use crate::spotify_worker::{self, SpotifyRequest, SpotifyUpdate};
 
-use super::island::island_avatar;
+use super::island::island_picture;
 use super::*;
 
 #[derive(Default)]
@@ -24,6 +24,10 @@ pub(super) struct Music {
     now: Option<NowPlaying>,
     cover: Option<(String, Option<Texture>)>,
     error: Option<String>,
+    /// When `now` came: the position moves on from there while it plays.
+    at: Option<std::time::Instant>,
+    /// Timed lyrics of this track and artist; empty when there are none.
+    lyrics: Option<(String, String, prism_spotify::Lyrics)>,
 }
 
 impl Music {
@@ -39,6 +43,33 @@ impl Music {
     fn playing(&self) -> bool {
         self.signed_in == Some(true) && self.now.is_some()
     }
+
+    /// Where the track is now, in milliseconds.
+    fn position(&self) -> u32 {
+        let Some(now) = &self.now else { return 0 };
+        let since = self.at.filter(|_| now.playing).map_or(0, |at| at.elapsed().as_millis() as u32);
+        now.progress_ms.saturating_add(since).min(now.duration_ms.max(now.progress_ms))
+    }
+
+    /// The lyrics line sung at this moment, if the track has timed lyrics.
+    fn lyric(&self) -> &str {
+        let (Some(now), Some((track, artist, lines))) = (&self.now, &self.lyrics) else { return "" };
+        if (track, artist) != (&now.track, &now.artist) {
+            return "";
+        }
+        lyric_at(lines, self.position())
+    }
+}
+
+/// The last line that has started by `position`.
+fn lyric_at(lines: &[(u32, String)], position: u32) -> &str {
+    let index = lines.partition_point(|(at, _)| *at <= position);
+    index.checked_sub(1).map_or("", |index| lines[index].1.as_str())
+}
+
+fn clock(ms: u32) -> String {
+    let seconds = ms / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 impl App {
@@ -53,7 +84,7 @@ impl App {
         self.chat.music.open = true;
         self.refresh_screen(cx);
         self.refresh_music(cx);
-        self.sync_music_island(cx);
+        self.update_island(cx);
     }
 
     pub(super) fn drain_music(&mut self, cx: &mut Cx) {
@@ -73,21 +104,16 @@ impl App {
                 }
                 SpotifyUpdate::Open(url) => open_link(cx, &url),
                 SpotifyUpdate::Playing(now) => {
-                    let new_track = now.as_ref().map(|now| (&now.track, &now.artist))
-                        != music.now.as_ref().map(|now| (&now.track, &now.artist));
                     music.now = now;
+                    music.at = Some(std::time::Instant::now());
                     music.error = None;
-                    // On the desktop a new track shows for a while.
-                    if new_track && self.chat.island.background && self.chat.island.chat.is_none() {
-                        self.show_track_island(cx);
-                    }
                 }
                 SpotifyUpdate::Cover(url, image) => {
                     let texture = image.map(|image| image.into_new_texture(cx));
                     music.cover = Some((url, texture));
-                    if self.chat.island.music {
-                        self.show_track_island(cx);
-                    }
+                }
+                SpotifyUpdate::Lyrics(track, artist, lines) => {
+                    music.lyrics = Some((track, artist, lines.unwrap_or_default()));
                 }
                 SpotifyUpdate::Error(error) => {
                     music.signing_in = false;
@@ -97,31 +123,36 @@ impl App {
         }
         if changed {
             self.refresh_music(cx);
-            self.sync_music_island(cx);
+            self.update_island(cx);
         }
     }
 
-    fn show_track_island(&mut self, cx: &mut Cx) {
-        let Some(now) = self.chat.music.now.clone() else { return };
-        let capsule = self.present_island(cx, &now.track, &now.artist, true);
-        island_avatar(cx, &capsule, &now.track, self.chat.music.cover());
-        self.refresh_music(cx);
+    /// The island holds the track while Spotify has one; in the window not
+    /// over the «Музыка» tab, which shows it already.
+    pub(super) fn music_on_island(&self, background: bool) -> bool {
+        self.chat.music.playing() && (background || !(self.chat.music.open && self.chat.home))
     }
 
-    /// In the window the island holds the track for as long as Spotify has
-    /// one, outside the «Музыка» tab; a message takes its place for a while.
-    pub(super) fn sync_music_island(&mut self, cx: &mut Cx) {
-        if self.chat.island.background || self.chat.island.chat.is_some() {
-            return;
+    /// The equalizer, the time and the lyrics line, a few times a second.
+    pub(super) fn tick_music_island(&mut self, cx: &mut Cx) {
+        let music = &self.chat.music;
+        let Some(now) = &music.now else { return };
+        let position = music.position();
+        let progress = if now.duration_ms == 0 { 0.0 } else { position as f32 / now.duration_ms as f32 };
+        let phase = (unix_millis() % 600_000) as f32 / 1000.0 * 6.0;
+        let elapsed = clock(position);
+        let left = format!("-{}", clock(now.duration_ms.saturating_sub(position)));
+        let lyric = music.lyric().to_owned();
+        for face in self.island_faces(cx) {
+            for bars in [ids!(island_mini_bars), ids!(island_bars)] {
+                face.view(cx, bars).set_uniform(cx, live_id!(phase), &[phase]);
+            }
+            face.view(cx, ids!(island_progress)).set_uniform(cx, live_id!(progress), &[progress]);
+            face.label(cx, ids!(island_elapsed)).set_text(cx, &elapsed);
+            face.label(cx, ids!(island_left)).set_text(cx, &left);
+            face.label(cx, ids!(island_lyric)).set_text(cx, &lyric);
         }
-        let want = self.chat.music.playing() && !(self.chat.music.open && self.chat.home);
-        if want {
-            self.show_track_island(cx);
-            // Stays until something else needs the island.
-            self.drop_island_timer(cx);
-        } else if self.chat.island.music && !self.chat.island.notice {
-            self.hide_island(cx);
-        }
+        self.ui.redraw(cx);
     }
 
     /// The tab and the island's play/pause follow Spotify's state.
@@ -155,7 +186,20 @@ impl App {
         if has_track {
             let initial: String = track.chars().next().map_or("?".into(), |ch| ch.to_uppercase().collect());
             tab_cover.label(cx, ids!(avatar)).set_text(cx, &initial);
-            super::rows::bind_avatar_photo(cx, &tab_cover, cover);
+            super::rows::bind_avatar_photo(cx, &tab_cover, cover.clone());
+        }
+        if let Some(now) = &music.now {
+            let (track, artist, playing) = (now.track.clone(), now.artist.clone(), now.playing);
+            for face in self.island_faces(cx) {
+                face.label(cx, ids!(island_track)).set_text(cx, &track);
+                face.label(cx, ids!(island_artist)).set_text(cx, &artist);
+                for picture in [ids!(island_mini), ids!(island_cover)] {
+                    island_picture(cx, &face.widget(cx, picture), &track, cover.clone());
+                }
+                for bars in [ids!(island_mini_bars), ids!(island_bars)] {
+                    face.view(cx, bars).set_uniform(cx, live_id!(playing), &[if playing { 1.0 } else { 0.0 }]);
+                }
+            }
         }
         for place in [ids!(music_controls), ids!(island), ids!(island_notice)] {
             let place = self.ui.widget(cx, place);
@@ -188,14 +232,11 @@ impl App {
                 music.error = Some("Spotify занят, попробуйте ещё раз".into());
             }
             self.refresh_music(cx);
-            self.sync_music_island(cx);
+            self.update_island(cx);
             return true;
         }
-        let mut places = vec![self.ui.widget(cx, ids!(music_controls))];
-        // A drag that ends on a button is not a press.
-        if self.chat.island.music && !self.chat.island.dragged {
-            places.extend([self.ui.widget(cx, ids!(island)), self.ui.widget(cx, ids!(island_notice))]);
-        }
+        let [window, desktop] = self.island_faces(cx);
+        let places = [self.ui.widget(cx, ids!(music_controls)), window, desktop];
         let command = [
             (ids!(music_prev), Command::Previous),
             (ids!(music_play), Command::Play),
@@ -218,9 +259,20 @@ impl App {
             }
         }
         self.refresh_music(cx);
-        if self.chat.island.notice {
-            self.keep_island(cx);
-        }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lyric_line_follows_the_position() {
+        let lines = vec![(1_000, "one".to_owned()), (4_000, "two".to_owned())];
+        assert_eq!(lyric_at(&lines, 500), "");
+        assert_eq!(lyric_at(&lines, 1_000), "one");
+        assert_eq!(lyric_at(&lines, 9_000), "two");
+        assert_eq!(clock(83_000), "1:23");
     }
 }

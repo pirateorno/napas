@@ -9,7 +9,7 @@ use std::{
 };
 
 use makepad_widgets::{ToUISender, image_cache::ImageBuffer};
-use prism_spotify::{Command, NowPlaying, Spotify, SpotifyError};
+use prism_spotify::{Command, Lyrics, NowPlaying, Spotify, SpotifyError};
 
 /// How often the playing track is asked while signed in.
 const POLL: Duration = Duration::from_secs(1);
@@ -29,6 +29,8 @@ pub(crate) enum SpotifyUpdate {
     Open(String),
     Playing(Option<NowPlaying>),
     Cover(String, Option<ImageBuffer>),
+    /// Timed lyrics for this track and artist; None when LRCLIB has none.
+    Lyrics(String, String, Option<Lyrics>),
     Error(String),
 }
 
@@ -63,6 +65,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
     send(SpotifyUpdate::SignedIn(signed_in));
     let mut last: Option<NowPlaying> = None;
     let mut cover: Option<String> = None;
+    let mut lyrics_for: Option<(String, String)> = None;
     let mut last_error: Option<String> = None;
     loop {
         let request = if signed_in {
@@ -118,6 +121,15 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                         .and_then(|bytes| crate::telegram_media::image_buffer(&bytes, COVER_SIDE));
                     send(SpotifyUpdate::Cover(url.clone(), image));
                     cover = Some(url);
+                }
+                if let Some(now) = now.as_ref() {
+                    let key = (now.track.clone(), now.artist.clone());
+                    if lyrics_for.as_ref() != Some(&key) {
+                        // No lyrics is not an error worth showing: the line just stays empty.
+                        let lines = runtime.block_on(spotify.lyrics(now)).ok().flatten();
+                        send(SpotifyUpdate::Lyrics(key.0.clone(), key.1.clone(), lines));
+                        lyrics_for = Some(key);
+                    }
                 }
                 if now != last {
                     send(SpotifyUpdate::Playing(now.clone()));

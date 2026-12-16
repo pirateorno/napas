@@ -11,8 +11,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             EnumWindows, GWL_EXSTYLE, GetCursorPos, GetWindowRect, GWL_STYLE, GetWindowLongPtrW, GetWindowTextW,
             GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible, SPI_GETWORKAREA,
-            SW_HIDE, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_SHOWWINDOW,
+            SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_SHOWWINDOW,
             SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
             SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
             WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
@@ -22,12 +22,8 @@ use windows_sys::Win32::{
 
 const ISLAND_TITLE: &str = "Prism Island";
 const MAIN_TITLE: &str = "Prism";
-/// Logical size of the capsule and its gap to the work area's edge.
-const WIDTH: f64 = 400.0;
-const HEIGHT: f64 = 72.0;
-const MARGIN: f64 = 16.0;
-/// Diameter of the region's corner: the capsule's 13 pt radius (`corner: 27` in lib.rs).
-const CORNER: f64 = 26.0;
+/// Gap between the island and the top of the work area, in logical pixels.
+const MARGIN: f64 = 10.0;
 
 /// The island window, found once Makepad has made it.
 #[derive(Default)]
@@ -35,11 +31,6 @@ pub(crate) struct IslandWindow {
     hwnd: Option<HWND>,
     /// Lookups stop after this many events: no window means no desktop island.
     tries: u32,
-    /// Top-left corner the island was dragged to, in screen pixels.
-    position: Option<(i32, i32)>,
-    /// A press on the island: the cursor and the window's corner then.
-    press: Option<(POINT, (i32, i32))>,
-    moved: bool,
 }
 
 impl IslandWindow {
@@ -55,9 +46,10 @@ impl IslandWindow {
         self.hwnd.is_some()
     }
 
-    /// Shows the island in the bottom-right corner of the work area, above
-    /// every window, without taking the focus.
-    pub(crate) fn show(&mut self) -> bool {
+    /// Shows the island at the top centre of the work area at this logical
+    /// size and corner radius, above every window, without taking the focus.
+    /// Also puts it back on top: Win+D («Show desktop») hides even topmost windows.
+    pub(crate) fn show(&mut self, size: (f64, f64), radius: f64) -> bool {
         if !self.ready() {
             return false;
         }
@@ -70,54 +62,34 @@ impl IslandWindow {
             return false;
         }
         let scale = f64::from(unsafe { GetDpiForWindow(hwnd) }.max(96)) / 96.0;
-        let (w, h, gap) = (
-            (WIDTH * scale).round() as i32,
-            (HEIGHT * scale).round() as i32,
-            (MARGIN * scale).round() as i32,
-        );
-        let corner = (CORNER * scale).round() as i32;
-        // A dragged island keeps its place, pulled back inside a work area that shrank.
-        let (x, y) = self.position.map_or((work.right - w - gap, work.bottom - h - gap), |(x, y)| {
-            (x.clamp(work.left, (work.right - w).max(work.left)), y.clamp(work.top, (work.bottom - h).max(work.top)))
-        });
+        let px = |value: f64| (value * scale).round() as i32;
+        let (w, h) = (px(size.0), px(size.1));
+        let corner = px(radius * 2.0);
+        let x = work.left + (work.right - work.left - w) / 2;
+        let y = work.top + px(MARGIN);
         unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                // Win+D hides the window itself; show it again without the focus.
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
             SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, corner, corner), 1);
             SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         true
     }
 
-    pub(crate) fn begin_drag(&mut self) {
-        let Some(hwnd) = self.hwnd else { return };
+    /// The mouse is over the island: it grows like on hover in the window.
+    pub(crate) fn cursor_inside(&self) -> bool {
+        let Some(hwnd) = self.hwnd else { return false };
         let mut cursor = POINT::default();
         let mut rect = RECT::default();
-        if unsafe { GetCursorPos(&mut cursor) } != 0 && unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
-            self.press = Some((cursor, (rect.left, rect.top)));
-            self.moved = false;
+        unsafe {
+            IsWindowVisible(hwnd) != 0
+                && GetCursorPos(&mut cursor) != 0
+                && GetWindowRect(hwnd, &mut rect) != 0
+                && (rect.left..rect.right).contains(&cursor.x)
+                && (rect.top..rect.bottom).contains(&cursor.y)
         }
-    }
-
-    /// Follows the cursor once it has moved `slop` logical pixels; true while it does.
-    pub(crate) fn drag(&mut self, slop: f64) -> bool {
-        let (Some(hwnd), Some((start, (left, top)))) = (self.hwnd, self.press) else { return false };
-        let mut cursor = POINT::default();
-        if unsafe { GetCursorPos(&mut cursor) } == 0 {
-            return false;
-        }
-        let (dx, dy) = (cursor.x - start.x, cursor.y - start.y);
-        let scale = f64::from(unsafe { GetDpiForWindow(hwnd) }.max(96)) / 96.0;
-        if !self.moved && f64::from(dx).hypot(f64::from(dy)) < slop * scale {
-            return false;
-        }
-        self.moved = true;
-        let (x, y) = (left + dx, top + dy);
-        self.position = Some((x, y));
-        unsafe { SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE) };
-        true
-    }
-
-    pub(crate) fn end_drag(&mut self) {
-        self.press = None;
     }
 
     pub(crate) fn hide(&self) {

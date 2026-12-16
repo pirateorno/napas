@@ -1,38 +1,77 @@
-//! Floating Island: a capsule with the latest message from another chat. Over
-//! the window while Prism has the focus, otherwise in a notice window above
-//! every other window of the desktop. A click opens that chat; it hides itself
-//! after a while. It also shows the track Spotify starts (`music.rs`).
+//! Dynamic Island, like the iPhone's: a black pill at the top centre of the
+//! window that grows into a card. It holds the playing track (`music.rs`):
+//! compact with the cover and an equalizer, a card with lyrics, time and
+//! buttons while the mouse is over it. A new message from another chat takes
+//! its place for a while. While Prism is in the background the island lives
+//! in a topmost window at the top of the desktop (`island_window.rs`).
 
 use prism_telegram::split_topic;
 
 use super::*;
 
-const SHOW_FOR: f64 = 6.0;
+/// How long a message stays on the island.
+const MESSAGE_FOR: f64 = 6.0;
 /// Older messages arrive in bulk when the account catches up after a reconnect.
 const FRESH_MS: i64 = 60_000;
 const MAX_TEXT: usize = 44;
+/// Hover, the equalizer, the time and the lyrics move at this pace.
+const TICK: f64 = 0.12;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Shape {
+    Compact,
+    Card,
+    Message,
+}
+
+impl Shape {
+    fn size(self) -> DVec2 {
+        match self {
+            Shape::Compact => dvec2(210.0, 38.0),
+            Shape::Card => dvec2(420.0, 196.0),
+            Shape::Message => dvec2(400.0, 76.0),
+        }
+    }
+
+    fn radius(self) -> f64 {
+        match self {
+            Shape::Compact => 19.0,
+            Shape::Card => 34.0,
+            Shape::Message => 38.0,
+        }
+    }
+
+    fn content(self) -> &'static [LiveId] {
+        match self {
+            Shape::Compact => ids!(island_compact),
+            Shape::Card => ids!(island_card),
+            Shape::Message => ids!(island_message),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Island {
+    /// The chat of the message on the island.
     pub(super) chat: Option<EntityId>,
-    /// The island shows the playing track and its controls.
-    pub(super) music: bool,
-    timer: Timer,
+    message_timer: Timer,
     /// Prism's own window is in the background: the island goes to the desktop.
     pub(super) background: bool,
-    pub(super) notice: bool,
+    /// The island is on the desktop now, not in the window.
+    notice: bool,
     #[cfg(windows)]
     window: crate::island_window::IslandWindow,
-    /// Where the island was dragged in the window, from its centred place.
-    offset: DVec2,
-    /// A press on the island: where it began and the offset then.
-    press: Option<(DVec2, DVec2)>,
-    /// The press moved the island: its release is not a click.
-    pub(super) dragged: bool,
+    /// What the island shows or grows into; None while hidden.
+    shape: Option<Shape>,
+    /// Its size on screen, on the way to `shape`'s.
+    size: DVec2,
+    frame: NextFrame,
+    tick: Timer,
+    ticks: u32,
+    hover: bool,
+    /// The mouse in the main window, for hover.
+    mouse: DVec2,
 }
-
-/// A press that moves less than this is still a click.
-const DRAG_SLOP: f64 = 4.0;
 
 impl ChatUi {
     /// Whether a new message deserves the island: fresh and from an unmuted chat.
@@ -56,60 +95,37 @@ impl ChatUi {
     }
 }
 
-/// The capsule's round picture: a photo, or the title's first letter.
-pub(super) fn island_avatar(cx: &mut Cx, capsule: &WidgetRef, title: &str, photo: Option<Texture>) {
-    let avatar = capsule.widget(cx, ids!(island_avatar));
+/// A round picture on the island: a photo, or the title's first letter.
+pub(super) fn island_picture(cx: &mut Cx, avatar: &WidgetRef, title: &str, photo: Option<Texture>) {
     let initial: String = title.chars().next().map_or("?".into(), |ch| ch.to_uppercase().collect());
     avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
-    super::rows::bind_avatar_photo(cx, &avatar, photo);
+    super::rows::bind_avatar_photo(cx, avatar, photo);
 }
 
 impl App {
+    /// Both faces of the island: in the window and on the desktop.
+    pub(super) fn island_faces(&self, cx: &mut Cx) -> [WidgetRef; 2] {
+        [self.ui.widget(cx, ids!(island)), self.ui.widget(cx, ids!(island_notice))]
+    }
+
     pub(super) fn show_island(&mut self, cx: &mut Cx, row: ChatMessage) {
         if !self.chat.wants_island(&row, unix_millis()) {
             return;
         }
         let (title, text) = self.chat.island_lines(&row);
-        let capsule = self.present_island(cx, &title, &text, false);
         let channel = row.message.channel;
         // A topic shows its forum's photo.
         let peer = split_topic(&channel).map_or_else(|| channel.clone(), |(forum, _)| forum);
         let photo = self.chat.avatar_photo(&peer);
-        island_avatar(cx, &capsule, &title, photo);
-        self.chat.island.chat = Some(channel);
-    }
-
-    /// Shows the island with these lines, in the window or on the desktop
-    /// while Prism is in the background, and returns the capsule shown.
-    pub(super) fn present_island(&mut self, cx: &mut Cx, title: &str, text: &str, music: bool) -> WidgetRef {
-        #[cfg(windows)]
-        let notice = self.chat.island.background && self.chat.island.window.show();
-        #[cfg(not(windows))]
-        let notice = false;
-        if !notice {
-            self.hide_notice();
+        for face in self.island_faces(cx) {
+            face.label(cx, ids!(island_title)).set_text(cx, &title);
+            face.label(cx, ids!(island_text)).set_text(cx, &text);
+            island_picture(cx, &face.widget(cx, ids!(island_avatar)), &title, photo.clone());
         }
-        self.ui.widget(cx, ids!(island)).set_visible(cx, !notice);
-        self.chat.island.notice = notice;
-        self.chat.island.music = music;
-        self.chat.island.chat = None;
-        let capsule = self.ui.widget(cx, if notice { ids!(island_notice) } else { ids!(island) });
-        capsule.label(cx, ids!(island_title)).set_text(cx, title);
-        capsule.label(cx, ids!(island_text)).set_text(cx, text);
-        capsule.widget(cx, ids!(island_controls)).set_visible(cx, music);
-        self.keep_island(cx);
-        capsule
-    }
-
-    pub(super) fn drop_island_timer(&mut self, cx: &mut Cx) {
-        cx.stop_timer(self.chat.island.timer);
-    }
-
-    /// Restarts the island's time on screen.
-    pub(super) fn keep_island(&mut self, cx: &mut Cx) {
-        cx.stop_timer(self.chat.island.timer);
-        self.chat.island.timer = cx.start_timeout(SHOW_FOR);
-        self.ui.redraw(cx);
+        self.chat.island.chat = Some(channel);
+        cx.stop_timer(self.chat.island.message_timer);
+        self.chat.island.message_timer = cx.start_timeout(MESSAGE_FOR);
+        self.update_island(cx);
     }
 
     /// A chat photo that came after the island showed its initial.
@@ -118,149 +134,204 @@ impl App {
         if split_topic(chat).map_or_else(|| chat.clone(), |(forum, _)| forum) != *peer || photo.is_none() {
             return;
         }
-        for capsule in [ids!(island), ids!(island_notice)] {
-            let avatar = self.ui.widget(cx, capsule).widget(cx, ids!(island_avatar));
-            super::rows::bind_avatar_photo(cx, &avatar, photo.clone());
+        for face in self.island_faces(cx) {
+            super::rows::bind_avatar_photo(cx, &face.widget(cx, ids!(island_avatar)), photo.clone());
         }
         self.ui.redraw(cx);
     }
 
-    fn hide_notice(&mut self) {
-        if std::mem::take(&mut self.chat.island.notice) {
-            #[cfg(windows)]
-            self.chat.island.window.hide();
+    /// Picks what the island shows and where, and starts it growing there.
+    pub(super) fn update_island(&mut self, cx: &mut Cx) {
+        let island = &self.chat.island;
+        #[cfg(all(windows, feature = "telegram"))]
+        let music = self.music_on_island(island.background);
+        #[cfg(not(all(windows, feature = "telegram")))]
+        let music = false;
+        let target = if island.chat.is_some() {
+            Some(Shape::Message)
+        } else if music {
+            Some(if island.hover { Shape::Card } else { Shape::Compact })
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let notice = island.background && self.chat.island.window.ready();
+        #[cfg(not(windows))]
+        let notice = false;
+        let Some(target) = target else {
+            return self.hide_island(cx);
+        };
+        let island = &mut self.chat.island;
+        let moved = island.shape.is_some() && island.notice != notice;
+        if island.shape == Some(target) && !moved {
+            return;
         }
+        if island.shape.is_none() || moved {
+            // It appears small and grows, as on the iPhone.
+            island.size = target.size() * 0.55;
+            if moved {
+                self.hide_faces(cx);
+            }
+        }
+        let island = &mut self.chat.island;
+        island.shape = Some(target);
+        island.notice = notice;
+        if island.tick.0 == 0 {
+            island.tick = cx.start_interval(TICK);
+        }
+        island.frame = cx.new_next_frame();
+        let face = if notice { ids!(island_notice) } else { ids!(island) };
+        // The content shows once the island has its size.
+        for shape in [Shape::Compact, Shape::Card, Shape::Message] {
+            self.ui.widget(cx, face).widget(cx, shape.content()).set_visible(cx, false);
+        }
+        self.ui.widget(cx, ids!(island)).set_visible(cx, !notice);
+        self.apply_island_size(cx);
     }
 
-    pub(super) fn hide_island(&mut self, cx: &mut Cx) {
-        cx.stop_timer(self.chat.island.timer);
-        self.hide_notice();
-        self.chat.island.chat = None;
-        self.chat.island.music = false;
+    fn hide_faces(&mut self, cx: &mut Cx) {
         self.ui.widget(cx, ids!(island)).set_visible(cx, false);
+        #[cfg(windows)]
+        self.chat.island.window.hide();
+    }
+
+    fn hide_island(&mut self, cx: &mut Cx) {
+        let island = &mut self.chat.island;
+        island.shape = None;
+        island.hover = false;
+        cx.stop_timer(island.tick);
+        island.tick = Timer(0);
+        self.hide_faces(cx);
         self.ui.redraw(cx);
     }
 
-    /// Timer and focus: the island follows Prism's window between the window
-    /// and the desktop.
+    fn apply_island_size(&mut self, cx: &mut Cx) {
+        let Some(shape) = self.chat.island.shape else { return };
+        let size = self.chat.island.size;
+        let radius = shape.radius().min(size.y * 0.5);
+        if self.chat.island.notice {
+            #[cfg(windows)]
+            if !self.chat.island.window.show((size.x, size.y), radius) {
+                return self.hide_island(cx);
+            }
+            self.ui.view(cx, ids!(island_notice)).set_uniform(cx, live_id!(radius), &[radius as f32]);
+        } else {
+            let island = self.ui.view(cx, ids!(island));
+            if let Some(mut view) = island.borrow_mut() {
+                view.walk.width = Size::Fixed(size.x);
+                view.walk.height = Size::Fixed(size.y);
+            }
+            island.set_uniform(cx, live_id!(radius), &[radius as f32]);
+        }
+        self.ui.redraw(cx);
+    }
+
+    /// One frame of the island's growth; the content shows at the end.
+    fn grow_island(&mut self, cx: &mut Cx) {
+        let Some(shape) = self.chat.island.shape else { return };
+        let island = &mut self.chat.island;
+        let target = shape.size();
+        island.size += (target - island.size) * 0.3;
+        let done = (target - island.size).length() < 0.75;
+        if done {
+            island.size = target;
+            let face = if island.notice { ids!(island_notice) } else { ids!(island) };
+            self.ui.widget(cx, face).widget(cx, shape.content()).set_visible(cx, true);
+        } else {
+            island.frame = cx.new_next_frame();
+        }
+        self.apply_island_size(cx);
+    }
+
+    fn island_hovered(&self, cx: &mut Cx) -> bool {
+        if self.chat.island.notice {
+            #[cfg(windows)]
+            return self.chat.island.window.cursor_inside();
+        }
+        let rect = self.ui.widget(cx, ids!(island)).area().rect(cx);
+        let mouse = self.chat.island.mouse;
+        mouse.x >= rect.pos.x
+            && mouse.y >= rect.pos.y
+            && mouse.x < rect.pos.x + rect.size.x
+            && mouse.y < rect.pos.y + rect.size.y
+    }
+
+    fn island_tick(&mut self, cx: &mut Cx) {
+        if self.chat.island.shape.is_none() {
+            return;
+        }
+        let hover = self.island_hovered(cx);
+        if hover != self.chat.island.hover {
+            self.chat.island.hover = hover;
+            self.update_island(cx);
+        }
+        #[cfg(all(windows, feature = "telegram"))]
+        self.tick_music_island(cx);
+        // About once a second: Win+D («Show desktop») hides even topmost windows.
+        self.chat.island.ticks = self.chat.island.ticks.wrapping_add(1);
+        if self.chat.island.notice && self.chat.island.ticks % 8 == 0 {
+            self.apply_island_size(cx);
+        }
+    }
+
+    /// Focus, timers and the mouse: the island follows Prism's window between
+    /// the window and the desktop.
     pub(super) fn island_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
-        // Once Makepad has made the island window it hides until a message comes.
+        // Once Makepad has made the island window it hides until it is needed.
         #[cfg(windows)]
         self.chat.island.window.ready();
         let main = self.ui.window(cx, ids!(main_window)).window_id();
-        self.drag_island(cx, event, main);
         match event {
+            Event::MouseMove(moved) if Some(moved.window_id) == main => {
+                self.chat.island.mouse = moved.abs;
+                false
+            }
             Event::WindowGotFocus(id) if Some(*id) == main => {
                 self.chat.island.background = false;
-                if self.chat.island.notice {
-                    self.hide_island(cx);
-                }
-                #[cfg(all(windows, feature = "telegram"))]
-                self.sync_music_island(cx);
+                self.update_island(cx);
                 false
             }
             Event::WindowLostFocus(id) if Some(*id) == main => {
                 self.chat.island.background = true;
+                self.update_island(cx);
                 false
             }
-            _ if self.chat.island.timer.is_event(event).is_some() => {
-                self.hide_island(cx);
-                #[cfg(all(windows, feature = "telegram"))]
-                self.sync_music_island(cx);
+            Event::NextFrame(frame) if frame.set.contains(&self.chat.island.frame) => {
+                self.grow_island(cx);
+                false
+            }
+            _ if self.chat.island.message_timer.is_event(event).is_some() => {
+                self.chat.island.chat = None;
+                self.update_island(cx);
+                true
+            }
+            _ if self.chat.island.tick.is_event(event).is_some() => {
+                self.island_tick(cx);
                 true
             }
             _ => false,
         }
     }
 
-    /// Drags the island with the mouse: in the window by its margin, on the
-    /// desktop by moving its window. Events pass on, so its buttons still work.
-    fn drag_island(&mut self, cx: &mut Cx, event: &Event, main: Option<WindowId>) {
-        #[cfg(windows)]
-        let desktop = self.ui.window(cx, ids!(island_window)).window_id();
-        match event {
-            Event::MouseDown(down) if down.button.is_primary() => {
-                self.chat.island.dragged = false;
-                #[cfg(windows)]
-                if Some(down.window_id) == desktop && self.chat.island.notice {
-                    self.chat.island.window.begin_drag();
-                    return;
-                }
-                let rect = self.ui.widget(cx, ids!(island)).area().rect(cx);
-                let inside = down.abs.x >= rect.pos.x
-                    && down.abs.y >= rect.pos.y
-                    && down.abs.x < rect.pos.x + rect.size.x
-                    && down.abs.y < rect.pos.y + rect.size.y;
-                if Some(down.window_id) == main && !self.chat.island.notice && inside {
-                    self.chat.island.press = Some((down.abs, self.chat.island.offset));
-                }
-            }
-            Event::MouseMove(moved) => {
-                #[cfg(windows)]
-                if self.chat.island.window.drag(DRAG_SLOP) {
-                    self.chat.island.dragged = true;
-                    return;
-                }
-                let Some((start, offset)) = self.chat.island.press else { return };
-                let delta = moved.abs - start;
-                if !self.chat.island.dragged && delta.length() < DRAG_SLOP {
-                    return;
-                }
-                self.chat.island.dragged = true;
-                self.chat.island.offset = offset + delta;
-                self.place_island(cx);
-            }
-            Event::MouseUp(_) => {
-                self.chat.island.press = None;
-                #[cfg(windows)]
-                self.chat.island.window.end_drag();
-            }
-            Event::WindowGeomChange(change) if Some(change.window_id) == main => self.place_island(cx),
-            _ => {}
-        }
-    }
-
-    /// Keeps the dragged island inside the window: centred plus its offset.
-    fn place_island(&mut self, cx: &mut Cx) {
-        let width = self.chat.window_width;
-        let size = self.ui.widget(cx, ids!(island)).area().rect(cx).size;
-        let room = ((width - size.x.max(400.0)) * 0.5).max(0.0);
-        let offset = &mut self.chat.island.offset;
-        offset.x = offset.x.clamp(-room, room);
-        // From under the tab bar down to well inside any window.
-        offset.y = offset.y.clamp(-48.0, 640.0);
-        let offset = *offset;
-        if let Some(mut slot) = self.ui.view(cx, ids!(island_drag)).borrow_mut() {
-            slot.walk.margin = Inset { left: offset.x, right: -offset.x, top: offset.y, bottom: -offset.y };
-        }
-        self.ui.redraw(cx);
-    }
-
     pub(super) fn island_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        let capsules = [self.ui.widget(cx, ids!(island)), self.ui.widget(cx, ids!(island_notice))];
-        let clicked = |cx: &mut Cx, button| capsules.iter().any(|capsule| capsule.button(cx, button).clicked(actions));
-        if !clicked(cx, ids!(island_open)) {
+        let clicked = self.island_faces(cx).iter().any(|face| face.button(cx, ids!(island_open)).clicked(actions));
+        if !clicked {
             return false;
         }
-        if self.chat.island.dragged {
-            return true;
-        }
-        let chat = self.chat.island.chat.take();
-        let music = self.chat.island.music;
         #[cfg(windows)]
         if self.chat.island.notice {
             crate::island_window::raise_main();
         }
-        self.hide_island(cx);
-        #[cfg(windows)]
-        if music {
-            self.show_music(cx);
-        }
-        if let Some(chat) = chat {
+        if let Some(chat) = self.chat.island.chat.take() {
+            cx.stop_timer(self.chat.island.message_timer);
             if self.chat.home {
                 self.show_home(cx, false);
             }
             self.open_chat(cx, chat, None);
+            self.update_island(cx);
+        } else {
+            #[cfg(all(windows, feature = "telegram"))]
+            self.show_music(cx);
         }
         true
     }

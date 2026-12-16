@@ -26,6 +26,7 @@ const LISTEN: &str = "127.0.0.1:8898";
 const AUTHORIZE: &str = "https://accounts.spotify.com/authorize";
 const TOKEN: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
+const LRCLIB: &str = "https://lrclib.net/api/get";
 const SCOPES: &str = "user-read-currently-playing user-read-playback-state user-modify-playback-state";
 const KEYRING_SERVICE: &str = "prism-spotify";
 const KEYRING_USER: &str = "refresh-token";
@@ -74,9 +75,16 @@ pub struct NowPlaying {
     pub playing: bool,
     pub track: String,
     pub artist: String,
+    pub album: String,
     /// Album cover around 300 px.
     pub cover: Option<String>,
+    /// Position in the track when Spotify answered, and its length.
+    pub progress_ms: u32,
+    pub duration_ms: u32,
 }
+
+/// Lyrics timed to the track: lines with the millisecond each one starts at.
+pub type Lyrics = Vec<(u32, String)>;
 
 pub struct Spotify {
     http: Client,
@@ -169,6 +177,25 @@ impl Spotify {
     }
 
     /// Cover bytes from Spotify's image CDN.
+    /// Timed lyrics from LRCLIB (lrclib.net, open, no key); None when it has
+    /// none for this track. Sends the track's name, artist, album and length.
+    pub async fn lyrics(&self, now: &NowPlaying) -> Result<Option<Lyrics>> {
+        let first_artist = now.artist.split(", ").next().unwrap_or_default();
+        let mut url = url::Url::parse(LRCLIB).map_err(|_| SpotifyError::Parse)?;
+        url.query_pairs_mut()
+            .append_pair("track_name", &now.track)
+            .append_pair("artist_name", first_artist)
+            .append_pair("album_name", &now.album)
+            .append_pair("duration", &(now.duration_ms / 1000).to_string());
+        let reply = self.http.get(url.as_str()).header("User-Agent", "Prism music client").timeout(TIMEOUT).send().await?;
+        if reply.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let bytes = check(reply).await?.bytes().await?;
+        let found: LrcLibReply = sonic_rs::from_slice(&bytes).map_err(|_| SpotifyError::Parse)?;
+        Ok(found.synced_lyrics.as_deref().map(parse_lrc).filter(|lines| !lines.is_empty()))
+    }
+
     pub async fn cover(&self, url: &str) -> Result<Vec<u8>> {
         if !url.starts_with("https://i.scdn.co/") {
             return Err(SpotifyError::Parse);
@@ -326,6 +353,32 @@ fn read_dotenv(path: &Path, key: &str) -> Option<String> {
 }
 
 #[derive(Deserialize)]
+struct LrcLibReply {
+    #[serde(rename = "syncedLyrics")]
+    synced_lyrics: Option<String>,
+}
+
+/// `[mm:ss.xx] text` lines; a line may carry several stamps, the rest is skipped.
+fn parse_lrc(text: &str) -> Lyrics {
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let mut rest = line.trim();
+        let mut stamps = Vec::new();
+        while let Some(tail) = rest.strip_prefix('[') {
+            let Some((stamp, after)) = tail.split_once(']') else { break };
+            let Some((minutes, seconds)) = stamp.split_once(':') else { break };
+            let (Ok(minutes), Ok(seconds)) = (minutes.parse::<u32>(), seconds.parse::<f64>()) else { break };
+            stamps.push(minutes * 60_000 + (seconds * 1000.0).round() as u32);
+            rest = after;
+        }
+        let words = rest.trim();
+        lines.extend(stamps.into_iter().map(|at| (at, words.to_owned())));
+    }
+    lines.sort_by_key(|(at, _)| *at);
+    lines
+}
+
+#[derive(Deserialize)]
 struct TokenReply {
     access_token: String,
     expires_in: u64,
@@ -336,6 +389,8 @@ struct TokenReply {
 struct Playing {
     #[serde(default)]
     is_playing: bool,
+    #[serde(default)]
+    progress_ms: u32,
     item: Option<Item>,
 }
 
@@ -345,6 +400,8 @@ struct Item {
     #[serde(default)]
     artists: Vec<Named>,
     album: Option<Album>,
+    #[serde(default)]
+    duration_ms: u32,
 }
 
 #[derive(Deserialize)]
@@ -354,6 +411,8 @@ struct Named {
 
 #[derive(Deserialize)]
 struct Album {
+    #[serde(default)]
+    name: String,
     #[serde(default)]
     images: Vec<Image>,
 }
@@ -370,14 +429,22 @@ impl Playing {
         let item = self.item?;
         let artist = item.artists.iter().map(|artist| artist.name.as_str()).collect::<Vec<_>>().join(", ");
         // Images come largest first; the smallest one of 128 px or more.
-        let images = item.album.map(|album| album.images).unwrap_or_default();
+        let (album, images) = item.album.map(|album| (album.name, album.images)).unwrap_or_default();
         let cover = images
             .iter()
             .rev()
             .find(|image| image.width.is_none_or(|width| width >= 128))
             .or(images.first())
             .map(|image| image.url.clone());
-        Some(NowPlaying { playing: self.is_playing, track: item.name, artist, cover })
+        Some(NowPlaying {
+            playing: self.is_playing,
+            track: item.name,
+            artist,
+            album,
+            cover,
+            progress_ms: self.progress_ms,
+            duration_ms: item.duration_ms,
+        })
     }
 }
 
@@ -397,11 +464,28 @@ mod tests {
                 playing: true,
                 track: "Ghoul".into(),
                 artist: "Twinky, B".into(),
+                album: String::new(),
                 cover: Some("https://i.scdn.co/300".into()),
+                progress_ms: 0,
+                duration_ms: 0,
             })
         );
         let ad: Playing = sonic_rs::from_slice(br#"{"is_playing":true,"item":null}"#).unwrap();
         assert_eq!(ad.into_now_playing(), None);
+    }
+
+    #[test]
+    fn lrc_lines_are_timed_and_sorted() {
+        let lines = parse_lrc("[ar:x]\n[00:12.50] second\n[00:01.00][01:00.00] first and again\n[00:05.00]\nnot a line");
+        assert_eq!(
+            lines,
+            vec![
+                (1_000, "first and again".into()),
+                (5_000, String::new()),
+                (12_500, "second".into()),
+                (60_000, "first and again".into()),
+            ]
+        );
     }
 
     #[test]

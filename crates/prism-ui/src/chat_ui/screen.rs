@@ -22,8 +22,8 @@ impl App {
             self.request_cache(cx, false);
         }
         self.refresh_chat(cx);
-        #[cfg(all(windows, feature = "telegram"))]
-        self.sync_music_island(cx);
+        #[cfg(feature = "telegram")]
+        self.update_island(cx);
     }
 
     pub(crate) fn refresh_screen(&mut self, cx: &mut Cx) {

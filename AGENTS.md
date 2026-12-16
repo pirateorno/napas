@@ -31,7 +31,7 @@ prism/
 │   └── prism-ui/               # Нативный UI на Makepad (окна, шейдеры, чаты, вход, воркеры)
 ├── services/
 │   ├── prism-discord/          # Адаптер Discord: REST, Gateway, auth/login, payload, keyring
-│   ├── prism-spotify/          # Spotify Web API (PKCE-вход, текущий трек, управление) на wreq
+│   ├── prism-spotify/          # Spotify Web API (PKCE-вход, трек, обложка, управление) + тексты LRCLIB на wreq
 │   └── prism-telegram/         # Адаптер Telegram на grammers 0.12
 ├── scripts/
 │   └── check-tls-deps.ps1      # Проверка Cargo.lock: только BoringSSL (btls-sys), без openssl-sys

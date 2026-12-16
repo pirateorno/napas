@@ -760,6 +760,7 @@ impl App {
             {
                 self.chat.pending_photos.remove(&channel);
                 let photo = image.map(|image| image.into_new_texture(cx));
+                self.island_photo(cx, &channel, photo.clone());
                 cache_preview(
                     &mut self.chat.photos,
                     &mut self.chat.loaded_photos,

@@ -80,6 +80,19 @@ impl App {
     }
 
     /// Texts and the chat's avatar (a topic shows its forum's).
+    /// A chat photo that came after the island showed its initial.
+    pub(super) fn island_photo(&mut self, cx: &mut Cx, peer: &EntityId, photo: Option<Texture>) {
+        let Some(chat) = &self.chat.island.chat else { return };
+        if split_topic(chat).map_or_else(|| chat.clone(), |(forum, _)| forum) != *peer || photo.is_none() {
+            return;
+        }
+        for capsule in [ids!(island), ids!(island_notice)] {
+            let avatar = self.ui.widget(cx, capsule).widget(cx, ids!(island_avatar));
+            super::rows::bind_avatar_photo(cx, &avatar, photo.clone());
+        }
+        self.ui.redraw(cx);
+    }
+
     fn fill_island(&mut self, cx: &mut Cx, capsule: &WidgetRef, title: &str, text: &str, row: &ChatMessage) {
         capsule.label(cx, ids!(island_title)).set_text(cx, title);
         capsule.label(cx, ids!(island_text)).set_text(cx, text);

@@ -813,15 +813,25 @@ script_mod! {
     let SettingsGap = View{ width: Fill, height: 8, margin: Inset{ top: 4, bottom: 4 }, show_bg: true, draw_bg +: { color: #00000030 } }
     let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
     // Floating Island: a message from another chat, opened with one click.
-    let IslandCapsule = GlassCapsule{
-        flow: Overlay
+    let IslandFace = View{
+        width: Fill, height: Fill, flow: Overlay
         View{
-            width: Fill, height: Fill, flow: Down, spacing: 2
-            padding: Inset{ left: 24, right: 24 }, align: Align{ y: 0.5 }
-            island_title := StrongLabel{ width: Fill }
-            island_text := SmallLabel{ width: Fill }
+            width: Fill, height: Fill, flow: Right, spacing: 10
+            padding: Inset{ left: 10, right: 20 }, align: Align{ y: 0.5 }
+            island_avatar := Avatar{ width: 36, height: 36 }
+            View{
+                width: Fill, height: Fit, flow: Down, spacing: 2
+                island_title := StrongLabel{ width: Fill }
+                island_text := SmallLabel{ width: Fill }
+            }
         }
         island_open := ChatAction{ width: Fill, height: Fill, text: "" }
+    }
+    // Real glass: blurs and bends the window's own content under it.
+    let IslandCapsule = LensedRoundedView{
+        flow: Overlay
+        draw_bg +: { corner_radius: 14.0, tint_color: (C_SURFACE), tint_alpha: 0.45, rim_alpha: 0.4 }
+        IslandFace{}
     }
 
     let SettingsField = View{ width: Fill, height: 42, flow: Right, spacing: 14, align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 4 } }
@@ -1658,7 +1668,7 @@ script_mod! {
                     }
                     View{
                         width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.0 }, padding: Inset{ top: 64 }
-                        island := IslandCapsule{ visible: false, width: 360, height: 52 }
+                        island := IslandCapsule{ visible: false, width: 400, height: 56 }
                     }
                     message_overlay := MessageMenuOverlay{
                         content: View{
@@ -1952,9 +1962,23 @@ script_mod! {
             // Island over every window of the desktop while Prism is in the background.
             // Made off screen; `island_window.rs` turns it into a topmost tool window.
             island_window := Window{
-                show_caption_bar: false
-                window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(360, 52) }
-                body +: { island_notice := IslandCapsule{ width: Fill, height: Fill } }
+                show_caption_bar: false, show_bg: false
+                pass +: { clear_color: #0000 }
+                window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(400, 56), transparent: true }
+                // The desktop shows through Windows acrylic (`island_window.rs`); a thin rim on top.
+                body +: {
+                    island_notice := View{
+                        width: Fill, height: Fill, flow: Overlay, show_bg: true
+                        draw_bg +: { pixel: fn() {
+                            let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                            sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, self.rect_size.y * 0.5 - 0.5);
+                            sdf.fill_keep(#1f2c3c40);
+                            sdf.stroke(#ffffff26, 1.0);
+                            return sdf.result;
+                        } }
+                        IslandFace{}
+                    }
+                }
             }
         }
     }

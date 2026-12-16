@@ -1147,7 +1147,10 @@ impl App {
                 }
                 self.show_home(cx, true);
             }
-            Event::WindowGeomChange(change) => {
+            // The desktop island is a window of its own: only the main one sizes the layout.
+            Event::WindowGeomChange(change)
+                if self.ui.window(cx, ids!(main_window)).window_id().is_none_or(|id| id == change.window_id) =>
+            {
                 // Makepad uses the outer Win32 rect when maximized, including the invisible resize frame.
                 let inset = if cfg!(target_os = "windows") && change.new_geom.is_fullscreen {
                     8.0

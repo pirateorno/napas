@@ -5,7 +5,10 @@
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, RECT},
     Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn},
-    System::Threading::GetCurrentProcessId,
+    System::{
+        LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        Threading::GetCurrentProcessId,
+    },
     UI::{
         HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{
@@ -23,8 +26,8 @@ use windows_sys::Win32::{
 const ISLAND_TITLE: &str = "Prism Island";
 const MAIN_TITLE: &str = "Prism";
 /// Logical size of the capsule and its gap to the work area's edge.
-const WIDTH: f64 = 360.0;
-const HEIGHT: f64 = 52.0;
+const WIDTH: f64 = 400.0;
+const HEIGHT: f64 = 56.0;
 const MARGIN: f64 = 16.0;
 
 /// The island window, found once Makepad has made it.
@@ -113,6 +116,45 @@ fn restyle(hwnd: HWND) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE);
     }
+    acrylic(hwnd);
+}
+
+/// Frosted desktop behind the island. Windows 10 1803+ has no public API for
+/// it, only user32's `SetWindowCompositionAttribute` (the system backdrop
+/// attribute needs Windows 11 22H2); where it is missing the call fails
+/// and the island stays see-through.
+fn acrylic(hwnd: HWND) {
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        /// AABBGGRR.
+        color: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct CompositionData {
+        attribute: u32,
+        data: *mut core::ffi::c_void,
+        size: usize,
+    }
+    type SetAttribute = unsafe extern "system" fn(HWND, *mut CompositionData) -> i32;
+    // Not in user32.lib: looked up at run time.
+    let user32 = unsafe { GetModuleHandleW(windows_sys::w!("user32.dll")) };
+    let Some(set) = (unsafe { GetProcAddress(user32, windows_sys::s!("SetWindowCompositionAttribute")) }) else {
+        return;
+    };
+    let set: SetAttribute = unsafe { std::mem::transmute(set) };
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+    // C_SURFACE (#1f2c3c) at 60%.
+    let mut policy = AccentPolicy { state: ACCENT_ENABLE_ACRYLICBLURBEHIND, flags: 0, color: 0x993c_2c1f, animation: 0 };
+    let mut data = CompositionData {
+        attribute: WCA_ACCENT_POLICY,
+        data: (&mut policy as *mut AccentPolicy).cast(),
+        size: size_of::<AccentPolicy>(),
+    };
+    unsafe { set(hwnd, &mut data) };
 }
 
 /// A top-level window of this process with exactly this title.

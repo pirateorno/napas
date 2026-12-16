@@ -10,7 +10,7 @@ use super::*;
 const SHOW_FOR: f64 = 6.0;
 /// Older messages arrive in bulk when the account catches up after a reconnect.
 const FRESH_MS: i64 = 60_000;
-const MAX_TEXT: usize = 64;
+const MAX_TEXT: usize = 44;
 
 #[derive(Default)]
 pub(super) struct Island {
@@ -51,12 +51,11 @@ impl App {
             return;
         }
         let (title, text) = self.chat.island_lines(&row);
-        let notice = self.chat.island.background && self.island_notice(cx, &title, &text);
+        let notice = self.chat.island.background && self.island_notice(cx, &title, &text, &row);
         if !notice {
             self.hide_notice();
             let capsule = self.ui.widget(cx, ids!(island));
-            capsule.label(cx, ids!(island_title)).set_text(cx, &title);
-            capsule.label(cx, ids!(island_text)).set_text(cx, &text);
+            self.fill_island(cx, &capsule, &title, &text, &row);
             capsule.set_visible(cx, true);
         }
         self.chat.island.notice = notice;
@@ -68,17 +67,29 @@ impl App {
 
     /// The island on the desktop; false where there is no such window.
     #[cfg(windows)]
-    fn island_notice(&mut self, cx: &mut Cx, title: &str, text: &str) -> bool {
+    fn island_notice(&mut self, cx: &mut Cx, title: &str, text: &str, row: &ChatMessage) -> bool {
         let capsule = self.ui.widget(cx, ids!(island_notice));
-        capsule.label(cx, ids!(island_title)).set_text(cx, title);
-        capsule.label(cx, ids!(island_text)).set_text(cx, text);
+        self.fill_island(cx, &capsule, title, text, row);
         self.ui.widget(cx, ids!(island)).set_visible(cx, false);
         self.chat.island.window.show()
     }
 
     #[cfg(not(windows))]
-    fn island_notice(&mut self, _: &mut Cx, _: &str, _: &str) -> bool {
+    fn island_notice(&mut self, _: &mut Cx, _: &str, _: &str, _: &ChatMessage) -> bool {
         false
+    }
+
+    /// Texts and the chat's avatar (a topic shows its forum's).
+    fn fill_island(&mut self, cx: &mut Cx, capsule: &WidgetRef, title: &str, text: &str, row: &ChatMessage) {
+        capsule.label(cx, ids!(island_title)).set_text(cx, title);
+        capsule.label(cx, ids!(island_text)).set_text(cx, text);
+        let channel = &row.message.channel;
+        let peer = split_topic(channel).map_or_else(|| channel.clone(), |(forum, _)| forum);
+        let avatar = capsule.widget(cx, ids!(island_avatar));
+        let initial: String = title.chars().next().map_or("?".into(), |ch| ch.to_uppercase().collect());
+        avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
+        let photo = self.chat.avatar_photo(&peer);
+        super::rows::bind_avatar_photo(cx, &avatar, photo);
     }
 
     fn hide_notice(&mut self) {

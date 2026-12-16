@@ -142,7 +142,7 @@ impl App {
         }
         if self.ui.button(cx, ids!(profile_mute)).clicked(actions) {
             let muted = self.chat.dialog_state(&channel).muted(unix_millis() / 1000);
-            self.queue_telegram_action(cx, Request::MuteChat(channel, !muted));
+            self.queue_telegram_action(cx, Request::MuteChat(channel, if muted { 0 } else { i32::MAX }));
             self.ui
                 .button(cx, ids!(profile_mute))
                 .set_text(cx, if muted { "Без звука" } else { "Включить звук" });

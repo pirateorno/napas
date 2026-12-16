@@ -814,7 +814,7 @@ impl App {
                     || link.is_some()
                     || photo.is_some()
                     || document.is_some()
-                    || !row.extras.is_empty(),
+                    || row.extras.poll.is_some(),
             );
             let target = item.widget(cx, ids!(reveal_media));
             set_visibility(cx, target, hidden || retry);

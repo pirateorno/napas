@@ -301,7 +301,8 @@ impl TelegramClient {
         Ok(())
     }
 
-    pub async fn set_muted(&self, channel: &EntityId, muted: bool) -> Result<i32> {
+    /// Mutes until a unix time; 0 unmutes.
+    pub async fn set_muted(&self, channel: &EntityId, mute_until: i32) -> Result<i32> {
         let peer = self.dialog_ref(channel).await?;
         let peer =
             tl::enums::InputNotifyPeer::Peer(tl::types::InputNotifyPeer { peer: peer.into() });
@@ -309,7 +310,6 @@ impl TelegramClient {
             .client
             .invoke(&tl::functions::account::GetNotifySettings { peer: peer.clone() })
             .await?;
-        let mute_until = if muted { i32::MAX } else { 0 };
         let updated = self
             .client
             .invoke(&tl::functions::account::UpdateNotifySettings {

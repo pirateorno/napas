@@ -14,6 +14,8 @@ pub(crate) struct DialogMenu {
     header: bool,
     /// Shows the "Добавить в папку" page.
     folders: bool,
+    /// Shows the "Выключить уведомления" durations.
+    mute: bool,
 }
 
 pub(crate) enum Modal {
@@ -118,6 +120,7 @@ impl App {
             bounds: Rect { pos: at, size: dvec2(MENU_WIDTH, 0.0) },
             header,
             folders: false,
+            mute: false,
         });
         self.rerender_dialog_menu(cx);
     }
@@ -142,7 +145,7 @@ impl App {
         };
         let state = chat.dialog_state(id);
         let topic = prism_telegram::split_topic(id).is_some();
-        let main = !menu.folders;
+        let main = !menu.folders && !menu.mute;
         let open = chat.channel.as_ref() == Some(id);
         let pin = chat.dialog_pin(id).filter(|_| !menu.header);
         let folders: Vec<_> = chat.editable_folders().map(|f| (f.id, f.title.clone())).collect();
@@ -155,6 +158,11 @@ impl App {
             (ids!(unpin_all), main && !topic && open && chat.pinned.is_some()),
             (ids!(dialog_folders), main && !topic && !menu.header && !folders.is_empty()),
             (ids!(dialog_back), !main),
+            (ids!(mute_hour), menu.mute),
+            (ids!(mute_8h), menu.mute),
+            (ids!(mute_2d), menu.mute),
+            (ids!(mute_forever), menu.mute),
+            (ids!(latest), main && menu.header),
             (ids!(view_profile), main && menu.header && chat.is_telegram()),
             (ids!(clear_history), main && menu.header && chat.is_telegram() && channel.kind == ChannelKind::Direct && !chat.owned(id)),
             (ids!(remove_dialog), main && !topic && !chat.owned(id)),
@@ -163,7 +171,7 @@ impl App {
         let topic_row = main && topic && open && in_forum;
         let mut rows = shown.iter().filter(|(_, on)| *on).count() + usize::from(topic_row);
         for (index, slot) in DIALOG_FOLDERS.into_iter().enumerate() {
-            let folder = folders.get(index).filter(|_| !main);
+            let folder = folders.get(index).filter(|_| menu.folders);
             let button = self.ui.button(cx, slot);
             button.set_visible(cx, folder.is_some());
             if let Some((folder, title)) = folder {
@@ -259,6 +267,7 @@ impl App {
             if clicked(self, cx, button) {
                 if let Some(menu) = self.chat.dialog_menu.as_mut() {
                     menu.folders = folders;
+                    menu.mute = false;
                 }
                 self.rerender_dialog_menu(cx);
                 return true;
@@ -290,6 +299,10 @@ impl App {
                 return true;
             }
             Request::DeleteDialog(channel)
+        } else if clicked(self, cx, ids!(latest)) {
+            self.close_dialog_menu(cx);
+            self.open_chat(cx, channel, None);
+            return true;
         } else if clicked(self, cx, ids!(view_profile)) {
             self.close_dialog_menu(cx);
             #[cfg(feature = "telegram")]
@@ -303,7 +316,27 @@ impl App {
             }
             Request::ClearHistory(channel)
         } else if clicked(self, cx, ids!(mute_dialog)) {
-            Request::MuteChat(channel, !state.muted(unix_millis() / 1000))
+            let now = unix_millis() / 1000;
+            if state.muted(now) {
+                Request::MuteChat(channel, 0)
+            } else {
+                if let Some(menu) = self.chat.dialog_menu.as_mut() {
+                    menu.mute = true;
+                }
+                self.rerender_dialog_menu(cx);
+                return true;
+            }
+        } else if let Some(secs) = [
+            (ids!(mute_hour), 3600),
+            (ids!(mute_8h), 8 * 3600),
+            (ids!(mute_2d), 2 * 86400),
+            (ids!(mute_forever), 0),
+        ]
+        .into_iter()
+        .find_map(|(id, secs)| clicked(self, cx, id).then_some(secs))
+        {
+            let until = if secs == 0 { i32::MAX } else { (unix_millis() / 1000) as i32 + secs };
+            Request::MuteChat(channel, until)
         } else if clicked(self, cx, ids!(pin_dialog))
             && !header
             && let Some((folder, pinned)) = self.chat.dialog_pin(&channel)

@@ -416,7 +416,7 @@ pub struct ChatUi {
     tab: Tab,
     folders_closed: HashSet<EntityId>,
     guild: Option<EntityId>,
-    channel: Option<EntityId>,
+    pub(crate) channel: Option<EntityId>,
     nav: Vec<NavEntry>,
     #[cfg(feature = "telegram")]
     pub(super) photo_generation: u64,

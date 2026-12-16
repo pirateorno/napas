@@ -261,8 +261,8 @@ impl Live {
                     Err(error) => action_error("прочитать упоминания", error.as_ref()),
                 }
             }
-            Request::MuteChat(channel, muted) => {
-                let result = rpc(self.client.set_muted(&channel, muted)).await;
+            Request::MuteChat(channel, until) => {
+                let result = rpc(self.client.set_muted(&channel, until)).await;
                 match result {
                     Ok(until) => {
                         if let Err(error) = self.apply_dialog_changes(
@@ -272,7 +272,7 @@ impl Live {
                             Response::Status(format!("Настройки изменены. Ошибка кэша: {error}"))
                         } else {
                             Response::Status(
-                                if muted {
+                                if until != 0 {
                                     "Уведомления выключены"
                                 } else {
                                     "Уведомления включены"

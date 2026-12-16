@@ -318,12 +318,6 @@ impl App {
             self.refresh_chat(cx);
             return;
         }
-        if self.ui.button(cx, ids!(latest)).clicked(actions)
-            && let Some(channel) = self.chat.channel.clone()
-        {
-            self.open_chat(cx, channel, None);
-            return;
-        }
         let list = self.ui.portal_list(cx, ids!(chat));
         #[cfg(feature = "telegram")]
         if (list.scrolled(actions) || list.reached_start(actions))

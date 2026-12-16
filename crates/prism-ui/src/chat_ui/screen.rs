@@ -389,9 +389,6 @@ impl App {
         self.ui.widget(cx, ids!(chat_identity)).set_visible(cx, !in_chat);
         self.ui.button(cx, ids!(clear_search)).set_visible(cx, searching || in_chat);
         self.ui.button(cx, ids!(focus_search)).set_visible(cx, !in_chat);
-        self.ui
-            .button(cx, ids!(latest))
-            .set_visible(cx, channel.is_some() && !searching);
         let read_only = channel.is_some_and(|channel| !chat.can_write(channel));
         let composing = channel.is_some() && chat.tab != Tab::Friends && !searching && !read_only;
         #[cfg(feature = "telegram")]

@@ -226,7 +226,8 @@ pub enum Request {
     #[cfg(feature = "telegram")]
     ClearMentions(EntityId),
     #[cfg(feature = "telegram")]
-    MuteChat(EntityId, bool),
+    /// Mutes until a unix time: 0 unmutes, `i32::MAX` is forever.
+    MuteChat(EntityId, i32),
     #[cfg(feature = "telegram")]
     ArchiveChat(EntityId, bool),
 }

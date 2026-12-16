@@ -661,51 +661,6 @@ script_mod! {
             }
             poll_footer := SmallLabel{ width: Fill }
         }
-        bot_buttons := View{
-            visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
-                bot_row0 := View{
-                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
-                    bot_btn00 := BotButton{ visible: false }
-                    bot_btn01 := BotButton{ visible: false }
-                    bot_btn02 := BotButton{ visible: false }
-                    bot_btn03 := BotButton{ visible: false }
-                }
-                bot_row1 := View{
-                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
-                    bot_btn10 := BotButton{ visible: false }
-                    bot_btn11 := BotButton{ visible: false }
-                    bot_btn12 := BotButton{ visible: false }
-                    bot_btn13 := BotButton{ visible: false }
-                }
-                bot_row2 := View{
-                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
-                    bot_btn20 := BotButton{ visible: false }
-                    bot_btn21 := BotButton{ visible: false }
-                    bot_btn22 := BotButton{ visible: false }
-                    bot_btn23 := BotButton{ visible: false }
-                }
-                bot_row3 := View{
-                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
-                    bot_btn30 := BotButton{ visible: false }
-                    bot_btn31 := BotButton{ visible: false }
-                    bot_btn32 := BotButton{ visible: false }
-                    bot_btn33 := BotButton{ visible: false }
-                }
-                bot_row4 := View{
-                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
-                    bot_btn40 := BotButton{ visible: false }
-                    bot_btn41 := BotButton{ visible: false }
-                    bot_btn42 := BotButton{ visible: false }
-                    bot_btn43 := BotButton{ visible: false }
-                }
-                bot_row5 := View{
-                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
-                    bot_btn50 := BotButton{ visible: false }
-                    bot_btn51 := BotButton{ visible: false }
-                    bot_btn52 := BotButton{ visible: false }
-                    bot_btn53 := BotButton{ visible: false }
-                }
-        }
         post_link := GlassIsland{
             visible: false, width: Fill, height: Fit
             flow: Right, padding: 8, spacing: 8
@@ -1076,7 +1031,6 @@ script_mod! {
                                         open_profile := ChatAction{ width: Fill, height: Fill, text: "" }
                                     }
                                     focus_search := RoundAction{ text: "Поиск" }
-                                    latest := RoundAction{ text: "К новым", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
                                     clear_search := RoundAction{ text: "Сбросить поиск", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                     dialog_options_toggle := RoundAction{ text: "Ещё", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
                                 }
@@ -1166,6 +1120,51 @@ script_mod! {
                                                 }
                                                 post_comments := ChatAction{ visible: false, width: Fill, height: 30, text: "" }
                                             }
+                                            bot_buttons := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                                    bot_row0 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn00 := BotButton{ visible: false }
+                                                        bot_btn01 := BotButton{ visible: false }
+                                                        bot_btn02 := BotButton{ visible: false }
+                                                        bot_btn03 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row1 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn10 := BotButton{ visible: false }
+                                                        bot_btn11 := BotButton{ visible: false }
+                                                        bot_btn12 := BotButton{ visible: false }
+                                                        bot_btn13 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row2 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn20 := BotButton{ visible: false }
+                                                        bot_btn21 := BotButton{ visible: false }
+                                                        bot_btn22 := BotButton{ visible: false }
+                                                        bot_btn23 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row3 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn30 := BotButton{ visible: false }
+                                                        bot_btn31 := BotButton{ visible: false }
+                                                        bot_btn32 := BotButton{ visible: false }
+                                                        bot_btn33 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row4 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn40 := BotButton{ visible: false }
+                                                        bot_btn41 := BotButton{ visible: false }
+                                                        bot_btn42 := BotButton{ visible: false }
+                                                        bot_btn43 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row5 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn50 := BotButton{ visible: false }
+                                                        bot_btn51 := BotButton{ visible: false }
+                                                        bot_btn52 := BotButton{ visible: false }
+                                                        bot_btn53 := BotButton{ visible: false }
+                                                    }
+                                            }
                                         }
                                         share_post := RoundAction{ visible: false, text: "Переслать", draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
                                     }
@@ -1209,6 +1208,51 @@ script_mod! {
                                                     read_check := ReadReceipt{}
                                                     }
                                                 }
+                                            }
+                                            bot_buttons := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                                    bot_row0 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn00 := BotButton{ visible: false }
+                                                        bot_btn01 := BotButton{ visible: false }
+                                                        bot_btn02 := BotButton{ visible: false }
+                                                        bot_btn03 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row1 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn10 := BotButton{ visible: false }
+                                                        bot_btn11 := BotButton{ visible: false }
+                                                        bot_btn12 := BotButton{ visible: false }
+                                                        bot_btn13 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row2 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn20 := BotButton{ visible: false }
+                                                        bot_btn21 := BotButton{ visible: false }
+                                                        bot_btn22 := BotButton{ visible: false }
+                                                        bot_btn23 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row3 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn30 := BotButton{ visible: false }
+                                                        bot_btn31 := BotButton{ visible: false }
+                                                        bot_btn32 := BotButton{ visible: false }
+                                                        bot_btn33 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row4 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn40 := BotButton{ visible: false }
+                                                        bot_btn41 := BotButton{ visible: false }
+                                                        bot_btn42 := BotButton{ visible: false }
+                                                        bot_btn43 := BotButton{ visible: false }
+                                                    }
+                                                    bot_row5 := View{
+                                                        visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        bot_btn50 := BotButton{ visible: false }
+                                                        bot_btn51 := BotButton{ visible: false }
+                                                        bot_btn52 := BotButton{ visible: false }
+                                                        bot_btn53 := BotButton{ visible: false }
+                                                    }
                                             }
                                         }
                                     }
@@ -1620,6 +1664,11 @@ script_mod! {
                                         topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
                                         topic_create := IconAction{ text: "Создать тему", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
                                     }
+                                    mute_hour := MessageMenuItem{ text: "На 1 час", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
+                                    mute_8h := MessageMenuItem{ text: "На 8 часов", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
+                                    mute_2d := MessageMenuItem{ text: "На 2 дня", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
+                                    mute_forever := MessageMenuItem{ text: "Навсегда", visible: false, draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/bell-off.svg") }, draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) } }
+                                    latest := MessageMenuItem{ text: "К новым сообщениям", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
                                     view_profile := MessageMenuItem{ text: "Открыть профиль", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
                                     clear_history := MessageMenuItem{ text: "Очистить историю", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                     remove_dialog := MessageMenuItem{
@@ -2428,8 +2477,12 @@ mod tests {
         assert_eq!(app.chat.snapshot.read_states[0].unread_count, Some(5));
         let mute = app.ui.widget(&cx, ids!(mute_dialog));
         click(&mut app, &mut cx, mute.clone(), None);
+        // Muting first asks for how long.
+        let forever = app.ui.widget(&cx, ids!(mute_forever));
+        assert!(forever.visible());
+        click(&mut app, &mut cx, forever, None);
         assert!(
-            matches!(requests.try_recv(), Ok(Request::MuteChat(channel, true)) if channel == channel_id)
+            matches!(requests.try_recv(), Ok(Request::MuteChat(channel, i32::MAX)) if channel == channel_id)
         );
         deliver(
             &mut app,
@@ -2446,7 +2499,7 @@ mod tests {
         assert_eq!(mute.text(), "Включить уведомления");
         click(&mut app, &mut cx, mute, None);
         assert!(
-            matches!(requests.try_recv(), Ok(Request::MuteChat(channel, false)) if channel == channel_id)
+            matches!(requests.try_recv(), Ok(Request::MuteChat(channel, 0)) if channel == channel_id)
         );
         open_menu(&mut app, &mut cx);
         let archive = app.ui.widget(&cx, ids!(archive_dialog));
@@ -3345,7 +3398,6 @@ mod tests {
             Some((chat.widget_uid(), result.widget_uid())),
         );
         wait_for(&mut app, &mut cx, |app, _cx| app.chat.rows.len() == 3);
-        assert!(app.ui.button(&cx, ids!(latest)).visible());
         let sent = chat.item(&mut cx, 2, id!(LocalRow));
         let target_button = sent.widget(&cx, ids!(original));
         click(
@@ -3360,8 +3412,8 @@ mod tests {
                 .last()
                 .is_some_and(|row| row.message.id == original)
         });
-        let latest = app.ui.widget(&cx, ids!(latest));
-        click(&mut app, &mut cx, latest, None);
+        let channel = app.chat.channel.clone().unwrap();
+        app.open_chat(&mut cx, channel, None);
         wait_for(&mut app, &mut cx, |app, _cx| app.chat.rows.len() == 3);
 
         app.show_message_menu(&mut cx, &id, cursor, bounds);

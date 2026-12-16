@@ -88,7 +88,7 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
 
 === ЭТАП 3. FLOATING ISLAND И ОВЕРЛЕЙ WINDOWS ===
 [x] Floating Island внутри Prism (парящая капсула в Overlay: статус, уведомления из других чатов/сервисов в 1 клик)
-[ ] Системный оверлей Windows поверх всех окон (второе окно Makepad: HWND_TOPMOST + CreateRoundRectRgn + WS_EX_TOOLWINDOW)
+[x] Системный оверлей Windows поверх всех окон (второе окно Makepad: HWND_TOPMOST + CreateRoundRectRgn + WS_EX_TOOLWINDOW)
 
 === ЭТАП 4. АНОНИМНОСТЬ, СЕЙФ, ПЕРСОНЫ И АНТИ-ДОКС (prism-core + prism-ui) ===
 [ ] Локальный шифрованный сейф (Zero-Knowledge Vault на чистом Rust без openssl-sys):

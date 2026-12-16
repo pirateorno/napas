@@ -1,0 +1,141 @@
+//! Spotify worker: its own thread with a Tokio runtime, so the network never
+//! runs on the UI thread. Requests come through a bounded queue; updates go
+//! back through `ToUISender`, which wakes the UI.
+
+use std::{
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+    thread,
+    time::Duration,
+};
+
+use makepad_widgets::{ToUISender, image_cache::ImageBuffer};
+use prism_spotify::{Command, NowPlaying, Spotify, SpotifyError};
+
+/// How often the playing track is asked while signed in.
+const POLL: Duration = Duration::from_secs(1);
+/// Cover side in pixels after decoding.
+const COVER_SIDE: u32 = 160;
+
+pub(crate) enum SpotifyRequest {
+    Login,
+    Logout,
+    Command(Command),
+}
+
+pub(crate) enum SpotifyUpdate {
+    /// Whether an account is signed in; the first one comes from the keyring.
+    SignedIn(bool),
+    /// The browser has to show Spotify's sign-in page.
+    Open(String),
+    Playing(Option<NowPlaying>),
+    Cover(String, Option<ImageBuffer>),
+    Error(String),
+}
+
+pub(crate) fn start(output: ToUISender<SpotifyUpdate>) -> SyncSender<SpotifyRequest> {
+    let (sender, requests) = sync_channel(8);
+    let started = thread::Builder::new()
+        .name("prism-spotify".into())
+        .spawn(move || run(&requests, &output));
+    if started.is_err() {
+        // The sender stays usable; its requests just go nowhere.
+        eprintln!("prism-spotify: worker thread not started");
+    }
+    sender
+}
+
+fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) {
+    let send = |update| {
+        let _ = output.send(update);
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => return send(SpotifyUpdate::Error(error.to_string())),
+    };
+    let mut spotify = match Spotify::from_env() {
+        Ok(spotify) => spotify,
+        Err(error) => {
+            send(SpotifyUpdate::SignedIn(false));
+            return send(SpotifyUpdate::Error(error.to_string()));
+        }
+    };
+    let mut signed_in = spotify.restore();
+    send(SpotifyUpdate::SignedIn(signed_in));
+    let mut last: Option<NowPlaying> = None;
+    let mut cover: Option<String> = None;
+    let mut last_error: Option<String> = None;
+    loop {
+        let request = if signed_in {
+            match requests.recv_timeout(POLL) {
+                Ok(request) => Some(request),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match requests.recv() {
+                Ok(request) => Some(request),
+                Err(_) => return,
+            }
+        };
+        match request {
+            Some(SpotifyRequest::Login) => {
+                let opener = output.clone();
+                let open = move |url: &str| {
+                    let _ = opener.send(SpotifyUpdate::Open(url.into()));
+                };
+                if let Err(error) = runtime.block_on(spotify.login(open)) {
+                    send(SpotifyUpdate::Error(error.to_string()));
+                } else {
+                    signed_in = true;
+                }
+                send(SpotifyUpdate::SignedIn(signed_in));
+            }
+            Some(SpotifyRequest::Logout) => {
+                spotify.logout();
+                signed_in = false;
+                send(SpotifyUpdate::SignedIn(false));
+            }
+            Some(SpotifyRequest::Command(command)) => {
+                if let Err(error) = runtime.block_on(spotify.command(command)) {
+                    send(SpotifyUpdate::Error(error.to_string()));
+                }
+            }
+            None => {}
+        }
+        if !signed_in {
+            last = None;
+            cover = None;
+            continue;
+        }
+        match runtime.block_on(spotify.now_playing()) {
+            Ok(now) => {
+                last_error = None;
+                let url = now.as_ref().and_then(|now| now.cover.clone());
+                if let Some(url) = url.filter(|url| cover.as_ref() != Some(url)) {
+                    let image = runtime
+                        .block_on(spotify.cover(&url))
+                        .ok()
+                        .and_then(|bytes| crate::telegram_media::image_buffer(&bytes, COVER_SIDE));
+                    send(SpotifyUpdate::Cover(url.clone(), image));
+                    cover = Some(url);
+                }
+                if now != last {
+                    send(SpotifyUpdate::Playing(now.clone()));
+                    last = now;
+                }
+            }
+            Err(SpotifyError::NotSignedIn) => {
+                signed_in = false;
+                send(SpotifyUpdate::SignedIn(false));
+            }
+            // Said once, not every second while the network is down.
+            Err(error) => {
+                let text = error.to_string();
+                if last_error.as_ref() != Some(&text) {
+                    send(SpotifyUpdate::Error(text.clone()));
+                    last_error = Some(text);
+                }
+            }
+        }
+    }
+}

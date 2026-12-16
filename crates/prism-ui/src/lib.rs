@@ -3,7 +3,7 @@ mod chat_worker;
 #[cfg(all(windows, feature = "telegram"))]
 mod island_window;
 #[cfg(all(windows, feature = "telegram"))]
-mod spotify;
+mod spotify_worker;
 mod login_ui;
 mod login_worker;
 #[cfg(feature = "telegram")]
@@ -830,18 +830,17 @@ script_mod! {
             width: Fill, height: Fill, flow: Overlay
             View{
                 width: Fill, height: Fill, flow: Right, spacing: 10
-                padding: Inset{ left: 10, right: 8 }, align: Align{ y: 0.5 }
-                island_avatar := Avatar{ width: 36, height: 36 }
+                padding: Inset{ left: 12, right: 8 }, align: Align{ y: 0.5 }
+                island_avatar := Avatar{ width: 48, height: 48 }
                 View{
-                    width: Fill, height: Fit, flow: Down, spacing: 2
+                    width: Fill, height: Fit, flow: Down, spacing: 3
                     island_title := StrongLabel{ width: Fill }
                     island_text := SmallLabel{ width: Fill }
                 }
             }
             island_open := ChatAction{ width: Fill, height: Fill, text: "" }
         }
-        island_controls := MusicControls{ visible: false }
-        island_close := RoundAction{ width: 28, height: 28, margin: Inset{ right: 12 }, text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+        island_controls := MusicControls{ visible: false, margin: Inset{ right: 12 } }
     }
     // Real glass: blurs and bends the window's own content under it.
     let IslandCapsule = LensedRoundedView{
@@ -1637,10 +1636,14 @@ script_mod! {
                             }
                             SmallLabel{ text: "СЕЙЧАС ИГРАЕТ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
-                                flow: Down, align: Align{ y: 0.0 }, spacing: 6
-                                music_track := StrongLabel{ width: Fill, text: "Ничего не играет", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
-                                music_artist := SmallLabel{ width: Fill }
-                                music_controls := MusicControls{ visible: false, margin: Inset{ top: 10 } }
+                                spacing: 16, align: Align{ y: 0.5 }
+                                music_cover := Avatar{ visible: false, width: 96, height: 96 }
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 6
+                                    music_track := StrongLabel{ width: Fill, text: "Ничего не играет", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
+                                    music_artist := SmallLabel{ width: Fill }
+                                    music_controls := MusicControls{ visible: false, margin: Inset{ top: 10 } }
+                                }
                             }
                             }
                         }
@@ -1724,7 +1727,11 @@ script_mod! {
                     }
                     View{
                         width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.0 }, padding: Inset{ top: 64 }
-                        island := IslandCapsule{ visible: false, width: 400, height: 56 }
+                        // Its margin carries the island where it was dragged (`island.rs`).
+                        island_drag := View{
+                            width: Fit, height: Fit
+                            island := IslandCapsule{ visible: false, width: 400, height: 72 }
+                        }
                     }
                     message_overlay := MessageMenuOverlay{
                         content: View{
@@ -2022,7 +2029,7 @@ script_mod! {
                 // Windows 10 does not compose a see-through Makepad window (the corners came out
                 // black): the capsule is opaque, in the app's own glass, and a window region rounds it.
                 pass +: { clear_color: (C_PANEL) }
-                window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(400, 56) }
+                window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(400, 72) }
                 body +: { island_notice := GlassIsland{ width: Fill, height: Fill, flow: Overlay, draw_bg +: { corner: 27.0, transmission: 0.56, surface_alpha: 0.77, tint: (C_SURFACE), edge_light: 0.32, lens_strength: 9.0, frost: 26.0 }, IslandFace{} } }
             }
 

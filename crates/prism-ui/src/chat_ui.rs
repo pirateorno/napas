@@ -42,8 +42,6 @@ mod forums;
 mod island;
 #[cfg(all(windows, feature = "telegram"))]
 mod music;
-#[cfg(all(windows, feature = "telegram"))]
-pub(crate) use music::SPOTIFY_FILE;
 #[cfg(feature = "telegram")]
 mod moderation;
 #[cfg(feature = "telegram")]
@@ -1149,7 +1147,7 @@ impl App {
                     .label(cx, ids!(profile_path))
                     .set_text(cx, &profile.display().to_string());
                 #[cfg(all(windows, feature = "telegram"))]
-                self.start_music(cx, &profile);
+                self.start_music(cx);
                 if enabled[Service::Discord.index()] {
                     self.start_login(cx);
                 }
@@ -1199,8 +1197,6 @@ impl App {
             _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
             #[cfg(feature = "telegram")]
             _ if self.island_event(cx, event) => {}
-            #[cfg(all(windows, feature = "telegram"))]
-            _ if self.music_event(cx, event) => {}
             _ if self.chat.chat_search_focus.is_event(event).is_some() => {
                 // NextFrame runs before that frame's draw: wait until the field has been drawn.
                 let search = self.ui.widget(cx, ids!(chat_search));

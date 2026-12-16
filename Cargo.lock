@@ -3295,6 +3295,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-spotify"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "dotenvy",
+ "getrandom 0.4.4",
+ "keyring",
+ "serde",
+ "sha2",
+ "sonic-rs",
+ "thiserror",
+ "tokio",
+ "url",
+ "wreq",
+ "zeroize",
+]
+
+[[package]]
 name = "prism-telegram"
 version = "0.1.0"
 dependencies = [
@@ -3325,6 +3343,7 @@ dependencies = [
  "makepad-widgets",
  "prism-core",
  "prism-discord",
+ "prism-spotify",
  "prism-telegram",
  "rasterlottie",
  "rfd",

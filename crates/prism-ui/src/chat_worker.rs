@@ -91,8 +91,6 @@ pub enum OwnProfileEdit {
 
 pub enum Request {
     SetModule(Service, bool),
-    /// Saves the «Музыка» tab's Spotify switch.
-    SetSpotify(bool),
     Cache(bool),
     #[cfg(feature = "telegram")]
     Select(Service),
@@ -437,22 +435,6 @@ fn start_worker(
                     let _ = output.send(Response::Cache(disk_cache(&profile, clear)));
                     continue;
                 }
-                Request::SetSpotify(on) => {
-                    let path = profile.join(crate::chat_ui::SPOTIFY_FILE);
-                    let saved = if on {
-                        fs::create_dir_all(&profile).and_then(|()| fs::write(&path, ""))
-                    } else {
-                        fs::remove_file(&path).or_else(|error| {
-                            if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error) }
-                        })
-                    };
-                    if let Err(error) = saved {
-                        let _ = output.send(Response::ModuleStatus(format!(
-                            "Не удалось сохранить настройку Spotify: {error}"
-                        )));
-                    }
-                    continue;
-                }
                 Request::SetModule(service, on) => {
                     enabled[service.index()] = on;
                     let disabled: String = ["discord", "telegram"]
@@ -647,7 +629,7 @@ fn start_worker(
                 None => request,
             };
             let response = match request {
-                Request::SetModule(..) | Request::SetSpotify(_) | Request::Cache(_) => unreachable!(),
+                Request::SetModule(..) | Request::Cache(_) => unreachable!(),
                 #[cfg(feature = "discord-login")]
                 Request::Session(_) => unreachable!(),
                 #[cfg(all(feature = "telegram", not(target_os = "android")))]

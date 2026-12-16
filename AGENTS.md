@@ -31,6 +31,7 @@ prism/
 │   └── prism-ui/               # Нативный UI на Makepad (окна, шейдеры, чаты, вход, воркеры)
 ├── services/
 │   ├── prism-discord/          # Адаптер Discord: REST, Gateway, auth/login, payload, keyring
+│   ├── prism-spotify/          # Spotify Web API (PKCE-вход, текущий трек, управление) на wreq
 │   └── prism-telegram/         # Адаптер Telegram на grammers 0.12
 ├── scripts/
 │   └── check-tls-deps.ps1      # Проверка Cargo.lock: только BoringSSL (btls-sys), без openssl-sys
@@ -57,7 +58,7 @@ prism/
      - **Важно про вставку картинок на Windows (`telegram_media.rs` / `chat_ui.rs`):** в `telegram_media::windows_paste` используется Win32-хук `WH_GETMESSAGE`, который устанавливается в `run()` в потоке Win32 до запуска Makepad 2 и для вставки изображения подменяет `Ctrl+V` на `VK_F12` через защёлку `IMAGE_PASTE` (`take_image_paste()`). Не удаляй обработку `KeyCode::F12` в `chat_ui.rs` как «лишнюю».
    - `chat_worker.rs` + `chat_worker/{network.rs, telegram.rs}`, `login_worker.rs` — фоновые Tokio-воркеры; обновление UI идёт через `ToUISender<Response>` + `SignalToUI`.
    - Фичи в `crates/prism-ui/Cargo.toml`:
-     - `default = ["fixture-preview", "telegram"]` — собирается без BoringSSL (используется и для Android-библиотеки).
+     - `default = ["fixture-preview", "telegram"]` — без BoringSSL на Android; на Windows BoringSSL приходит всегда через `prism-spotify` (вкладка «Музыка», `PRISM_SPOTIFY_CLIENT_ID` в `.env`).
      - `fixture-preview` — предпросмотр на данных `services/prism-discord/tests/sample_ready.json`.
      - `telegram` — интеграция с `prism-telegram`, декодирование картинок (`image`), буфер обмена (`arboard`) и диалог файлов (`rfd`) на десктопе.
      - `discord-login` — включает нативный экран входа Discord (`prism-discord/transport` + BoringSSL) и модули `chat_worker/network.rs` и `login_worker.rs` (`network`).
@@ -110,7 +111,7 @@ prism/
 ## 4. Команды сборки, запуска и проверки (Windows / Android)
 
 ```powershell
-# Обычный запуск UI (по умолчанию: fixture-preview + telegram, без BoringSSL)
+# Обычный запуск UI (по умолчанию: fixture-preview + telegram; на Windows с BoringSSL для Spotify)
 cargo run --locked -p prism-ui
 
 # Только предпросмотр фикстуры Discord

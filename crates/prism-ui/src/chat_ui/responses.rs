@@ -5,6 +5,8 @@ use super::*;
 impl App {
     pub(crate) fn drain_chat_responses(&mut self, cx: &mut Cx) {
         let start = Instant::now();
+        #[cfg(all(windows, feature = "telegram"))]
+        self.drain_music(cx);
         self.chat.deferred_refresh = Some(false);
         #[cfg(all(feature = "telegram", not(target_os = "android")))]
         if let Ok((revision, result)) = self.chat.desktop_results.try_recv() {

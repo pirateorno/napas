@@ -4,6 +4,7 @@ members = [
     "crates/prism-core",
     "crates/prism-ui",
     "services/prism-discord",
+    "services/prism-spotify",
     "services/prism-telegram",
 ]
 default-members = ["crates/prism-ui"]

@@ -124,7 +124,7 @@ impl Live {
                 Response::Saved(id, channel, result.map_err(Into::into))
             }
             Request::Typing(..) => return Ok(()),
-            Request::Session(_) | Request::SetModule(..) | Request::SetSpotify(_) | Request::Cache(_) => unreachable!(),
+            Request::Session(_) | Request::SetModule(..) | Request::Cache(_) => unreachable!(),
             #[cfg(all(feature = "telegram", not(target_os = "android")))]
             Request::DownloadFile(..) => unreachable!(),
             #[cfg(feature = "telegram")]

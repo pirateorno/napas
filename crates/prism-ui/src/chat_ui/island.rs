@@ -23,7 +23,16 @@ pub(super) struct Island {
     pub(super) notice: bool,
     #[cfg(windows)]
     window: crate::island_window::IslandWindow,
+    /// Where the island was dragged in the window, from its centred place.
+    offset: DVec2,
+    /// A press on the island: where it began and the offset then.
+    press: Option<(DVec2, DVec2)>,
+    /// The press moved the island: its release is not a click.
+    pub(super) dragged: bool,
 }
+
+/// A press that moves less than this is still a click.
+const DRAG_SLOP: f64 = 4.0;
 
 impl ChatUi {
     /// Whether a new message deserves the island: fresh and from an unmuted chat.
@@ -139,6 +148,7 @@ impl App {
         #[cfg(windows)]
         self.chat.island.window.ready();
         let main = self.ui.window(cx, ids!(main_window)).window_id();
+        self.drag_island(cx, event, main);
         match event {
             Event::WindowGotFocus(id) if Some(*id) == main => {
                 self.chat.island.background = false;
@@ -163,21 +173,77 @@ impl App {
         }
     }
 
+    /// Drags the island with the mouse: in the window by its margin, on the
+    /// desktop by moving its window. Events pass on, so its buttons still work.
+    fn drag_island(&mut self, cx: &mut Cx, event: &Event, main: Option<WindowId>) {
+        #[cfg(windows)]
+        let desktop = self.ui.window(cx, ids!(island_window)).window_id();
+        match event {
+            Event::MouseDown(down) if down.button.is_primary() => {
+                self.chat.island.dragged = false;
+                #[cfg(windows)]
+                if Some(down.window_id) == desktop && self.chat.island.notice {
+                    self.chat.island.window.begin_drag();
+                    return;
+                }
+                let rect = self.ui.widget(cx, ids!(island)).area().rect(cx);
+                let inside = down.abs.x >= rect.pos.x
+                    && down.abs.y >= rect.pos.y
+                    && down.abs.x < rect.pos.x + rect.size.x
+                    && down.abs.y < rect.pos.y + rect.size.y;
+                if Some(down.window_id) == main && !self.chat.island.notice && inside {
+                    self.chat.island.press = Some((down.abs, self.chat.island.offset));
+                }
+            }
+            Event::MouseMove(moved) => {
+                #[cfg(windows)]
+                if self.chat.island.window.drag(DRAG_SLOP) {
+                    self.chat.island.dragged = true;
+                    return;
+                }
+                let Some((start, offset)) = self.chat.island.press else { return };
+                let delta = moved.abs - start;
+                if !self.chat.island.dragged && delta.length() < DRAG_SLOP {
+                    return;
+                }
+                self.chat.island.dragged = true;
+                self.chat.island.offset = offset + delta;
+                self.place_island(cx);
+            }
+            Event::MouseUp(_) => {
+                self.chat.island.press = None;
+                #[cfg(windows)]
+                self.chat.island.window.end_drag();
+            }
+            Event::WindowGeomChange(change) if Some(change.window_id) == main => self.place_island(cx),
+            _ => {}
+        }
+    }
+
+    /// Keeps the dragged island inside the window: centred plus its offset.
+    fn place_island(&mut self, cx: &mut Cx) {
+        let width = self.chat.window_width;
+        let size = self.ui.widget(cx, ids!(island)).area().rect(cx).size;
+        let room = ((width - size.x.max(400.0)) * 0.5).max(0.0);
+        let offset = &mut self.chat.island.offset;
+        offset.x = offset.x.clamp(-room, room);
+        // From under the tab bar down to well inside any window.
+        offset.y = offset.y.clamp(-48.0, 640.0);
+        let offset = *offset;
+        if let Some(mut slot) = self.ui.view(cx, ids!(island_drag)).borrow_mut() {
+            slot.walk.margin = Inset { left: offset.x, right: -offset.x, top: offset.y, bottom: -offset.y };
+        }
+        self.ui.redraw(cx);
+    }
+
     pub(super) fn island_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         let capsules = [self.ui.widget(cx, ids!(island)), self.ui.widget(cx, ids!(island_notice))];
         let clicked = |cx: &mut Cx, button| capsules.iter().any(|capsule| capsule.button(cx, button).clicked(actions));
-        if clicked(cx, ids!(island_close)) {
-            #[cfg(all(windows, feature = "telegram"))]
-            if self.chat.island.music {
-                self.dismiss_music_island();
-            }
-            self.hide_island(cx);
-            #[cfg(all(windows, feature = "telegram"))]
-            self.sync_music_island(cx);
-            return true;
-        }
         if !clicked(cx, ids!(island_open)) {
             return false;
+        }
+        if self.chat.island.dragged {
+            return true;
         }
         let chat = self.chat.island.chat.take();
         let music = self.chat.island.music;

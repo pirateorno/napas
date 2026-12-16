@@ -619,8 +619,16 @@ impl App {
                 && link.is_none()
                 && reply_preview.is_none()
                 && !broadcast;
-            // A bare photo fills its bubble edge to edge, like Telegram.
-            let media_padding = if compact { 0.0 } else { 22.0 };
+            // A bare photo fills its bubble edge to edge, like Telegram; a captioned
+            // one keeps a thin 4 px rim so its corners follow the bubble's.
+            let captioned = !compact && (mosaic || photo.is_some()) && link.is_none();
+            let media_padding = if compact {
+                0.0
+            } else if captioned {
+                8.0
+            } else {
+                22.0
+            };
             let post_width = if mosaic {
                 430.0 + media_padding
             } else if hidden || retry {
@@ -781,6 +789,14 @@ impl App {
             }
             let target = item.widget(cx, ids!(message_body));
             set_visibility(cx, target, display_body);
+            if let Some(mut view) = item.view(cx, ids!(media)).borrow_mut() {
+                let side = if captioned { -7.0 } else { 0.0 };
+                view.walk.margin.left = side;
+                view.walk.margin.right = side;
+                // Only when nothing sits above the photo inside the bubble.
+                let first = captioned && reply_preview.is_none() && !(broadcast && show_author);
+                view.walk.margin.top = if first { -4.0 } else { 0.0 };
+            }
             let target = item.widget(cx, ids!(media));
             set_visibility(
                 cx,
@@ -910,7 +926,8 @@ impl App {
                 } else if compact {
                     8.0
                 } else {
-                    4.0
+                    // Bubble's 14 px less the 4 px rim.
+                    10.0
                 };
                 let mut target = item.widget(cx, ids!(post_photo));
                 script_apply_eval!(cx, target, { draw_bg +: { border_radius: #(radius) } });

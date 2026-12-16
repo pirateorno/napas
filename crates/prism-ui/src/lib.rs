@@ -1516,6 +1516,18 @@ script_mod! {
                                                 settings_telegram := StrongLabel{ width: Fill, text: "Telegram" }
                                                 telegram_logout := SegmentButton{ text: "Выйти", width: 96, height: 32, draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) } }
                                             }
+                                            // shortcut: sections are placeholders with no pages yet; fill them in one by one.
+                                            SmallLabel{ text: "РАЗДЕЛЫ", margin: Inset{ top: 8 }, draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 2
+                                                settings_profile := MessageMenuItem{ text: "Мой профиль" }
+                                                settings_notifications := MessageMenuItem{ text: "Уведомления и звуки" }
+                                                settings_privacy := MessageMenuItem{ text: "Конфиденциальность" }
+                                                settings_appearance := MessageMenuItem{ text: "Оформление" }
+                                                settings_storage := MessageMenuItem{ text: "Данные и память" }
+                                                settings_devices := MessageMenuItem{ text: "Устройства" }
+                                                settings_language := MessageMenuItem{ text: "Язык" }
+                                            }
                                             settings_folders := View{
                                                 width: Fill, height: Fit, flow: Down, spacing: 8
                                                 SmallLabel{ text: "ПАПКИ", margin: Inset{ top: 8 }, draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }

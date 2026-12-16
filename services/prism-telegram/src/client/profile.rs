@@ -135,6 +135,8 @@ pub struct OwnProfile {
     pub last_name: String,
     pub about: String,
     pub username: String,
+    /// Read-only here; shown with a leading +.
+    pub phone: String,
 }
 
 impl TelegramClient {
@@ -153,6 +155,7 @@ impl TelegramClient {
                 last_name: me.last_name().unwrap_or_default().to_owned(),
                 about: about.about.unwrap_or_default(),
                 username: me.username().unwrap_or_default().to_owned(),
+                phone: me.phone().map(|p| format!("+{p}")).unwrap_or_default(),
             })
         }
     }

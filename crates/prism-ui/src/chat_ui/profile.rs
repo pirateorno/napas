@@ -101,12 +101,17 @@ impl App {
     pub(super) fn own_profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         use crate::chat_worker::OwnProfileEdit;
         if self.ui.button(cx, ids!(settings_profile)).clicked(actions) {
-            let form = self.ui.view(cx, ids!(own_profile_form));
-            let open = !form.visible();
-            form.set_visible(cx, open);
-            if open {
-                self.edit_own_profile(cx, OwnProfileEdit::Load, "Загружаю профиль…");
-            }
+            self.show_account_page(cx, true);
+            self.edit_own_profile(cx, OwnProfileEdit::Load, "Загружаю профиль…");
+            return true;
+        }
+        if self.ui.button(cx, ids!(settings_back)).clicked(actions) {
+            self.show_account_page(cx, false);
+            return true;
+        }
+        if self.ui.button(cx, ids!(settings_folders_open)).clicked(actions) {
+            let folders = self.ui.view(cx, ids!(settings_folders));
+            folders.set_visible(cx, !folders.visible());
             self.ui.widget(cx, ids!(modal)).redraw(cx);
             return true;
         }
@@ -120,6 +125,7 @@ impl App {
                 last_name: field(ids!(own_last)),
                 about: field(ids!(own_about)),
                 username: field(ids!(own_username)).trim_start_matches('@').to_owned(),
+                phone: old.phone.clone(),
             };
             if profile.first_name.is_empty() {
                 self.own_status(cx, "Имя не может быть пустым");
@@ -146,6 +152,42 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// Switches the settings box between its list and "Мой аккаунт".
+    pub(super) fn show_account_page(&mut self, cx: &mut Cx, open: bool) {
+        self.ui.view(cx, ids!(settings_home)).set_visible(cx, !open);
+        self.ui.view(cx, ids!(own_profile_form)).set_visible(cx, open);
+        self.ui.view(cx, ids!(settings_folders)).set_visible(cx, false);
+        self.render_overlays(cx);
+    }
+
+    /// The account header of the settings box and the avatar of "Мой аккаунт".
+    pub(super) fn render_settings_header(&self, cx: &mut Cx) {
+        let user = self.chat.snapshot.users.first().filter(|_| self.chat.is_telegram());
+        let name = user.map_or("", |user| user.display_name.as_str());
+        // draw_chat already asks for the account photo; read what is cached.
+        let photo = user.and_then(|user| self.chat.photos.get(&user.id).cloned().flatten());
+        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        for id in [ids!(settings_avatar), ids!(own_avatar)] {
+            let avatar = self.ui.widget(cx, id);
+            avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
+            bind_avatar_photo(cx, &avatar, photo.clone());
+        }
+        let own = self.chat.own_profile.as_ref();
+        self.ui.label(cx, ids!(settings_name)).set_text(cx, name);
+        self.ui.label(cx, ids!(own_name)).set_text(cx, name);
+        self.ui
+            .label(cx, ids!(settings_phone))
+            .set_text(cx, own.map_or("", |own| own.phone.as_str()));
+        self.ui.label(cx, ids!(settings_username)).set_text(
+            cx,
+            &own.filter(|own| !own.username.is_empty())
+                .map_or(String::new(), |own| format!("@{}", own.username)),
+        );
+        self.ui
+            .label(cx, ids!(own_phone))
+            .set_text(cx, own.map_or("", |own| own.phone.as_str()));
     }
 
     pub(super) fn edit_own_profile(
@@ -181,8 +223,12 @@ impl App {
                 }
                 self.chat.own_profile = Some(profile);
                 self.own_status(cx, "");
+                self.render_settings_header(cx);
             }
-            Ok(None) => self.own_status(cx, "Сохранено"),
+            Ok(None) => {
+                self.own_status(cx, "Сохранено");
+                self.render_settings_header(cx);
+            }
             Err(error) => self.own_status(cx, &format!("Не удалось: {error}")),
         }
     }

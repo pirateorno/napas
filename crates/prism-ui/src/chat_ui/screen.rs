@@ -455,9 +455,6 @@ impl App {
         let typing = self.ui.label(cx, ids!(typing));
         let indicator = if let Some(peer) = &chat.peer_typing {
             format!("{} печатает…", chat.user_name(peer))
-        } else if chat.typing.is_some() {
-            let len = self.ui.text_input(cx, ids!(draft)).text().chars().count();
-            format!("Вы печатаете… ({len}/{})", chat.message_limit())
         } else {
             String::new()
         };

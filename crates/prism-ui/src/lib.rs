@@ -830,6 +830,17 @@ script_mod! {
         }
     }
 
+    let SettingsItem = MessageMenuItem{
+        height: 42, spacing: 18, padding: Inset{ left: 14, right: 8 }
+        icon_walk: Walk{ width: 20, height: 20 }
+        draw_text +: { text_style: theme.font_regular { font_size: 12 } }
+    }
+    // The darker strip Telegram puts between groups of settings.
+    let SettingsGap = View{ width: Fill, height: 8, margin: Inset{ top: 4, bottom: 4 }, show_bg: true, draw_bg +: { color: #00000030 } }
+    let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
+    let SettingsField = View{ width: Fill, height: 42, flow: Right, spacing: 14, align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 4 } }
+    let SettingsFieldName = Label{ width: 150, draw_text +: { color: (C_TEXT), text_style +: { font_size: 12 } } }
+
     startup() do #(App::script_component(vm)){
         ui: Root{
             main_window := Window{
@@ -1616,41 +1627,62 @@ script_mod! {
                                         }
                                         settings_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
-                                            SmallLabel{ text: "АККАУНТ", draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }
-                                            telegram_account_row := View{
-                                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
-                                                settings_telegram := StrongLabel{ width: Fill, text: "Telegram" }
-                                                telegram_logout := SegmentButton{ text: "Выйти", width: 96, height: 32, draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) } }
-                                            }
-                                            // shortcut: sections are placeholders with no pages yet; fill them in one by one.
-                                            SmallLabel{ text: "РАЗДЕЛЫ", margin: Inset{ top: 8 }, draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }
-                                            View{
+                                            settings_home := View{
                                                 width: Fill, height: Fit, flow: Down, spacing: 2
-                                                settings_profile := MessageMenuItem{ text: "Мой профиль" }
-                                                own_profile_form := View{
-                                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 6
-                                                    padding: Inset{ left: 8, right: 8, top: 4, bottom: 8 }
-                                                    own_first := SearchInput{ width: Fill, empty_text: "Имя" }
-                                                    own_last := SearchInput{ width: Fill, empty_text: "Фамилия" }
-                                                    own_username := SearchInput{ width: Fill, empty_text: "Имя пользователя" }
-                                                    own_about := SearchInput{ width: Fill, empty_text: "О себе" }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 16, align: Align{ y: 0.5 }
+                                                    padding: Inset{ left: 4, top: 4, bottom: 12 }
+                                                    settings_avatar := Avatar{ width: 72, height: 72 }
                                                     View{
-                                                        width: Fill, height: Fit, flow: Right, spacing: 4
-                                                        own_save := SegmentButton{ text: "Сохранить", width: 110, height: 32 }
-                                                        own_photo := SegmentButton{ text: "Новое фото…", width: 120, height: 32 }
-                                                        own_photo_delete := SegmentButton{ text: "Удалить фото", width: 120, height: 32 }
+                                                        width: Fill, height: Fit, flow: Down, spacing: 3
+                                                        settings_name := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
+                                                        settings_phone := SmallLabel{ width: Fill }
+                                                        settings_username := SmallLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT) } }
                                                     }
-                                                    own_status := SmallLabel{ width: Fill, text: "" }
                                                 }
-                                                settings_notifications := MessageMenuItem{ text: "Уведомления и звуки" }
-                                                settings_privacy := MessageMenuItem{ text: "Конфиденциальность" }
-                                                settings_appearance := MessageMenuItem{ text: "Оформление" }
-                                                settings_storage := MessageMenuItem{ text: "Данные и память" }
-                                                settings_devices := MessageMenuItem{ text: "Устройства" }
-                                                settings_language := MessageMenuItem{ text: "Язык" }
+                                                SettingsGap{}
+                                                settings_profile := SettingsItem{ text: "Мой аккаунт", draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
+                                                settings_notifications := SettingsItem{ text: "Уведомления и звуки", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                                                settings_privacy := SettingsItem{ text: "Конфиденциальность", draw_icon +: { svg: crate_resource("self:resources/icons/lock.svg") } }
+                                                settings_chats := SettingsItem{ text: "Настройки чатов", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
+                                                settings_folders_open := SettingsItem{ text: "Папки", draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                                settings_advanced := SettingsItem{ text: "Продвинутые настройки", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
+                                                settings_devices := SettingsItem{ text: "Звук и камера", draw_icon +: { svg: crate_resource("self:resources/icons/volume-2.svg") } }
+                                                settings_battery := SettingsItem{ text: "Батарея и анимации", draw_icon +: { svg: crate_resource("self:resources/icons/battery-charging.svg") } }
+                                                settings_language := SettingsItem{ text: "Язык · Русский", draw_icon +: { svg: crate_resource("self:resources/icons/languages.svg") } }
+                                                SettingsGap{}
+                                                telegram_logout := SettingsItem{ text: "Выйти", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/log-out.svg") }, draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) } }
+                                            }
+                                            own_profile_form := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                                settings_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ top: 4, bottom: 12 }
+                                                    View{
+                                                        width: 100, height: 100, flow: Overlay, align: Align{ x: 1.0, y: 1.0 }
+                                                        own_avatar := Avatar{ width: 100, height: 100 }
+                                                        own_photo := RoundAction{ draw_icon +: { svg: crate_resource("self:resources/icons/camera.svg") } }
+                                                    }
+                                                    own_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
+                                                    SmallLabel{ text: "в сети", draw_text +: { color: (C_ACCENT_TEXT) } }
+                                                }
+                                                SmallLabel{ text: "О себе", padding: Inset{ left: 4 } }
+                                                own_about := SearchInput{ width: Fill, empty_text: "Пара слов о себе" }
+                                                SettingsHint{ text: "Любые подробности: возраст, род занятий или город. Пример: 23 года, дизайнер из Киева." }
+                                                SettingsGap{}
+                                                SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/circle-user-round.svg") } } SettingsFieldName{ text: "Имя" } own_first := SearchInput{ width: Fill, empty_text: "Имя" } own_last := SearchInput{ width: Fill, empty_text: "Фамилия" } }
+                                                SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/phone.svg") } } SettingsFieldName{ text: "Телефон" } own_phone := Label{ width: Fill, align: Align{ x: 1.0 }, draw_text +: { color: (C_ACCENT_TEXT), text_style +: { font_size: 11.5 } } } }
+                                                SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/at-sign.svg") } } SettingsFieldName{ text: "Имя пользователя" } own_username := SearchInput{ width: Fill, empty_text: "username" } }
+                                                SettingsHint{ text: "По имени пользователя вас могут найти в Telegram без номера телефона." }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 4, padding: Inset{ top: 8 }
+                                                    own_save := SegmentButton{ text: "Сохранить", width: 110, height: 32 }
+                                                    own_photo_delete := SegmentButton{ text: "Удалить фото", width: 120, height: 32 }
+                                                }
+                                                own_status := SmallLabel{ width: Fill, text: "" }
                                             }
                                             settings_folders := View{
-                                                width: Fill, height: Fit, flow: Down, spacing: 8
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 8
                                                 SmallLabel{ text: "ПАПКИ", margin: Inset{ top: 8 }, draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }
                                                 View{
                                                     width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
@@ -2294,6 +2326,13 @@ mod tests {
         let settings = app.ui.widget(&cx, ids!(rail_settings));
         click(&mut app, &mut cx, settings, None);
         assert!(app.ui.view(&cx, ids!(settings_page)).visible());
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::OwnProfile(crate::chat_worker::OwnProfileEdit::Load))
+        ));
+        let folders = app.ui.widget(&cx, ids!(settings_folders_open));
+        click(&mut app, &mut cx, folders, None);
+        assert!(app.ui.view(&cx, ids!(settings_folders)).visible());
         let create = app.ui.widget(&cx, ids!(folder_create));
         click(&mut app, &mut cx, create.clone(), None);
         assert!(requests.try_recv().is_err());
@@ -3199,7 +3238,8 @@ mod tests {
         assert!(app.ui.view(&cx, ids!(compose_context)).visible());
 
         change_input(&mut app, &mut cx, ids!(draft), "проверочное сообщение");
-        assert!(app.ui.view(&cx, ids!(typing_indicator)).visible());
+        // Only other people's typing is shown.
+        assert!(!app.ui.view(&cx, ids!(typing_indicator)).visible());
         let send = app.ui.widget(&cx, ids!(send));
         click(&mut app, &mut cx, send.clone(), None);
         assert!(!app.ui.view(&cx, ids!(typing_indicator)).visible());

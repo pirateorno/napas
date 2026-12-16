@@ -316,7 +316,16 @@ impl App {
         self.chat.settings_folder = None;
         self.chat.confirm_folder_delete = false;
         self.chat.confirm_kick = None;
+        #[cfg(feature = "telegram")]
+        let settings = matches!(modal, Modal::Settings);
         self.chat.modal = Some(modal);
+        #[cfg(feature = "telegram")]
+        if settings {
+            self.show_account_page(cx, false);
+            if self.chat.own_profile.is_none() && self.chat.is_telegram() {
+                self.chat.send(Request::OwnProfile(crate::chat_worker::OwnProfileEdit::Load));
+            }
+        }
         self.render_overlays(cx);
     }
 
@@ -342,7 +351,13 @@ impl App {
         let title = match modal {
             Some(Modal::Settings) => {
                 self.render_settings_folders(cx);
-                "Настройки".to_owned()
+                #[cfg(feature = "telegram")]
+                self.render_settings_header(cx);
+                if self.ui.view(cx, ids!(own_profile_form)).visible() {
+                    "Мой аккаунт".to_owned()
+                } else {
+                    "Настройки".to_owned()
+                }
             }
             Some(Modal::Profile(channel, text)) => {
                 let name = self

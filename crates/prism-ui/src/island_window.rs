@@ -26,6 +26,8 @@ const MAIN_TITLE: &str = "Prism";
 const WIDTH: f64 = 400.0;
 const HEIGHT: f64 = 56.0;
 const MARGIN: f64 = 16.0;
+/// Diameter of the region's corner: the capsule's 13 pt radius (`corner: 27` in lib.rs).
+const CORNER: f64 = 26.0;
 
 /// The island window, found once Makepad has made it.
 #[derive(Default)]
@@ -68,8 +70,9 @@ impl IslandWindow {
             (HEIGHT * scale).round() as i32,
             (MARGIN * scale).round() as i32,
         );
+        let corner = (CORNER * scale).round() as i32;
         unsafe {
-            SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h), 1);
+            SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, corner, corner), 1);
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,

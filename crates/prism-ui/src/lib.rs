@@ -831,7 +831,7 @@ script_mod! {
     let IslandCapsule = LensedRoundedView{
         flow: Overlay
         // The edge blurs as much as the middle: a sharper rim read as a hole in the glass.
-        draw_bg +: { corner_radius: 14.0, edge_blur_level: 2.2, lensing_strength: 4.0, tint_color: (C_SURFACE), tint_alpha: 0.45, rim_alpha: 0.4 }
+        draw_bg +: { corner_radius: 6.5, edge_blur_level: 2.2, lensing_strength: 4.0, tint_color: (C_SURFACE), tint_alpha: 0.45, rim_alpha: 0.4 }
         IslandFace{}
     }
 
@@ -1968,7 +1968,7 @@ script_mod! {
                 // black): the capsule is opaque, in the app's own glass, and a window region rounds it.
                 pass +: { clear_color: (C_PANEL) }
                 window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(400, 56) }
-                body +: { island_notice := GlassCapsule{ width: Fill, height: Fill, flow: Overlay, IslandFace{} } }
+                body +: { island_notice := GlassIsland{ width: Fill, height: Fill, flow: Overlay, draw_bg +: { corner: 27.0, transmission: 0.56, surface_alpha: 0.77, tint: (C_SURFACE), edge_light: 0.32, lens_strength: 9.0, frost: 26.0 }, IslandFace{} } }
             }
 
         }

@@ -134,6 +134,8 @@ pub struct UnifiedMessage {
 pub struct ChatMessage {
     pub grouped_id: Option<i64>,
     pub voice_waveform: Option<Vec<u8>>,
+    /// Length of a voice note in seconds.
+    pub voice_duration: Option<u32>,
     pub message: UnifiedMessage,
     pub reply_to: Option<EntityId>,
     pub reply_preview: Option<String>,
@@ -170,6 +172,7 @@ impl From<UnifiedMessage> for ChatMessage {
             reply_to: None,
             grouped_id: None,
             voice_waveform: None,
+            voice_duration: None,
             reply_preview: None,
             edited_at_ms: None,
             deleted_at_ms: None,

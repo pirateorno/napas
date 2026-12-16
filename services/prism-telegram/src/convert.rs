@@ -340,9 +340,11 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
             .collect(),
         _ => Vec::new(),
     };
+    let voice = voice_note(media.as_ref());
     Some(ChatMessage {
         grouped_id: message.grouped_id(),
-        voice_waveform: voice_waveform(media.as_ref()),
+        voice_duration: voice.as_ref().map(|(_, duration)| *duration),
+        voice_waveform: voice.map(|(waveform, _)| waveform),
         message: UnifiedMessage {
             id,
             channel: topic.map_or_else(|| peer_id(peer), |topic| topic_channel(peer, topic)),
@@ -379,7 +381,8 @@ pub(crate) fn post_comments(message: &Message) -> Option<u32> {
     }
 }
 
-fn voice_waveform(media: Option<&Media>) -> Option<Vec<u8>> {
+/// A voice note's waveform and length in seconds.
+fn voice_note(media: Option<&Media>) -> Option<(Vec<u8>, u32)> {
     let Media::Document(doc) = media? else {
         return None;
     };
@@ -397,8 +400,9 @@ fn voice_waveform(media: Option<&Media>) -> Option<Vec<u8>> {
             return None;
         }
         // An empty waveform still marks the document as a playable voice note.
-        Some(unpack_waveform(
-            audio.waveform.as_deref().unwrap_or_default(),
+        Some((
+            unpack_waveform(audio.waveform.as_deref().unwrap_or_default()),
+            audio.duration.max(0) as u32,
         ))
     })
 }

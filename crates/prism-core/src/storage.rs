@@ -61,7 +61,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=9 => {}
+            1..=10 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 2 {
@@ -92,6 +92,11 @@ impl StorageEngine {
         if version < 9 {
             migration.execute_batch(
                 "ALTER TABLE messages ADD COLUMN comments INTEGER; PRAGMA user_version=9;",
+            )?;
+        }
+        if version < 10 {
+            migration.execute_batch(
+                "ALTER TABLE messages ADD COLUMN voice_duration INTEGER; PRAGMA user_version=10;",
             )?;
         }
         migration.commit()?;
@@ -494,7 +499,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));
@@ -541,6 +546,7 @@ mod tests {
         let mut row = ChatMessage::from(sample());
         row.grouped_id = Some(-123);
         row.voice_waveform = Some(vec![0, 31]);
+        row.voice_duration = Some(5);
         row.reactions.push(MessageReaction {
             emoji: "❤️".into(),
             count: 2,

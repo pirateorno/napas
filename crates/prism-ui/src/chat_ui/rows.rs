@@ -888,7 +888,15 @@ impl App {
                 let target = item.widget(cx, ids!(document_size));
                 match voice_label {
                     Some(label) => set_content(cx, target, &label),
-                    None => set_content(cx, target, &file_size(file.size_bytes)),
+                    // Like Telegram: length first, then size.
+                    None => match row.voice_duration.filter(|_| wave.is_some()) {
+                        Some(s) => set_content(
+                            cx,
+                            target,
+                            &format!("{}:{:02} · {}", s / 60, s % 60, file_size(file.size_bytes)),
+                        ),
+                        None => set_content(cx, target, &file_size(file.size_bytes)),
+                    },
                 }
                 let target = item.widget(cx, ids!(document_save));
                 set_visibility(

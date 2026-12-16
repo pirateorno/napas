@@ -410,6 +410,7 @@ impl App {
             return;
         };
         row.voice_waveform = Some(voice::waveform(&samples));
+        row.voice_duration = Some((samples.len() as f64 / rate).round() as u32);
         if !self
             .chat
             .send(Request::SendVoice(row.clone(), samples, rate))

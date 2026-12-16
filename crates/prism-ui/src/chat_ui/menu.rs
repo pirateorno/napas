@@ -9,17 +9,35 @@ impl App {
                 #[cfg(feature = "telegram")]
                 {
                     let menu = self.ui.view(cx, ids!(send_options));
+                    let send = self.ui.widget(cx, ids!(send)).area();
                     if mouse.button.is_secondary()
                         && self.can_compose_telegram()
                         && !self.chat.schedule_open
-                        && area_contains(cx, self.ui.widget(cx, ids!(send)).area(), mouse.abs)
+                        && area_contains(cx, send, mouse.abs)
                     {
+                        // Right-aligned to the button, 8 px above it.
+                        let rect = send.clipped_rect(cx);
+                        if let Some(mut view) = menu.borrow_mut() {
+                            view.walk.abs_pos = Some(dvec2(
+                                rect.pos.x + rect.size.x - 240.0,
+                                rect.pos.y - 80.0 - 8.0,
+                            ));
+                        }
                         menu.set_visible(cx, true);
                         self.ui.redraw(cx);
                         return true;
                     }
-                    if menu.visible() && !area_contains(cx, menu.area(), mouse.abs) {
+                    if menu.visible() {
+                        if area_contains(cx, menu.area(), mouse.abs) {
+                            self.ui.widget(cx, ids!(message_overlay)).handle_event(
+                                cx,
+                                event,
+                                &mut Scope::empty(),
+                            );
+                            return true;
+                        }
                         menu.set_visible(cx, false);
+                        self.ui.redraw(cx);
                     }
                 }
                 if self
@@ -75,6 +93,17 @@ impl App {
                     return true;
                 }
                 false
+            }
+            Event::MouseUp(_) | Event::MouseMove(_)
+                if self.ui.view(cx, ids!(send_options)).visible() =>
+            {
+                // The right button that opened the menu must not pick an item on release.
+                if !matches!(event, Event::MouseUp(up) if !up.button.is_primary()) {
+                    self.ui
+                        .widget(cx, ids!(message_overlay))
+                        .handle_event(cx, event, &mut Scope::empty());
+                }
+                matches!(event, Event::MouseUp(_))
             }
             Event::MouseUp(mouse) if self.chat.message_menu.is_some() => {
                 if mouse.button.is_primary() {

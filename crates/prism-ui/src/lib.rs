@@ -1157,11 +1157,6 @@ script_mod! {
                                         visible: false, width: Fill, height: 44, align: Align{ x: 0.5, y: 0.5 }
                                         SmallLabel{ text: "Канал только для чтения" }
                                     }
-                                    send_options := GlassIsland{
-                                        width: Fill, height: Fit, visible: false, flow: Right{wrap: true}, align: Align{x: 1.0}, padding: 8, spacing: 4
-                                        quiet_send := ChatAction{text: "Отправить без звука", height: 32}
-                                        schedule_toggle := ChatAction{text: "Запланировать…", height: 32}
-                                    }
                                     schedule_bar := View{
                                         visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
                                         padding: Inset{ left: 12, right: 12 }
@@ -1463,6 +1458,15 @@ script_mod! {
                             }
 
                             // Right-click menu of a chat in the list, and the header's "⋯".
+                            // Right click on the send button, above it like Telegram's.
+                            send_options := View{
+                                width: 240, height: 80, visible: false
+                                FrostedSurface{
+                                    height: Fit, flow: Down, padding: 8, spacing: 4
+                                    quiet_send := MessageMenuItem{ text: "Отправить без звука", draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
+                                    schedule_toggle := MessageMenuItem{ text: "Запланировать…", draw_icon +: { svg: crate_resource("self:resources/icons/file-clock.svg") } }
+                                }
+                            }
                             dialog_menu := View{
                                 width: 240, height: Fit, visible: false
                                 FrostedSurface{

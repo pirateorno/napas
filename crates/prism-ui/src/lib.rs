@@ -830,7 +830,8 @@ script_mod! {
     // Real glass: blurs and bends the window's own content under it.
     let IslandCapsule = LensedRoundedView{
         flow: Overlay
-        draw_bg +: { corner_radius: 14.0, tint_color: (C_SURFACE), tint_alpha: 0.45, rim_alpha: 0.4 }
+        // The edge blurs as much as the middle: a sharper rim read as a hole in the glass.
+        draw_bg +: { corner_radius: 14.0, edge_blur_level: 2.2, lensing_strength: 4.0, tint_color: (C_SURFACE), tint_alpha: 0.45, rim_alpha: 0.4 }
         IslandFace{}
     }
 
@@ -1962,24 +1963,14 @@ script_mod! {
             // Island over every window of the desktop while Prism is in the background.
             // Made off screen; `island_window.rs` turns it into a topmost tool window.
             island_window := Window{
-                show_caption_bar: false, show_bg: false
-                pass +: { clear_color: #0000 }
-                window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(400, 56), transparent: true }
-                // The desktop shows through Windows acrylic (`island_window.rs`); a thin rim on top.
-                body +: {
-                    island_notice := View{
-                        width: Fill, height: Fill, flow: Overlay, show_bg: true
-                        draw_bg +: { pixel: fn() {
-                            let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                            sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, self.rect_size.y * 0.5 - 0.5);
-                            sdf.fill_keep(#1f2c3c40);
-                            sdf.stroke(#ffffff26, 1.0);
-                            return sdf.result;
-                        } }
-                        IslandFace{}
-                    }
-                }
+                show_caption_bar: false
+                // Windows 10 does not compose a see-through Makepad window (the corners came out
+                // black): the capsule is opaque, in the app's own glass, and a window region rounds it.
+                pass +: { clear_color: (C_PANEL) }
+                window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(400, 56) }
+                body +: { island_notice := GlassCapsule{ width: Fill, height: Fill, flow: Overlay, IslandFace{} } }
             }
+
         }
     }
 }

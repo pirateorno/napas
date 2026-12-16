@@ -435,8 +435,8 @@ impl App {
                 view.layout.align.y = 1.0;
                 view.layout.padding.left = side_inset;
                 view.layout.padding.right = side_inset;
-                // 4 px inside a sender's run, 12 px between runs, so grouping reads at a glance.
-                view.layout.padding.top = if grouped { 2.0 } else { 10.0 };
+                // 4 px inside a sender's run, 10 px between runs.
+                view.layout.padding.top = if grouped { 2.0 } else { 8.0 };
                 view.layout.padding.bottom = 2.0;
                 view.layout.spacing = if direct && !telegram { 0.0 } else { 8.0 };
             }
@@ -604,8 +604,7 @@ impl App {
                 && post.is_none()
                 && document.is_none()
                 && display_body
-                && !body.contains(['\n', '\r'])
-                && plain.trim_end() == body
+                && !plain.trim_end().contains(['\n', '\r'])
                 && body_width + details_width + 44.0 <= available;
             let text_width = if inline {
                 body_width + details_width + 8.0
@@ -655,7 +654,8 @@ impl App {
                 .max(if document.is_some() { 255.0 } else { 0.0 })
                 .max(text_width.max(quote_width).ceil() + 26.0)
                 .max(if telegram && !row.reactions.is_empty() {
-                    24.0 + row
+                    // Room for the time on the last chip row, as in Telegram.
+                    30.0 + details_width + row
                         .reactions
                         .iter()
                         .map(|reaction| 42.0 + 7.0 * f64::from(reaction.count.max(1).ilog10()))
@@ -693,9 +693,12 @@ impl App {
             let bubble = item.view(cx, ids!(bubble));
             if let Some(mut view) = bubble.borrow_mut() {
                 view.walk.width = Size::Fixed(bubble_width);
+                // A bare photo is its own bubble; the glass behind it would peek out at the corners.
+                view.show_bg = !(compact && sticker.is_none());
                 view.layout.padding.left = if compact { 0.0 } else { 11.0 };
                 view.layout.padding.right = view.layout.padding.left;
-                view.layout.padding.top = if compact { 0.0 } else { 6.0 };
+                // Telegram's msgPadding: 11 px at the sides, 8 px above and below.
+                view.layout.padding.top = if compact { 0.0 } else { 8.0 };
                 view.layout.padding.bottom = view.layout.padding.top;
                 view.layout.flow = if inline { Flow::right() } else { Flow::Down };
                 view.layout.align.y = if inline { 0.5 } else { 0.0 };
@@ -710,10 +713,49 @@ impl App {
             }
             // Over a bare photo the time sits on the image in a dark pill.
             let overlay = compact && sticker.is_none();
+            // With reactions the time shares the last chip row instead of adding a line.
+            let beside_reactions = telegram && !overlay && !row.reactions.is_empty();
+            // Like Telegram, the time rides on the last text line when it has room.
+            let inner = bubble_width - 22.0;
+            let beside_text = telegram
+                && !inline
+                && !overlay
+                && display_body
+                && row.reactions.is_empty()
+                && comments.is_none()
+                && text.borrow_mut().is_some_and(|html| {
+                    let laid = html.draw_text.layout(
+                        cx,
+                        0.0,
+                        0.0,
+                        Some(inner as f32),
+                        true,
+                        Align::default(),
+                        plain.trim_end(),
+                    );
+                    laid.rows.last().is_some_and(|last| {
+                        f64::from(last.width_in_lpxs - last.hanging_width_in_lpxs)
+                            + details_width
+                            + 10.0
+                            <= inner
+                    })
+                });
+            if let Some(mut strip) = item.widget(cx, ids!(reactions)).borrow_mut::<ReactionStrip>() {
+                strip.layout.padding.right = if beside_reactions { details_width + 8.0 } else { 0.0 };
+            }
             if let Some(mut view) = item.view(cx, ids!(metadata)).borrow_mut() {
                 view.walk.width = if inline { Size::fit() } else { Size::fill() };
                 // Lifts the pill (26 px tall) 6 px above the photo edge, adding no height.
-                view.walk.margin.top = if overlay { -32.0 } else { 0.0 };
+                // Beside reactions: up by the 4 px spacing plus the 25 px chip, centred on it.
+                view.walk.margin.top = if overlay {
+                    -32.0
+                } else if beside_reactions {
+                    -23.0
+                } else if beside_text {
+                    -18.0
+                } else {
+                    0.0
+                };
                 view.walk.margin.bottom = if overlay { 6.0 } else { 0.0 };
                 view.layout.padding.right = if overlay { 6.0 } else { 0.0 };
             }
@@ -769,33 +811,39 @@ impl App {
             let target = item.widget(cx, ids!(document_card));
             set_visibility(cx, target, document.is_some());
             if let Some(file) = document {
+                let wave = row.voice_waveform.as_deref().filter(|v| !v.is_empty());
                 let target = item.widget(cx, ids!(document_name));
-                set_content(
-                    cx,
-                    target,
-                    &row.voice_waveform
-                        .as_deref()
-                        .filter(|v| !v.is_empty())
-                        .map(|v| {
-                            let bars = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-                            v.chunks(v.len().div_ceil(12))
-                                .map(|chunk| {
-                                    bars[usize::from(
-                                        chunk.iter().copied().max().unwrap_or(0).min(31) / 4,
-                                    )]
-                                })
-                                .collect::<String>()
-                        })
-                        .unwrap_or_else(|| {
-                            shorten_label(&file.filename, (bubble_width - 112.0).max(60.0) as u32)
-                                .into_owned()
-                        }),
-                );
+                set_visibility(cx, target.clone(), wave.is_none());
+                if wave.is_none() {
+                    set_content(
+                        cx,
+                        target,
+                        &shorten_label(&file.filename, (bubble_width - 112.0).max(60.0) as u32),
+                    );
+                }
+                let target = item.widget(cx, ids!(voice_wave));
+                set_visibility(cx, target, wave.is_some());
                 #[cfg(feature = "telegram")]
                 let voice_state = row
                     .voice_waveform
                     .is_some()
                     .then(|| self.chat.voice.row(&message.id));
+                if let Some(wave) = wave {
+                    let l = wave_levels(wave);
+                    let p = |k: usize| f32::from(l[2 * k]) * 32.0 + f32::from(l[2 * k + 1]);
+                    #[cfg(feature = "telegram")]
+                    let progress = voice_state.as_ref().map_or(0.0, |state| state.progress);
+                    #[cfg(not(feature = "telegram"))]
+                    let progress = 0.0f32;
+                    let mut target = item.widget(cx, ids!(voice_wave));
+                    script_apply_eval!(cx, target, {
+                        draw_bg +: {
+                            w0: #(vec4(p(0), p(1), p(2), p(3))) w1: #(vec4(p(4), p(5), p(6), p(7)))
+                            w2: #(vec4(p(8), p(9), p(10), p(11))) w3: #(vec4(p(12), p(13), p(14), p(15)))
+                            progress: #(progress)
+                        }
+                    });
+                }
                 #[cfg(feature = "telegram")]
                 let voice_label = voice_state.as_ref().and_then(|state| state.label.clone());
                 #[cfg(not(feature = "telegram"))]
@@ -827,7 +875,10 @@ impl App {
                 set_visibility(
                     cx,
                     target,
-                    cfg!(not(target_os = "android")) && !busy && row.deleted_at_ms.is_none(),
+                    cfg!(not(target_os = "android"))
+                        && wave.is_none()
+                        && !busy
+                        && row.deleted_at_ms.is_none(),
                 );
             }
             albums::draw(cx, &item, &self.chat, album, bubble_width - media_padding);
@@ -857,7 +908,7 @@ impl App {
                 let radius = if video == Some(VideoKind::Round) {
                     size.x / 2.0
                 } else if compact {
-                    10.0
+                    14.0
                 } else {
                     6.0
                 };
@@ -1131,6 +1182,27 @@ pub(crate) fn drawn_height(cx: &Cx, area: Area) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Telegram's 5-bit voice levels (0..=31) squeezed to the 32 bars the wave
+/// draws. Each bar takes the loudest sample of its span, so short peaks survive.
+fn wave_levels(wave: &[u8]) -> [u8; 32] {
+    let mut bars = [0; 32];
+    for (i, bar) in bars.iter_mut().enumerate() {
+        let start = (i * wave.len() / 32).min(wave.len() - 1);
+        let end = ((i + 1) * wave.len() / 32).clamp(start + 1, wave.len());
+        *bar = wave[start..end].iter().copied().max().unwrap_or(0).min(31);
+    }
+    bars
+}
+
+#[test]
+fn voice_levels_fill_all_bars() {
+    assert!(wave_levels(&[31; 100]).iter().all(|&l| l == 31));
+    // Fewer samples than bars still lights every bar.
+    let levels = wave_levels(&[0, 31]);
+    assert_eq!(levels[0], 0);
+    assert_eq!(levels[31], 31);
 }
 
 /// The label of a channel post's comments button.

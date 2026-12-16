@@ -54,7 +54,7 @@ Emoji (reactions, the emoji grid, stickers) keep their own sizes.
 
 Multiples of 4: `4 8 12 16 20 24 32`. Only 1–2 px hairlines fall outside it.
 
-- Messages from one sender: 4 px apart; between senders: 12 px.
+- Messages from one sender: 4 px apart; between senders: 10 px. Bubble padding 11 × 8 (Telegram's `msgPadding`).
 - Panel padding: 8–16.
 
 ## Corner radii
@@ -65,7 +65,8 @@ Drawn radius, whatever the parameter is called:
 |---|---|
 | 6 | small: chips, quotes, the account badge, grouped bubble corners |
 | 10 | controls: buttons, menu items, tabs, list rows, media cards |
-| 16 | surfaces: message bubbles, menus, cards, dialogs |
+| 14 | message bubbles and bare photos (6 on the grouped corner) |
+| 16 | surfaces: menus, cards, dialogs |
 | full | pills and circles: avatars, badges, reaction chips, the top tabs |
 
 The parameter is not always the drawn radius. `Sdf2d.box` and `box_all` draw

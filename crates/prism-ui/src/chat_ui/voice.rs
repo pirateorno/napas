@@ -47,6 +47,8 @@ pub(super) struct VoiceUi {
 pub(super) struct VoiceRow {
     pub(super) playing: bool,
     pub(super) label: Option<String>,
+    /// Played share of the note, 0..1.
+    pub(super) progress: f32,
 }
 
 impl VoiceUi {
@@ -59,23 +61,27 @@ impl VoiceUi {
             return VoiceRow {
                 playing: false,
                 label: Some("Загрузка…".into()),
+                progress: 0.0,
             };
         }
         if self.current.as_ref() != Some(id) {
             return VoiceRow {
                 playing: false,
                 label: None,
+                progress: 0.0,
             };
         }
         let Ok(state) = self.playback.lock() else {
             return VoiceRow {
                 playing: false,
                 label: None,
+                progress: 0.0,
             };
         };
         let rate = voice::RATE as usize;
         VoiceRow {
             playing: state.playing,
+            progress: state.position as f32 / state.samples.len().max(1) as f32,
             label: Some(format!(
                 "{} / {}",
                 voice::clock(state.position as usize / rate),

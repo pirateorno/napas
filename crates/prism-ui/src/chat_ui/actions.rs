@@ -363,6 +363,7 @@ impl App {
                 self.submit(cx, &text);
             } else if self.ui.button(cx, ids!(send)).clicked(actions) {
                 self.submit(cx, &draft.text());
+                draft.set_key_focus(cx);
             }
         }
     }

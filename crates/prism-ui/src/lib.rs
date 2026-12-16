@@ -183,8 +183,8 @@ script_mod! {
             transmission: uniform(0.28)
             surface_alpha: uniform(0.76)
             frost: uniform(80.0)
-            left_corner: uniform(2.0)
-            right_corner: uniform(5.0)
+            left_corner: uniform(3.0)
+            right_corner: uniform(7.0)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 let sdf = Sdf2d.viewport(p);
@@ -193,7 +193,7 @@ script_mod! {
                     0.5,
                     max(1.0, self.rect_size.x - 1.0),
                     max(1.0, self.rect_size.y - 1.0),
-                    5.0, 5.0, self.right_corner, self.left_corner
+                    7.0, 7.0, self.right_corner, self.left_corner
                 );
                 let edge = 1.0 - smoothstep(0.0, 10.0, -sdf.shape);
                 let sample_pos = self.rect_pos + p + vec2(12.0, -8.0) * edge;
@@ -215,7 +215,7 @@ script_mod! {
         draw_bg +: {
             top_color: #34628b, bottom_color: #295477
             transmission: 0.09, surface_alpha: 0.98, frost: 34.0
-            left_corner: 5.0, right_corner: 2.0
+            left_corner: 7.0, right_corner: 3.0
         }
     }
 
@@ -474,6 +474,44 @@ script_mod! {
     }
 
     // Time and receipts; over a bare photo it becomes a dark pill on the image.
+    // Telegram's voice waveform: 32 rounded bars standing on the baseline, the
+    // played part lit. A draw holds 32 instance floats, so each float carries
+    // two 5-bit levels (high * 32 + low).
+    let VoiceWave = View{
+        width: Fill, height: 22, show_bg: true
+        draw_bg +: {
+            w0: instance(vec4(0.0)) w1: instance(vec4(0.0)) w2: instance(vec4(0.0)) w3: instance(vec4(0.0))
+            progress: instance(0.0)
+            lit: uniform(C_ACCENT_TEXT)
+            dim: uniform(#a6cfff4d)
+            level: fn(i: float) -> float {
+                let j = floor(i / 2.0)
+                var four = self.w3
+                if j < 11.5 { four = self.w2 }
+                if j < 7.5 { four = self.w1 }
+                if j < 3.5 { four = self.w0 }
+                let c = j - 4.0 * floor(j / 4.0)
+                let pick = vec4(step(c, 0.5), step(0.5, c) * step(c, 1.5), step(1.5, c) * step(c, 2.5), step(2.5, c))
+                let packed = floor(dot(four, pick) + 0.5)
+                let high = floor(packed / 32.0)
+                let low = packed - high * 32.0
+                return mix(high, low, step(0.5, i - 2.0 * j)) / 31.0
+            }
+            pixel: fn() {
+                let size = self.rect_size
+                let slot = size.x / 32.0
+                let i = floor(self.pos.x * 32.0)
+                let bar = min(3.0, slot * 0.55)
+                let h = max(3.0, self.level(i) * size.y)
+                let x = (i + 0.5) * slot
+                let sdf = Sdf2d.viewport(self.pos * size)
+                sdf.box(x - bar * 0.5, size.y - h, bar, h, bar * 0.5)
+                sdf.fill(mix(self.dim, self.lit, step(x, self.progress * size.x)))
+                return sdf.result
+            }
+        }
+    }
+
     let MetaPill = RoundedView{
         width: Fit, height: Fit, flow: Right, align: Align{ y: 0.5 }, spacing: 4
         draw_bg +: { color: #0000, border_radius: 9.0 }
@@ -530,6 +568,7 @@ script_mod! {
             voice_play := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
             View{
                 width: Fill, height: Fit, flow: Down, spacing: 4
+                voice_wave := VoiceWave{ visible: false }
                 document_name := StrongLabel{ width: Fill, flow: Right }
                 document_size := SmallLabel{ width: Fill }
             }
@@ -1123,6 +1162,7 @@ script_mod! {
                                             attach_file := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/paperclip.svg") } }
                                             draft := TextInput{
                                                 width: Fill, height: 40, margin: 0
+                                                keep_focus_on_submit: true
                                                 padding: Inset{ left: 8, right: 8, top: 12, bottom: 12 }
                                                 empty_text: "Сообщение…"
                                                 draw_bg +: { pixel: fn() { return #00000000; } }

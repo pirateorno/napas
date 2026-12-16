@@ -114,11 +114,22 @@ impl TelegramClient {
         let channel = channel.clone();
         async move {
             let peer = peer_ref(&session, &channel).await?;
+            // The main photo may be an older one set as main; it goes first.
+            let main = main_photo(&client, peer).await.map(grammers_client::media::Photo::from_raw);
+            let main_id = main.as_ref().map(photo_id);
             let mut photos = client.iter_profile_photos(peer);
             let mut out = Vec::new();
+            if let Some(main) = &main
+                && let Ok(bytes) = super::download_photo_bytes(&client, main, 4 * 1024 * 1024).await
+            {
+                out.push(bytes);
+            }
             while out.len() < limit
                 && let Some(photo) = photos.next().await?
             {
+                if main_id.is_some_and(|id| id == photo_id(&photo)) {
+                    continue;
+                }
                 if let Ok(bytes) = super::download_photo_bytes(&client, &photo, 4 * 1024 * 1024).await {
                     out.push(bytes);
                 }
@@ -220,6 +231,46 @@ impl TelegramClient {
             Ok(())
         }
     }
+}
+
+fn photo_id(photo: &grammers_client::media::Photo) -> i64 {
+    match photo.to_raw_input_photo() {
+        tl::enums::InputPhoto::Photo(input) => input.id,
+        tl::enums::InputPhoto::Empty => 0,
+    }
+}
+
+/// The photo the chat shows as its avatar; for people, the one you set for them wins.
+async fn main_photo(client: &Client, peer: PeerRef) -> Option<tl::enums::Photo> {
+    let photo = match peer.id.kind() {
+        PeerKind::User => {
+            let tl::enums::users::UserFull::Full(full) =
+                client.invoke(&tl::functions::users::GetFullUser { id: peer.into() }).await.ok()?;
+            let tl::enums::UserFull::Full(user) = full.full_user;
+            user.personal_photo.or(user.profile_photo)?
+        }
+        PeerKind::Chat => {
+            let tl::enums::messages::ChatFull::Full(full) = client
+                .invoke(&tl::functions::messages::GetFullChat { chat_id: peer.id.bare_id_unchecked() })
+                .await
+                .ok()?;
+            match full.full_chat {
+                tl::enums::ChatFull::Full(chat) => chat.chat_photo?,
+                _ => return None,
+            }
+        }
+        PeerKind::Channel => {
+            let tl::enums::messages::ChatFull::Full(full) = client
+                .invoke(&tl::functions::channels::GetFullChannel { channel: peer.into() })
+                .await
+                .ok()?;
+            match full.full_chat {
+                tl::enums::ChatFull::ChannelFull(chat) => chat.chat_photo,
+                _ => return None,
+            }
+        }
+    };
+    matches!(photo, tl::enums::Photo::Photo(_)).then_some(photo)
 }
 
 async fn person(client: &Client, peer: PeerRef, channel: EntityId) -> Result<ProfileCard> {

@@ -1185,7 +1185,7 @@ impl App {
             #[cfg(feature = "telegram")]
             _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
             #[cfg(feature = "telegram")]
-            _ if self.island_timer(cx, event) => {}
+            _ if self.island_event(cx, event) => {}
             _ if self.chat.chat_search_focus.is_event(event).is_some() => {
                 // NextFrame runs before that frame's draw: wait until the field has been drawn.
                 let search = self.ui.widget(cx, ids!(chat_search));

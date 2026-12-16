@@ -1,5 +1,7 @@
 ﻿mod chat_ui;
 mod chat_worker;
+#[cfg(all(windows, feature = "telegram"))]
+mod island_window;
 mod login_ui;
 mod login_worker;
 #[cfg(feature = "telegram")]
@@ -164,6 +166,7 @@ script_mod! {
             lens_strength: 9.0, frost: 26.0
         }
     }
+
 
     let Receipt = View{
         width: Fit, height: Fit, visible: false
@@ -809,6 +812,18 @@ script_mod! {
     // The darker strip Telegram puts between groups of settings.
     let SettingsGap = View{ width: Fill, height: 8, margin: Inset{ top: 4, bottom: 4 }, show_bg: true, draw_bg +: { color: #00000030 } }
     let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
+    // Floating Island: a message from another chat, opened with one click.
+    let IslandCapsule = GlassCapsule{
+        flow: Overlay
+        View{
+            width: Fill, height: Fill, flow: Down, spacing: 2
+            padding: Inset{ left: 24, right: 24 }, align: Align{ y: 0.5 }
+            island_title := StrongLabel{ width: Fill }
+            island_text := SmallLabel{ width: Fill }
+        }
+        island_open := ChatAction{ width: Fill, height: Fill, text: "" }
+    }
+
     let SettingsField = View{ width: Fill, height: 42, flow: Right, spacing: 14, align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 4 } }
     let SettingsFieldName = Label{ width: 150, draw_text +: { color: (C_TEXT), text_style +: { font_size: 12 } } }
 
@@ -1641,19 +1656,9 @@ script_mod! {
 
                     }
                     }
-                    // Floating Island: a message from another chat, opened with one click.
                     View{
                         width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.0 }, padding: Inset{ top: 64 }
-                        island := GlassCapsule{
-                            visible: false, width: 360, height: 52, flow: Overlay
-                            View{
-                                width: Fill, height: Fill, flow: Down, spacing: 2
-                                padding: Inset{ left: 24, right: 24 }, align: Align{ y: 0.5 }
-                                island_title := StrongLabel{ width: Fill }
-                                island_text := SmallLabel{ width: Fill }
-                            }
-                            island_open := ChatAction{ width: Fill, height: Fill, text: "" }
-                        }
+                        island := IslandCapsule{ visible: false, width: 360, height: 52 }
                     }
                     message_overlay := MessageMenuOverlay{
                         content: View{
@@ -1943,6 +1948,13 @@ script_mod! {
                     }
                     }
                 }
+            }
+            // Island over every window of the desktop while Prism is in the background.
+            // Made off screen; `island_window.rs` turns it into a topmost tool window.
+            island_window := Window{
+                show_caption_bar: false
+                window +: { title: "Prism Island", position: vec2(-20000, -20000), inner_size: vec2(360, 52) }
+                body +: { island_notice := IslandCapsule{ width: Fill, height: Fill } }
             }
         }
     }

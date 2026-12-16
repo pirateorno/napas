@@ -87,7 +87,7 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
     - [x] Редактирование своего профиля (account::UpdateProfile, UpdateUsername, photos::UploadProfilePhoto / DeletePhotos)
 
 === ЭТАП 3. FLOATING ISLAND И ОВЕРЛЕЙ WINDOWS ===
-[ ] Floating Island внутри Prism (парящая капсула в Overlay: статус, уведомления из других чатов/сервисов в 1 клик)
+[x] Floating Island внутри Prism (парящая капсула в Overlay: статус, уведомления из других чатов/сервисов в 1 клик)
 [ ] Системный оверлей Windows поверх всех окон (второе окно Makepad: HWND_TOPMOST + CreateRoundRectRgn + WS_EX_TOOLWINDOW)
 
 === ЭТАП 4. АНОНИМНОСТЬ, СЕЙФ, ПЕРСОНЫ И АНТИ-ДОКС (prism-core + prism-ui) ===

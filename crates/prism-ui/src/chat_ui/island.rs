@@ -1,5 +1,7 @@
-//! Floating Island: a capsule over the window with the latest message from
-//! another chat. A click opens that chat; it hides itself after a while.
+//! Floating Island: a capsule with the latest message from another chat. Over
+//! the window while Prism has the focus, otherwise in a notice window above
+//! every other window of the desktop. A click opens that chat; it hides itself
+//! after a while.
 
 use prism_telegram::split_topic;
 
@@ -14,6 +16,11 @@ const MAX_TEXT: usize = 64;
 pub(super) struct Island {
     chat: Option<EntityId>,
     timer: Timer,
+    /// Prism's own window is in the background: the island goes to the desktop.
+    background: bool,
+    notice: bool,
+    #[cfg(windows)]
+    window: crate::island_window::IslandWindow,
 }
 
 impl ChatUi {
@@ -44,35 +51,92 @@ impl App {
             return;
         }
         let (title, text) = self.chat.island_lines(&row);
-        self.ui.label(cx, ids!(island_title)).set_text(cx, &title);
-        self.ui.label(cx, ids!(island_text)).set_text(cx, &text);
-        self.ui.widget(cx, ids!(island)).set_visible(cx, true);
+        let notice = self.chat.island.background && self.island_notice(cx, &title, &text);
+        if !notice {
+            self.hide_notice();
+            let capsule = self.ui.widget(cx, ids!(island));
+            capsule.label(cx, ids!(island_title)).set_text(cx, &title);
+            capsule.label(cx, ids!(island_text)).set_text(cx, &text);
+            capsule.set_visible(cx, true);
+        }
+        self.chat.island.notice = notice;
         self.chat.island.chat = Some(row.message.channel);
         cx.stop_timer(self.chat.island.timer);
         self.chat.island.timer = cx.start_timeout(SHOW_FOR);
         self.ui.redraw(cx);
     }
 
+    /// The island on the desktop; false where there is no such window.
+    #[cfg(windows)]
+    fn island_notice(&mut self, cx: &mut Cx, title: &str, text: &str) -> bool {
+        let capsule = self.ui.widget(cx, ids!(island_notice));
+        capsule.label(cx, ids!(island_title)).set_text(cx, title);
+        capsule.label(cx, ids!(island_text)).set_text(cx, text);
+        self.ui.widget(cx, ids!(island)).set_visible(cx, false);
+        self.chat.island.window.show()
+    }
+
+    #[cfg(not(windows))]
+    fn island_notice(&mut self, _: &mut Cx, _: &str, _: &str) -> bool {
+        false
+    }
+
+    fn hide_notice(&mut self) {
+        if std::mem::take(&mut self.chat.island.notice) {
+            #[cfg(windows)]
+            self.chat.island.window.hide();
+        }
+    }
+
     fn hide_island(&mut self, cx: &mut Cx) {
         cx.stop_timer(self.chat.island.timer);
-        self.chat.island = Island::default();
+        self.hide_notice();
+        self.chat.island.chat = None;
         self.ui.widget(cx, ids!(island)).set_visible(cx, false);
         self.ui.redraw(cx);
     }
 
-    pub(super) fn island_timer(&mut self, cx: &mut Cx, event: &Event) -> bool {
-        let fired = self.chat.island.timer.is_event(event).is_some();
-        if fired {
-            self.hide_island(cx);
+    /// Timer and focus: the island follows Prism's window between the window
+    /// and the desktop.
+    pub(super) fn island_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        // Once Makepad has made the island window it hides until a message comes.
+        #[cfg(windows)]
+        self.chat.island.window.ready();
+        let main = self.ui.window(cx, ids!(main_window)).window_id();
+        match event {
+            Event::WindowGotFocus(id) if Some(*id) == main => {
+                self.chat.island.background = false;
+                if self.chat.island.notice {
+                    self.hide_island(cx);
+                }
+                false
+            }
+            Event::WindowLostFocus(id) if Some(*id) == main => {
+                self.chat.island.background = true;
+                false
+            }
+            _ if self.chat.island.timer.is_event(event).is_some() => {
+                self.hide_island(cx);
+                true
+            }
+            _ => false,
         }
-        fired
     }
 
     pub(super) fn island_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if !self.ui.button(cx, ids!(island_open)).clicked(actions) {
+        let inside = self.ui.widget(cx, ids!(island));
+        let desktop = self.ui.widget(cx, ids!(island_notice));
+        if ![inside, desktop]
+            .iter()
+            .any(|capsule| capsule.button(cx, ids!(island_open)).clicked(actions))
+        {
             return false;
         }
         let chat = self.chat.island.chat.take();
+        #[cfg(windows)]
+        if self.chat.island.notice {
+            crate::island_window::raise_main();
+        }
         self.hide_island(cx);
         if let Some(chat) = chat {
             if self.chat.home {

@@ -145,6 +145,65 @@ pub struct ChatMessage {
     pub reactions: Vec<MessageReaction>,
     /// Comments under a channel post, when the post takes comments.
     pub comments: Option<u32>,
+    pub extras: MessageExtras,
+}
+
+/// A poll and bot buttons a message carries; stored as JSON.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MessageExtras {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// Inline keyboard rows under the message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Vec<MessageButton>>,
+}
+
+impl MessageExtras {
+    pub fn is_empty(&self) -> bool {
+        self.poll.is_none() && self.buttons.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Poll {
+    pub question: String,
+    pub answers: Vec<PollAnswer>,
+    pub closed: bool,
+    pub multiple: bool,
+    pub quiz: bool,
+    pub total: u32,
+}
+
+impl Poll {
+    /// Results are shown once the user voted or the poll closed.
+    pub fn answered(&self) -> bool {
+        self.closed || self.answers.iter().any(|answer| answer.chosen)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PollAnswer {
+    pub text: String,
+    pub option: Vec<u8>,
+    pub voters: u32,
+    pub chosen: bool,
+    pub correct: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MessageButton {
+    pub text: String,
+    pub action: ButtonAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ButtonAction {
+    /// Data sent back to the bot.
+    Callback(Vec<u8>),
+    Url(String),
+    Copy(String),
+    /// A kind Prism does not handle yet.
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -173,6 +232,7 @@ impl From<UnifiedMessage> for ChatMessage {
             grouped_id: None,
             voice_waveform: None,
             voice_duration: None,
+            extras: MessageExtras::default(),
             reply_preview: None,
             edited_at_ms: None,
             deleted_at_ms: None,

@@ -162,6 +162,12 @@ pub enum Request {
     /// Loads or changes the account's own profile.
     #[cfg(feature = "telegram")]
     OwnProfile(OwnProfileEdit),
+    /// Chosen poll options; empty retracts the vote.
+    #[cfg(feature = "telegram")]
+    Vote(EntityId, EntityId, Vec<Vec<u8>>),
+    /// Data of a pressed inline callback button.
+    #[cfg(feature = "telegram")]
+    BotButton(EntityId, EntityId, Vec<u8>),
     /// Public chats outside the dialog list whose name matches: (revision, query).
     #[cfg(feature = "telegram")]
     SearchGlobal(u64, String),
@@ -520,6 +526,8 @@ fn start_worker(
                 | Request::OpenComments(..)
                 | Request::Profile(_)
                 | Request::OwnProfile(_)
+                | Request::Vote(..)
+                | Request::BotButton(..)
                 | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)
@@ -623,6 +631,8 @@ fn start_worker(
                 | Request::OpenComments(..)
                 | Request::Profile(_)
                 | Request::OwnProfile(_)
+                | Request::Vote(..)
+                | Request::BotButton(..)
                 | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)

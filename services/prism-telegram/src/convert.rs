@@ -367,7 +367,90 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
         has_edits: false,
         reactions: message_reactions(message).map_or_else(Vec::new, reaction_models),
         comments: post_comments(message),
+        extras: message_extras(message),
     })
+}
+
+/// The poll and inline keyboard of a message.
+pub(crate) fn message_extras(message: &Message) -> prism_core::model::MessageExtras {
+    use prism_core::model::{ButtonAction, MessageButton, MessageExtras};
+    let tl::enums::Message::Message(raw) = &message.raw else {
+        return MessageExtras::default();
+    };
+    let poll = match &raw.media {
+        Some(tl::enums::MessageMedia::Poll(media)) => Some(poll_model(media)),
+        _ => None,
+    };
+    let buttons = match &raw.reply_markup {
+        Some(tl::enums::ReplyMarkup::ReplyInlineMarkup(markup)) => markup
+            .rows
+            .iter()
+            .map(|tl::enums::KeyboardInlineButtonRow::Row(row)| {
+                row.buttons
+                    .iter()
+                    .map(|tl::enums::KeyboardInlineButton::Button(button)| MessageButton {
+                        text: button.text.clone(),
+                        action: match &button.r#type {
+                            tl::enums::InlineButtonType::Callback(callback) => {
+                                ButtonAction::Callback(callback.data.clone())
+                            }
+                            tl::enums::InlineButtonType::Url(url) => ButtonAction::Url(url.url.clone()),
+                            tl::enums::InlineButtonType::UrlAuth(url) => {
+                                ButtonAction::Url(url.url.clone())
+                            }
+                            tl::enums::InlineButtonType::WebView(view) => {
+                                ButtonAction::Url(view.url.clone())
+                            }
+                            tl::enums::InlineButtonType::Copy(copy) => {
+                                ButtonAction::Copy(copy.copy_text.clone())
+                            }
+                            _ => ButtonAction::Other,
+                        },
+                    })
+                    .collect()
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    MessageExtras { poll, buttons }
+}
+
+pub(crate) fn poll_model(media: &tl::types::MessageMediaPoll) -> prism_core::model::Poll {
+    use prism_core::model::{Poll, PollAnswer};
+    let tl::enums::Poll::Poll(poll) = &media.poll;
+    let tl::enums::PollResults::Results(results) = &media.results;
+    let voters = results.results.as_deref().unwrap_or_default();
+    let text = |t: &tl::enums::TextWithEntities| {
+        let tl::enums::TextWithEntities::Entities(t) = t;
+        t.text.clone()
+    };
+    Poll {
+        question: text(&poll.question),
+        answers: poll
+            .answers
+            .iter()
+            .filter_map(|answer| match answer {
+                tl::enums::PollAnswer::Answer(answer) => Some(answer),
+                tl::enums::PollAnswer::InputPollAnswer(_) => None,
+            })
+            .map(|answer| {
+                let result = voters.iter().find_map(|tl::enums::PollAnswerVoters::Voters(v)| {
+                    (v.option == answer.option).then_some(v)
+                });
+                PollAnswer {
+                    text: text(&answer.text),
+                    option: answer.option.clone(),
+                    voters: result.and_then(|v| v.voters).unwrap_or_default().max(0) as u32,
+                    chosen: result.is_some_and(|v| v.chosen),
+                    correct: result.is_some_and(|v| v.correct),
+                }
+            })
+            .collect(),
+        closed: poll.closed,
+        multiple: poll.multiple_choice,
+        quiz: poll.quiz,
+        total: results.total_voters.unwrap_or_default().max(0) as u32,
+    }
 }
 
 /// Comments under a channel post that has a discussion group.
@@ -463,6 +546,7 @@ fn media_label(media: Media) -> &'static str {
 
     match media {
         Media::Photo(_) => "[Фото]",
+        Media::Poll(_) => "[Опрос]",
         Media::Sticker(_) | Media::Dice(_) => "[Стикер]",
         Media::Document(document) => {
             let attributes = match &document.raw.document {

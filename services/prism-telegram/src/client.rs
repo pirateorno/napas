@@ -605,6 +605,56 @@ impl TelegramClient {
         }
     }
 
+    /// Votes in a poll (no options retracts the vote) and returns the updated message.
+    pub fn vote(
+        &self,
+        channel: &EntityId,
+        id: &EntityId,
+        options: Vec<Vec<u8>>,
+    ) -> impl Future<Output = Result<TelegramMessage>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let own_id = self.account.id();
+        let (channel, id) = (channel.clone(), id.clone());
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            client
+                .invoke(&tl::functions::messages::SendVote {
+                    peer: peer.into(),
+                    msg_id: parse_message(peer.id, &id)?,
+                    options,
+                })
+                .await?;
+            let message = find_message(&client, peer, &id).await?;
+            describe(&message, own_id).ok_or(TelegramError::MessageNotFound)
+        }
+    }
+
+    /// Presses an inline callback button; returns the bot's answer text or URL.
+    pub fn bot_callback(
+        &self,
+        channel: &EntityId,
+        id: &EntityId,
+        data: Vec<u8>,
+    ) -> impl Future<Output = Result<Option<String>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let (channel, id) = (channel.clone(), id.clone());
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let tl::enums::messages::BotCallbackAnswer::Answer(answer) = client
+                .invoke(&tl::functions::messages::GetBotCallbackAnswer {
+                    game: false,
+                    peer: peer.into(),
+                    msg_id: parse_message(peer.id, &id)?,
+                    data: Some(data),
+                    password: None,
+                })
+                .await?;
+            Ok(answer.message.or(answer.url))
+        }
+    }
+
     /// Resolve a same-chat reply without guessing a peer for a forwarded quote.
     pub fn reply_original(
         &self,

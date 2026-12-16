@@ -139,6 +139,8 @@ enum MediaResult {
     RoundEncoded(Box<(ChatMessage, Result<prism_telegram::RoundVideo, String>)>),
     #[cfg(not(target_os = "android"))]
     Downloaded(EntityId, PathBuf, ChatResult<()>),
+    /// A message fetched again after a vote.
+    Refreshed(ChatResult<prism_telegram::TelegramMessage>),
 }
 
 pub(super) struct Worker {
@@ -350,7 +352,7 @@ impl Actor {
                         }
                         #[cfg(not(target_os = "android"))]
                         request @ Request::DownloadFile(..) => self.start_media(request),
-                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..) | Request::SendRound(..)) => {
+                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..) | Request::SendRound(..) | Request::Vote(..)) => {
                             self.start_media(request);
                         }
                         request => {

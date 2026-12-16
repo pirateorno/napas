@@ -435,6 +435,44 @@ script_mod! {
         }
     }
 
+    // One poll answer: before voting it is a choice, after it shows the share.
+    let PollOption = Button{
+        width: Fill, height: Fit, margin: 0
+        padding: Inset{ left: 10, right: 10, top: 7, bottom: 7 }
+        align: Align{ x: 0.0, y: 0.5 }
+        draw_bg +: {
+            share: instance(0.0)
+            chosen: instance(0.0)
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size)
+                sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, 8.0)
+                sdf.fill(mix(#ffffff0a, #ffffff16, max(self.hover, self.focus)))
+                if self.pos.x < self.share {
+                    sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, 8.0)
+                    sdf.fill(mix(#5aa9ff33, #5aa9ff55, self.chosen))
+                }
+                return sdf.result
+            }
+        }
+        draw_text +: {
+            color: (C_TEXT), color_hover: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT), color_focus: (C_TEXT)
+            text_style +: { font_size: 10.5 }
+        }
+    }
+
+    let BotButton = Button{
+        width: Fill, height: 32, margin: 0
+        padding: Inset{ left: 6, right: 6 }
+        draw_bg +: {
+            border_radius: 8.0, border_size: 0.0, color_dither: 0.0
+            color: #ffffff12, color_hover: #ffffff20, color_down: #ffffff2a, color_focus: #ffffff20
+        }
+        draw_text +: {
+            color: (C_ACCENT_TEXT), color_hover: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT), color_focus: (C_ACCENT_TEXT)
+            text_style: theme.font_bold { font_size: 10.5 }
+        }
+    }
+
     let StickerTile = View{
         width: Fill, height: 80, flow: Overlay, event_order: EventOrder.Up
         sticker_art := Image{ visible: false, width: Fill, height: Fill, fit: Smallest }
@@ -603,6 +641,70 @@ script_mod! {
                 document_size := SmallLabel{ width: Fill }
             }
             document_save := ChatAction{ text: "Скачать", height: 30 }
+        }
+        poll_card := View{
+            visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+            poll_question := StrongLabel{ width: Fill, flow: Right{wrap: true} }
+            poll_kind := SmallLabel{ width: Fill }
+            View{
+                width: Fill, height: Fit, flow: Down, spacing: 2
+                poll_opt0 := PollOption{ visible: false }
+                poll_opt1 := PollOption{ visible: false }
+                poll_opt2 := PollOption{ visible: false }
+                poll_opt3 := PollOption{ visible: false }
+                poll_opt4 := PollOption{ visible: false }
+                poll_opt5 := PollOption{ visible: false }
+                poll_opt6 := PollOption{ visible: false }
+                poll_opt7 := PollOption{ visible: false }
+                poll_opt8 := PollOption{ visible: false }
+                poll_opt9 := PollOption{ visible: false }
+            }
+            poll_footer := SmallLabel{ width: Fill }
+        }
+        bot_buttons := View{
+            visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                bot_row0 := View{
+                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                    bot_btn00 := BotButton{ visible: false }
+                    bot_btn01 := BotButton{ visible: false }
+                    bot_btn02 := BotButton{ visible: false }
+                    bot_btn03 := BotButton{ visible: false }
+                }
+                bot_row1 := View{
+                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                    bot_btn10 := BotButton{ visible: false }
+                    bot_btn11 := BotButton{ visible: false }
+                    bot_btn12 := BotButton{ visible: false }
+                    bot_btn13 := BotButton{ visible: false }
+                }
+                bot_row2 := View{
+                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                    bot_btn20 := BotButton{ visible: false }
+                    bot_btn21 := BotButton{ visible: false }
+                    bot_btn22 := BotButton{ visible: false }
+                    bot_btn23 := BotButton{ visible: false }
+                }
+                bot_row3 := View{
+                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                    bot_btn30 := BotButton{ visible: false }
+                    bot_btn31 := BotButton{ visible: false }
+                    bot_btn32 := BotButton{ visible: false }
+                    bot_btn33 := BotButton{ visible: false }
+                }
+                bot_row4 := View{
+                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                    bot_btn40 := BotButton{ visible: false }
+                    bot_btn41 := BotButton{ visible: false }
+                    bot_btn42 := BotButton{ visible: false }
+                    bot_btn43 := BotButton{ visible: false }
+                }
+                bot_row5 := View{
+                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
+                    bot_btn50 := BotButton{ visible: false }
+                    bot_btn51 := BotButton{ visible: false }
+                    bot_btn52 := BotButton{ visible: false }
+                    bot_btn53 := BotButton{ visible: false }
+                }
         }
         post_link := GlassIsland{
             visible: false, width: Fill, height: Fit

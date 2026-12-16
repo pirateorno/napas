@@ -569,7 +569,9 @@ impl App {
                 // The card or the player already says what the file is.
                 // Older Prism builds sent "[Голосовое]" as a real caption, escaped by Markdown.
                 || (document.is_some()
-                    && matches!(plain.trim(), "[Файл]" | "[Голосовое]")));
+                    && matches!(plain.trim(), "[Файл]" | "[Голосовое]"))
+                // The poll card shows the question itself.
+                || (row.extras.poll.is_some() && plain.trim() == "[Опрос]"));
             let text = item.html(cx, ids!(message));
             let (body_width, details_width) = if let Some(mut html) = text.borrow_mut() {
                 html.draw_text.text_style.font_size = html.font_size;
@@ -661,6 +663,8 @@ impl App {
                 .max(heading_width)
                 .max(if comments.is_some() { 200.0 } else { 0.0 })
                 .max(if document.is_some() { 255.0 } else { 0.0 })
+                .max(if row.extras.poll.is_some() { 300.0 } else { 0.0 })
+                .max(if row.extras.buttons.is_empty() { 0.0 } else { 260.0 })
                 // A caption wraps to its photo's width, as in Telegram.
                 .max(if captioned { quote_width + 26.0 } else { text_width.max(quote_width).ceil() + 26.0 })
                 .max(if telegram && !row.reactions.is_empty() {
@@ -825,6 +829,7 @@ impl App {
                     },
                 );
             }
+            draw_extras(cx, &item, &row.extras);
             let target = item.widget(cx, ids!(post_link));
             set_visibility(cx, target, link.is_some());
             let target = item.widget(cx, ids!(document_card));
@@ -1281,4 +1286,108 @@ mod author_color_tests {
         assert_eq!(super::author_color("42"), super::author_color("42"));
         assert_ne!(super::author_color("1"), super::author_color("2"));
     }
+}
+
+pub(super) const POLL_OPTIONS: [&[LiveId]; 10] = [
+    ids!(poll_opt0), ids!(poll_opt1), ids!(poll_opt2), ids!(poll_opt3), ids!(poll_opt4),
+    ids!(poll_opt5), ids!(poll_opt6), ids!(poll_opt7), ids!(poll_opt8), ids!(poll_opt9),
+];
+const BOT_ROWS: [&[LiveId]; 6] =
+    [ids!(bot_row0), ids!(bot_row1), ids!(bot_row2), ids!(bot_row3), ids!(bot_row4), ids!(bot_row5)];
+pub(super) const BOT_BUTTONS: [[&[LiveId]; 4]; 6] = [
+    [ids!(bot_btn00), ids!(bot_btn01), ids!(bot_btn02), ids!(bot_btn03)],
+    [ids!(bot_btn10), ids!(bot_btn11), ids!(bot_btn12), ids!(bot_btn13)],
+    [ids!(bot_btn20), ids!(bot_btn21), ids!(bot_btn22), ids!(bot_btn23)],
+    [ids!(bot_btn30), ids!(bot_btn31), ids!(bot_btn32), ids!(bot_btn33)],
+    [ids!(bot_btn40), ids!(bot_btn41), ids!(bot_btn42), ids!(bot_btn43)],
+    [ids!(bot_btn50), ids!(bot_btn51), ids!(bot_btn52), ids!(bot_btn53)],
+];
+
+/// The poll and the inline keyboard under a message.
+// shortcut: shows at most 10 poll answers and 6×4 bot buttons; Telegram allows more, page them if bots need it.
+fn draw_extras(cx: &mut Cx, item: &WidgetRef, extras: &prism_core::model::MessageExtras) {
+    let poll = extras.poll.as_ref();
+    set_visibility(cx, item.widget(cx, ids!(poll_card)), poll.is_some());
+    if let Some(poll) = poll {
+        set_content(cx, item.widget(cx, ids!(poll_question)), &poll.question);
+        let kind = match (poll.quiz, poll.multiple, poll.closed) {
+            (_, _, true) => "Опрос завершён",
+            (true, _, _) => "Викторина",
+            (_, true, _) => "Опрос · несколько ответов",
+            _ => "Опрос",
+        };
+        set_content(cx, item.widget(cx, ids!(poll_kind)), kind);
+        let answered = poll.answered();
+        for (index, id) in POLL_OPTIONS.into_iter().enumerate() {
+            let mut option = item.button(cx, id);
+            let answer = poll.answers.get(index);
+            option.set_visible(cx, answer.is_some());
+            let Some(answer) = answer else { continue };
+            let percent = (answer.voters * 100).checked_div(poll.total).unwrap_or(0);
+            let mark = if answer.correct && answered {
+                "✓ "
+            } else if answer.chosen {
+                "● "
+            } else {
+                ""
+            };
+            let text = if answered {
+                format!("{percent}%  {mark}{}", answer.text)
+            } else {
+                answer.text.clone()
+            };
+            option.set_text(cx, &text);
+            let share = if answered { percent as f32 / 100.0 } else { 0.0 };
+            let chosen = if answer.chosen { 1.0 } else { 0.0 };
+            script_apply_eval!(cx, option, {
+                draw_bg +: { share: #(share) chosen: #(chosen) }
+            });
+        }
+        let voters = match poll.total {
+            0 => "Ещё никто не голосовал".to_owned(),
+            n => format!("{n} {}", plural(n, "голос", "голоса", "голосов")),
+        };
+        let hint = if answered && !poll.closed && !poll.quiz {
+            " · нажмите свой вариант, чтобы отменить"
+        } else {
+            ""
+        };
+        set_content(cx, item.widget(cx, ids!(poll_footer)), &format!("{voters}{hint}"));
+    }
+    let rows = &extras.buttons;
+    set_visibility(cx, item.widget(cx, ids!(bot_buttons)), !rows.is_empty());
+    for (r, row_id) in BOT_ROWS.into_iter().enumerate() {
+        let row = rows.get(r);
+        set_visibility(cx, item.widget(cx, row_id), row.is_some());
+        for (c, id) in BOT_BUTTONS[r].into_iter().enumerate() {
+            let button = item.button(cx, id);
+            let data = row.and_then(|row| row.get(c));
+            button.set_visible(cx, data.is_some());
+            if let Some(data) = data {
+                let arrow = if matches!(data.action, prism_core::model::ButtonAction::Url(_)) {
+                    " ↗"
+                } else {
+                    ""
+                };
+                button.set_text(cx, &format!("{}{arrow}", data.text));
+            }
+        }
+    }
+}
+
+fn plural(n: u32, one: &'static str, few: &'static str, many: &'static str) -> &'static str {
+    match (n % 10, n % 100) {
+        (1, r) if r != 11 => one,
+        (2..=4, r) if !(12..=14).contains(&r) => few,
+        _ => many,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn vote_counts_take_russian_plurals() {
+    let word = |n| plural(n, "голос", "голоса", "голосов");
+    assert_eq!([word(1), word(3), word(5), word(11), word(21), word(112)], [
+        "голос", "голоса", "голосов", "голосов", "голос", "голосов"
+    ]);
 }

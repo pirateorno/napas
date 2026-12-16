@@ -386,6 +386,21 @@ impl Live {
                 });
                 return;
             }
+            Request::BotButton(channel, id, data) => {
+                let press = self.client.bot_callback(&channel, &id, data);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let status = match rpc(press).await {
+                        Ok(answer) => answer.unwrap_or_default(),
+                        Err(error) => format!("Бот не ответил: {error}"),
+                    };
+                    if !status.is_empty() {
+                        publish(&output, Response::Status(status));
+                    }
+                    None
+                });
+                return;
+            }
             Request::OwnProfile(edit) => {
                 let output = output.clone();
                 let send = move |result: Result<Option<prism_telegram::OwnProfile>, String>| {
@@ -1023,6 +1038,7 @@ impl Live {
                             || existing.reply_to != saved.reply_to
                             || existing.edited_at_ms != saved.edited_at_ms
                             || existing.reactions != saved.reactions
+                            || existing.extras != saved.extras
                     })
                 {
                     publish(

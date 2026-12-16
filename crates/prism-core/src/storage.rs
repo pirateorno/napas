@@ -61,7 +61,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=10 => {}
+            1..=11 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 2 {
@@ -97,6 +97,11 @@ impl StorageEngine {
         if version < 10 {
             migration.execute_batch(
                 "ALTER TABLE messages ADD COLUMN voice_duration INTEGER; PRAGMA user_version=10;",
+            )?;
+        }
+        if version < 11 {
+            migration.execute_batch(
+                "ALTER TABLE messages ADD COLUMN extras_json TEXT; PRAGMA user_version=11;",
             )?;
         }
         migration.commit()?;
@@ -499,7 +504,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));
@@ -547,6 +552,18 @@ mod tests {
         row.grouped_id = Some(-123);
         row.voice_waveform = Some(vec![0, 31]);
         row.voice_duration = Some(5);
+        row.extras.poll = Some(crate::model::Poll {
+            question: "Q".into(),
+            answers: vec![crate::model::PollAnswer {
+                text: "A".into(),
+                option: vec![0],
+                voters: 1,
+                chosen: true,
+                correct: false,
+            }],
+            total: 1,
+            ..Default::default()
+        });
         row.reactions.push(MessageReaction {
             emoji: "❤️".into(),
             count: 2,

@@ -342,6 +342,7 @@ impl DiscordMessage {
             grouped_id: None,
             voice_waveform: None,
             voice_duration: None,
+            extras: Default::default(),
             reply_preview: None,
             edited_at_ms: self.edited_timestamp.as_deref().and_then(timestamp_ms),
             deleted_at_ms: None,

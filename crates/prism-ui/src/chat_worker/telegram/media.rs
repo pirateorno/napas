@@ -9,6 +9,10 @@ impl Actor {
             return;
         };
         match request {
+            Request::Vote(channel, id, options) => {
+                let vote = live.client.vote(&channel, &id, options);
+                self.media.spawn(async move { MediaResult::Refreshed(rpc(vote).await) });
+            }
             Request::SendSticker(row, sticker) => {
                 let send = live.client.send_sticker(&row, sticker);
                 self.uploads
@@ -332,6 +336,15 @@ impl Actor {
                     samples
                 });
                 self.emit(Response::Voice(id, result));
+            }
+            MediaResult::Refreshed(Ok(message)) => {
+                let event = prism_telegram::TelegramEvent::MessageEdited(Arc::new(message));
+                if let Err(error) = live.apply_event(event, self.active.then_some(&self.output)) {
+                    self.emit(Response::Status(format!("Не удалось обновить опрос: {error}")));
+                }
+            }
+            MediaResult::Refreshed(Err(error)) => {
+                self.emit(Response::Status(format!("Не удалось проголосовать: {error}")));
             }
             MediaResult::Scheduled(id, channel, result) => {
                 self.uploads.remove(&id);

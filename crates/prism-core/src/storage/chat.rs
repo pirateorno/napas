@@ -88,7 +88,7 @@ impl StorageEngine {
         self.messages
             .prepare_cached(
                 "UPDATE messages SET reply_to = ?3, edited_at_ms = ?4,
-                deleted_at_ms = COALESCE(deleted_at_ms, ?5), reactions_json = ?6, grouped_id = ?7, voice_waveform = ?8, comments = ?9, voice_duration = ?10
+                deleted_at_ms = COALESCE(deleted_at_ms, ?5), reactions_json = ?6, grouped_id = ?7, voice_waveform = ?8, comments = ?9, voice_duration = ?10, extras_json = ?11
              WHERE service = ?1 AND id = ?2",
             )?
             .execute(params![
@@ -99,6 +99,7 @@ impl StorageEngine {
                 chat.deleted_at_ms,
                 reactions_json(&chat.reactions)?,
                 chat.grouped_id,chat.voice_waveform,chat.comments,chat.voice_duration,
+                (!chat.extras.is_empty()).then(|| serde_json::to_string(&chat.extras)).transpose()?,
             ])?;
         Ok(())
     }
@@ -146,7 +147,7 @@ impl StorageEngine {
             .query_row(
                 "SELECT m.record, m.reply_to, m.edited_at_ms, substr(o.body, 1, 160), m.deleted_at_ms,
                     EXISTS (SELECT 1 FROM message_edits e WHERE e.service = m.service AND e.message_id = m.id),
-                    m.reactions_json,m.grouped_id,m.voice_waveform,m.comments,m.voice_duration
+                    m.reactions_json,m.grouped_id,m.voice_waveform,m.comments,m.voice_duration,m.extras_json
              FROM messages m LEFT JOIN messages o ON o.service = m.service AND o.id = m.reply_to
                 AND o.channel_service = m.channel_service AND o.channel_id = m.channel_id
              WHERE m.service = ?1 AND m.id = ?2",
@@ -166,7 +167,7 @@ impl StorageEngine {
         let mut statement = self.messages.prepare_cached(
             "SELECT m.record, m.reply_to, m.edited_at_ms, substr(o.body, 1, 160), m.deleted_at_ms,
                     EXISTS (SELECT 1 FROM message_edits e WHERE e.service = m.service AND e.message_id = m.id),
-                    m.reactions_json,m.grouped_id,m.voice_waveform,m.comments,m.voice_duration
+                    m.reactions_json,m.grouped_id,m.voice_waveform,m.comments,m.voice_duration,m.extras_json
              FROM messages m LEFT JOIN messages o ON o.service = m.service AND o.id = m.reply_to
                 AND o.channel_service = m.channel_service AND o.channel_id = m.channel_id
              WHERE m.channel_service = ?1 AND m.channel_id = ?2
@@ -217,9 +218,14 @@ fn read_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ChatMessage, St
     let voice_waveform = row.get(8)?;
     let comments = row.get(9)?;
     let voice_duration = row.get(10)?;
+    let extras: Option<String> = row.get(11)?;
     let reactions: Option<String> = row.get(6)?;
     Ok(read_message(row)?.and_then(|message| {
         Ok(ChatMessage {
+            extras: extras
+                .map(|json| serde_json::from_str(&json))
+                .transpose()?
+                .unwrap_or_default(),
             grouped_id,
             voice_waveform,
             voice_duration,

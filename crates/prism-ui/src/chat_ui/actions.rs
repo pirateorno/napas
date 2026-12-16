@@ -417,6 +417,10 @@ impl App {
             return true;
         }
         #[cfg(feature = "telegram")]
+        if self.chat.is_telegram() && self.extras_action(cx, actions, widget, &row) {
+            return true;
+        }
+        #[cfg(feature = "telegram")]
         if self.chat.is_telegram()
             && let Some(strip) = widget.widget(cx, ids!(reactions)).borrow::<ReactionStrip>()
             && let Some(emoji) = strip.clicked(actions)
@@ -569,6 +573,80 @@ impl App {
                         return true;
                     }
                     open_link(cx, &url);
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[cfg(feature = "telegram")]
+impl App {
+    /// Poll votes and bot buttons of a message.
+    fn extras_action(
+        &mut self,
+        cx: &mut Cx,
+        actions: &Actions,
+        widget: &WidgetRef,
+        row: &ChatMessage,
+    ) -> bool {
+        use prism_core::model::ButtonAction;
+        let message = &row.message;
+        if let Some(poll) = &row.extras.poll {
+            for (index, id) in super::rows::POLL_OPTIONS.into_iter().enumerate() {
+                let option = widget.button(cx, id);
+                let Some(answer) = poll.answers.get(index) else { break };
+                if poll.closed || !option.clicked(actions) {
+                    continue;
+                }
+                // Clicking your own answer again takes the vote back; quizzes are final.
+                let options: Vec<Vec<u8>> = if !poll.answered() {
+                    vec![answer.option.clone()]
+                } else if poll.multiple && !poll.quiz {
+                    let mut chosen: Vec<_> =
+                        poll.answers.iter().filter(|a| a.chosen).map(|a| a.option.clone()).collect();
+                    match chosen.iter().position(|o| o == &answer.option) {
+                        Some(at) => drop(chosen.remove(at)),
+                        None => chosen.push(answer.option.clone()),
+                    }
+                    chosen
+                } else if answer.chosen && !poll.quiz {
+                    Vec::new()
+                } else {
+                    return true;
+                };
+                let request = Request::Vote(message.channel.clone(), message.id.clone(), options);
+                if self.queue_telegram_action(cx, request) {
+                    self.status(cx, "Голосую…");
+                }
+                return true;
+            }
+        }
+        for (r, buttons) in row.extras.buttons.iter().enumerate().take(6) {
+            for (c, button) in buttons.iter().enumerate().take(4) {
+                if !widget.button(cx, super::rows::BOT_BUTTONS[r][c]).clicked(actions) {
+                    continue;
+                }
+                match &button.action {
+                    ButtonAction::Callback(data) => {
+                        let request = Request::BotButton(
+                            message.channel.clone(),
+                            message.id.clone(),
+                            data.clone(),
+                        );
+                        self.queue_telegram_action(cx, request);
+                    }
+                    ButtonAction::Url(url) => {
+                        if !self.follow_link(cx, url) && markdown::is_web_link(url) {
+                            open_link(cx, url);
+                        }
+                    }
+                    ButtonAction::Copy(text) => {
+                        cx.copy_to_clipboard(text);
+                        self.status(cx, "Скопировано");
+                    }
+                    ButtonAction::Other => self.status(cx, "Эта кнопка пока не поддерживается"),
                 }
                 return true;
             }

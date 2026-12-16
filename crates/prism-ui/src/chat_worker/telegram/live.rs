@@ -395,7 +395,7 @@ impl Live {
                             .items
                             .iter()
                             .map(|item| {
-                                item.thumb.as_deref().and_then(|b| crate::telegram_media::image_buffer(b, 192))
+                                item.thumb.as_deref().and_then(|b| crate::telegram_media::image_buffer(b, 320))
                             })
                             .collect();
                         (results, thumbs)

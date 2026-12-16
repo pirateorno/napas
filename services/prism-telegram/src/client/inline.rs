@@ -137,14 +137,25 @@ async fn thumb(client: &Client, dc: Option<i32>, result: tl::enums::BotInlineRes
     match result {
         tl::enums::BotInlineResult::BotInlineMediaResult(r) => {
             let photo = grammers_client::media::Photo::from_raw(r.photo?);
-            let size = photo.thumbs().into_iter().filter(|t| t.size() > 0).min_by_key(|t| t.size())?;
-            super::download_photo_bytes(client, &size, 256 * 1024).await.ok()
+            // The largest size under the cap (~320 px "m"), not the blurry 90 px one.
+            let sizes: Vec<_> = photo.thumbs().into_iter().filter(|t| t.size() > 0 && !matches!(t.photo_type().as_str(), "i" | "j")).collect();
+            let size = sizes.iter().filter(|t| t.size() <= 160 * 1024).max_by_key(|t| t.size())
+                .or_else(|| sizes.iter().min_by_key(|t| t.size()))?;
+            super::download_photo_bytes(client, size, 256 * 1024).await.ok()
         }
         tl::enums::BotInlineResult::Result(r) => {
-            let tl::enums::WebDocument::Document(web) = r.thumb.or(r.content)? else {
-                return None;
+            let doc = |d: Option<tl::enums::WebDocument>| match d {
+                Some(tl::enums::WebDocument::Document(web)) => Some(web),
+                _ => None,
             };
-            web_file(client, dc?, web).await
+            let dc = dc?;
+            // The full picture looks sharp in the tile; the bot's thumb is often 90 px.
+            if let Some(full) = doc(r.content).filter(|w| w.mime_type.starts_with("image/") && w.size <= 512 * 1024)
+                && let Some(bytes) = web_file(client, dc, full).await
+            {
+                return Some(bytes);
+            }
+            web_file(client, dc, doc(r.thumb)?).await
         }
     }
 }

@@ -40,6 +40,10 @@ mod overlays;
 mod forums;
 #[cfg(feature = "telegram")]
 mod island;
+#[cfg(all(windows, feature = "telegram"))]
+mod music;
+#[cfg(all(windows, feature = "telegram"))]
+pub(crate) use music::SPOTIFY_FILE;
 #[cfg(feature = "telegram")]
 mod moderation;
 #[cfg(feature = "telegram")]
@@ -508,6 +512,8 @@ pub struct ChatUi {
     inline: inline_bots::InlineBot,
     #[cfg(feature = "telegram")]
     island: island::Island,
+    #[cfg(all(windows, feature = "telegram"))]
+    music: music::Music,
     peer_typing: Option<EntityId>,
     peer_timer: Timer,
     compact: bool,
@@ -1142,6 +1148,8 @@ impl App {
                 self.ui
                     .label(cx, ids!(profile_path))
                     .set_text(cx, &profile.display().to_string());
+                #[cfg(all(windows, feature = "telegram"))]
+                self.start_music(cx, &profile);
                 if enabled[Service::Discord.index()] {
                     self.start_login(cx);
                 }
@@ -1164,8 +1172,10 @@ impl App {
                 }
                 self.chat.window_width = change.new_geom.inner_size.x - 2.0 * inset;
                 let panel_width = self.chat.window_width.clamp(1.0, 820.0);
-                if let Some(mut panel) = self.ui.view(cx, ids!(home_panel)).borrow_mut() {
-                    panel.walk.width = Size::Fixed(panel_width);
+                for panel in [ids!(home_panel), ids!(music_panel)] {
+                    if let Some(mut panel) = self.ui.view(cx, panel).borrow_mut() {
+                        panel.walk.width = Size::Fixed(panel_width);
+                    }
                 }
                 self.chat.compact = self.chat.window_width < 720.0;
                 self.refresh_chat(cx);
@@ -1189,6 +1199,8 @@ impl App {
             _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
             #[cfg(feature = "telegram")]
             _ if self.island_event(cx, event) => {}
+            #[cfg(all(windows, feature = "telegram"))]
+            _ if self.music_event(cx, event) => {}
             _ if self.chat.chat_search_focus.is_event(event).is_some() => {
                 // NextFrame runs before that frame's draw: wait until the field has been drawn.
                 let search = self.ui.widget(cx, ids!(chat_search));

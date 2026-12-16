@@ -1,7 +1,7 @@
 //! Floating Island: a capsule with the latest message from another chat. Over
 //! the window while Prism has the focus, otherwise in a notice window above
 //! every other window of the desktop. A click opens that chat; it hides itself
-//! after a while.
+//! after a while. It also shows the track Spotify starts (`music.rs`).
 
 use prism_telegram::split_topic;
 
@@ -15,9 +15,11 @@ const MAX_TEXT: usize = 44;
 #[derive(Default)]
 pub(super) struct Island {
     chat: Option<EntityId>,
+    /// The island shows the playing track and its controls.
+    pub(super) music: bool,
     timer: Timer,
     /// Prism's own window is in the background: the island goes to the desktop.
-    background: bool,
+    pub(super) background: bool,
     notice: bool,
     #[cfg(windows)]
     window: crate::island_window::IslandWindow,
@@ -45,41 +47,58 @@ impl ChatUi {
     }
 }
 
+/// The capsule's round picture: a photo, or the title's first letter.
+pub(super) fn island_avatar(cx: &mut Cx, capsule: &WidgetRef, title: &str, photo: Option<Texture>) {
+    let avatar = capsule.widget(cx, ids!(island_avatar));
+    let initial: String = title.chars().next().map_or("?".into(), |ch| ch.to_uppercase().collect());
+    avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
+    super::rows::bind_avatar_photo(cx, &avatar, photo);
+}
+
 impl App {
     pub(super) fn show_island(&mut self, cx: &mut Cx, row: ChatMessage) {
         if !self.chat.wants_island(&row, unix_millis()) {
             return;
         }
         let (title, text) = self.chat.island_lines(&row);
-        let notice = self.chat.island.background && self.island_notice(cx, &title, &text, &row);
+        let capsule = self.present_island(cx, &title, &text, false);
+        let channel = row.message.channel;
+        // A topic shows its forum's photo.
+        let peer = split_topic(&channel).map_or_else(|| channel.clone(), |(forum, _)| forum);
+        let photo = self.chat.avatar_photo(&peer);
+        island_avatar(cx, &capsule, &title, photo);
+        self.chat.island.chat = Some(channel);
+    }
+
+    /// Shows the island with these lines, in the window or on the desktop
+    /// while Prism is in the background, and returns the capsule shown.
+    pub(super) fn present_island(&mut self, cx: &mut Cx, title: &str, text: &str, music: bool) -> WidgetRef {
+        #[cfg(windows)]
+        let notice = self.chat.island.background && self.chat.island.window.show();
+        #[cfg(not(windows))]
+        let notice = false;
         if !notice {
             self.hide_notice();
-            let capsule = self.ui.widget(cx, ids!(island));
-            self.fill_island(cx, &capsule, &title, &text, &row);
-            capsule.set_visible(cx, true);
         }
+        self.ui.widget(cx, ids!(island)).set_visible(cx, !notice);
         self.chat.island.notice = notice;
-        self.chat.island.chat = Some(row.message.channel);
+        self.chat.island.music = music;
+        self.chat.island.chat = None;
+        let capsule = self.ui.widget(cx, if notice { ids!(island_notice) } else { ids!(island) });
+        capsule.label(cx, ids!(island_title)).set_text(cx, title);
+        capsule.label(cx, ids!(island_text)).set_text(cx, text);
+        capsule.widget(cx, ids!(island_controls)).set_visible(cx, music);
+        self.keep_island(cx);
+        capsule
+    }
+
+    /// Restarts the island's time on screen.
+    pub(super) fn keep_island(&mut self, cx: &mut Cx) {
         cx.stop_timer(self.chat.island.timer);
         self.chat.island.timer = cx.start_timeout(SHOW_FOR);
         self.ui.redraw(cx);
     }
 
-    /// The island on the desktop; false where there is no such window.
-    #[cfg(windows)]
-    fn island_notice(&mut self, cx: &mut Cx, title: &str, text: &str, row: &ChatMessage) -> bool {
-        let capsule = self.ui.widget(cx, ids!(island_notice));
-        self.fill_island(cx, &capsule, title, text, row);
-        self.ui.widget(cx, ids!(island)).set_visible(cx, false);
-        self.chat.island.window.show()
-    }
-
-    #[cfg(not(windows))]
-    fn island_notice(&mut self, _: &mut Cx, _: &str, _: &str, _: &ChatMessage) -> bool {
-        false
-    }
-
-    /// Texts and the chat's avatar (a topic shows its forum's).
     /// A chat photo that came after the island showed its initial.
     pub(super) fn island_photo(&mut self, cx: &mut Cx, peer: &EntityId, photo: Option<Texture>) {
         let Some(chat) = &self.chat.island.chat else { return };
@@ -93,18 +112,6 @@ impl App {
         self.ui.redraw(cx);
     }
 
-    fn fill_island(&mut self, cx: &mut Cx, capsule: &WidgetRef, title: &str, text: &str, row: &ChatMessage) {
-        capsule.label(cx, ids!(island_title)).set_text(cx, title);
-        capsule.label(cx, ids!(island_text)).set_text(cx, text);
-        let channel = &row.message.channel;
-        let peer = split_topic(channel).map_or_else(|| channel.clone(), |(forum, _)| forum);
-        let avatar = capsule.widget(cx, ids!(island_avatar));
-        let initial: String = title.chars().next().map_or("?".into(), |ch| ch.to_uppercase().collect());
-        avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
-        let photo = self.chat.avatar_photo(&peer);
-        super::rows::bind_avatar_photo(cx, &avatar, photo);
-    }
-
     fn hide_notice(&mut self) {
         if std::mem::take(&mut self.chat.island.notice) {
             #[cfg(windows)]
@@ -112,10 +119,11 @@ impl App {
         }
     }
 
-    fn hide_island(&mut self, cx: &mut Cx) {
+    pub(super) fn hide_island(&mut self, cx: &mut Cx) {
         cx.stop_timer(self.chat.island.timer);
         self.hide_notice();
         self.chat.island.chat = None;
+        self.chat.island.music = false;
         self.ui.widget(cx, ids!(island)).set_visible(cx, false);
         self.ui.redraw(cx);
     }
@@ -158,11 +166,16 @@ impl App {
             return false;
         }
         let chat = self.chat.island.chat.take();
+        let music = self.chat.island.music;
         #[cfg(windows)]
         if self.chat.island.notice {
             crate::island_window::raise_main();
         }
         self.hide_island(cx);
+        #[cfg(windows)]
+        if music {
+            self.show_music(cx);
+        }
         if let Some(chat) = chat {
             if self.chat.home {
                 self.show_home(cx, false);

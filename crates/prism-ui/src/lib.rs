@@ -2,6 +2,8 @@
 mod chat_worker;
 #[cfg(all(windows, feature = "telegram"))]
 mod island_window;
+#[cfg(all(windows, feature = "telegram"))]
+mod spotify;
 mod login_ui;
 mod login_worker;
 #[cfg(feature = "telegram")]
@@ -812,6 +814,14 @@ script_mod! {
     // The darker strip Telegram puts between groups of settings.
     let SettingsGap = View{ width: Fill, height: 8, margin: Inset{ top: 4, bottom: 4 }, show_bg: true, draw_bg +: { color: #00000030 } }
     let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
+    // Previous, play or pause, next: in the «Музыка» tab and on the island.
+    let MusicControls = View{
+        width: Fit, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+        music_prev := RoundAction{ width: 32, height: 32, text: "Предыдущий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-back.svg") } }
+        music_play := RoundAction{ width: 32, height: 32, text: "Играть", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
+        music_pause := RoundAction{ width: 32, height: 32, text: "Пауза", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pause.svg") } }
+        music_next := RoundAction{ width: 32, height: 32, text: "Следующий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-forward.svg") } }
+    }
     // Floating Island: a message from another chat, opened with one click.
     let IslandFace = View{
         width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }
@@ -830,6 +840,7 @@ script_mod! {
             }
             island_open := ChatAction{ width: Fill, height: Fill, text: "" }
         }
+        island_controls := MusicControls{ visible: false }
         island_close := RoundAction{ width: 28, height: 28, margin: Inset{ right: 12 }, text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
     }
     // Real glass: blurs and bends the window's own content under it.
@@ -866,6 +877,7 @@ script_mod! {
                         home_service := ServiceButton{ text: "Главная" }
                         discord_service := ServiceButton{ text: "Discord" }
                         telegram_service := ServiceButton{ text: "Telegram", visible: false }
+                        music_service := ServiceButton{ text: "Музыка", visible: false }
                     }
                     View{
                     width: Fill, height: Fill, flow: Overlay
@@ -1593,6 +1605,44 @@ script_mod! {
                             token_submit := SegmentButton{ text: "Войти по токену", height: 30 }
                             login_status := SmallLabel{ width: Fill }
                             login_preview := ChatAction{ text: "Локальный просмотр без входа" }
+                        }
+                    }
+                    music_screen := Surface{
+                        visible: false, width: Fill, height: Fill
+                        ScrollYView{
+                            width: Fill, height: Fill, flow: Down, align: Align{ x: 0.5 }
+                            music_panel := View{
+                            width: Fill, height: Fit, flow: Down
+                            padding: Inset{ top: 36, bottom: 32, left: 24, right: 24 }, spacing: 12
+                            StrongLabel{ text: "Музыка", margin: Inset{ bottom: 4 }, draw_text +: { text_style: theme.font_bold { font_size: 26 } } }
+                            SmallLabel{ text: "ИСТОЧНИКИ", draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                // Simple Icons mark (CC0) on Spotify's green.
+                                View{
+                                    width: 44, height: 44, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
+                                    draw_bg +: { pixel: fn() {
+                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                        sdf.circle(22.0, 22.0, 22.0);
+                                        sdf.fill(#x1ed760);
+                                        return sdf.result;
+                                    } }
+                                    Icon{ icon_walk: Walk{ width: 26, height: 26 }, draw_icon +: { color: #000000, svg: crate_resource("self:resources/icons/spotify.svg") } }
+                                }
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
+                                    StrongLabel{ text: "Spotify" }
+                                    spotify_status := SmallLabel{ width: Fill, text: "Выключено" }
+                                }
+                                spotify_enabled := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                            }
+                            SmallLabel{ text: "СЕЙЧАС ИГРАЕТ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                flow: Down, align: Align{ y: 0.0 }, spacing: 6
+                                music_track := StrongLabel{ width: Fill, text: "Ничего не играет", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
+                                music_artist := SmallLabel{ width: Fill }
+                                music_controls := MusicControls{ visible: false, margin: Inset{ top: 10 } }
+                            }
+                            }
                         }
                     }
                     home_screen := Surface{

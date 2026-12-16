@@ -169,6 +169,10 @@ impl App {
         if self.message_menu_action(cx, actions) {
             return;
         }
+        #[cfg(all(windows, feature = "telegram"))]
+        if self.music_actions(cx, actions) {
+            return;
+        }
         #[cfg(feature = "telegram")]
         if self.island_actions(cx, actions)
             || self.modal_actions(cx, actions)

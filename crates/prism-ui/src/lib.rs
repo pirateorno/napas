@@ -1525,6 +1525,21 @@ script_mod! {
                                             View{
                                                 width: Fill, height: Fit, flow: Down, spacing: 2
                                                 settings_profile := MessageMenuItem{ text: "Мой профиль" }
+                                                own_profile_form := View{
+                                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 6
+                                                    padding: Inset{ left: 8, right: 8, top: 4, bottom: 8 }
+                                                    own_first := SearchInput{ width: Fill, empty_text: "Имя" }
+                                                    own_last := SearchInput{ width: Fill, empty_text: "Фамилия" }
+                                                    own_username := SearchInput{ width: Fill, empty_text: "Имя пользователя" }
+                                                    own_about := SearchInput{ width: Fill, empty_text: "О себе" }
+                                                    View{
+                                                        width: Fill, height: Fit, flow: Right, spacing: 4
+                                                        own_save := SegmentButton{ text: "Сохранить", width: 110, height: 32 }
+                                                        own_photo := SegmentButton{ text: "Новое фото…", width: 120, height: 32 }
+                                                        own_photo_delete := SegmentButton{ text: "Удалить фото", width: 120, height: 32 }
+                                                    }
+                                                    own_status := SmallLabel{ width: Fill, text: "" }
+                                                }
                                                 settings_notifications := MessageMenuItem{ text: "Уведомления и звуки" }
                                                 settings_privacy := MessageMenuItem{ text: "Конфиденциальность" }
                                                 settings_appearance := MessageMenuItem{ text: "Оформление" }
@@ -1564,6 +1579,21 @@ script_mod! {
                                         }
                                         profile_page := View{
                                             width: Fill, height: Fit, flow: Down, visible: false
+                                            spacing: 10
+                                            profile_header := View{
+                                                visible: false, width: Fill, height: 280, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }
+                                                profile_photo := Image{ width: Fill, height: Fill, fit: Smallest }
+                                                View{
+                                                    width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }, padding: 6
+                                                    profile_prev := ChatAction{ visible: false, text: "‹", width: 32, height: 32 }
+                                                    View{ width: Fill, height: 1 }
+                                                    profile_next := ChatAction{ visible: false, text: "›", width: 32, height: 32 }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fill, flow: Down, align: Align{ x: 0.5, y: 1.0 }, padding: 6
+                                                    profile_photo_count := SmallLabel{ text: "" }
+                                                }
+                                            }
                                             profile_scroll := ScrollYView{
                                                 width: Fill, height: 360, flow: Down
                                                 profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true } }
@@ -1594,6 +1624,8 @@ script_mod! {
                                     View{ width: 3, height: 28, show_bg: true, draw_bg +: {color: (C_PRIMARY)} }
                                     draw_bg +: { corner: 33.0, tint: (C_SURFACE_RAISED), transmission: 0.38, surface_alpha: 0.87 }
                                     lightbox_status := SmallLabel{ width: Fill, flow: Right }
+                                    lightbox_prev := ChatAction{ visible: false, text: "‹", width: 32, height: 32 }
+                                    lightbox_next := ChatAction{ visible: false, text: "›", width: 32, height: 32 }
                                     lightbox_save := ChatAction{ text: "Сохранить как…", height: 32 }
                                     lightbox_close := ChatAction{ text: "Закрыть", height: 32 }
                                 }

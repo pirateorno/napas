@@ -84,7 +84,7 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
     - [x] Перевод текста на русский (TranslateText)
     - [x] Отложенная отправка текста, фотографий и файлов (schedule_date)
     - [ ] Опросы (SendVote, GetPollResults)
-    - [ ] Редактирование своего профиля (account::UpdateProfile, UpdateUsername, photos::UploadProfilePhoto / DeletePhotos)
+    - [x] Редактирование своего профиля (account::UpdateProfile, UpdateUsername, photos::UploadProfilePhoto / DeletePhotos)
 
 === ЭТАП 3. FLOATING ISLAND И ОВЕРЛЕЙ WINDOWS ===
 [ ] Floating Island внутри Prism (парящая капсула в Overlay: статус, уведомления из других чатов/сервисов в 1 клик)

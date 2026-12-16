@@ -37,7 +37,11 @@ impl App {
             revealed,
             filename: filename.into(),
             video: Some(kind),
+            album: Vec::new(),
+            at: 0,
         });
+        self.ui.button(cx, ids!(lightbox_prev)).set_visible(cx, false);
+        self.ui.button(cx, ids!(lightbox_next)).set_visible(cx, false);
         self.ui
             .image(cx, ids!(lightbox_image))
             .set_texture(cx, Some(texture));
@@ -235,6 +239,8 @@ fn lightbox_ignores_stale_videos_and_reports_failures() {
         revealed: None,
         filename: "round.mp4".into(),
         video: Some(VideoKind::Round),
+        album: Vec::new(),
+        at: 0,
     });
     // An answer for an earlier Lightbox must not start a player.
     app.video_loaded(&mut cx, 2, Ok(vec![0; 16]));

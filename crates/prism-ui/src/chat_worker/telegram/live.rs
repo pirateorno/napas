@@ -386,7 +386,53 @@ impl Live {
                 });
                 return;
             }
+            Request::OwnProfile(edit) => {
+                let output = output.clone();
+                let send = move |result: Result<Option<prism_telegram::OwnProfile>, String>| {
+                    publish(&output, Response::OwnProfile(result));
+                };
+                match edit {
+                    crate::chat_worker::OwnProfileEdit::Load => {
+                        let job = self.client.own_profile();
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(Some).map_err(|e| e.to_string()));
+                            None
+                        });
+                    }
+                    crate::chat_worker::OwnProfileEdit::Save(profile, old) => {
+                        let job = self.client.update_own_profile(profile, old);
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(|()| None).map_err(|e| e.to_string()));
+                            None
+                        });
+                    }
+                    crate::chat_worker::OwnProfileEdit::Photo(path) => {
+                        let job = self.client.set_own_photo(path);
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(|()| None).map_err(|e| e.to_string()));
+                            None
+                        });
+                    }
+                }
+                return;
+            }
             Request::Profile(channel) => {
+                let photos = self.client.profile_photos(&channel, 10);
+                let slots = photo_slots.clone();
+                let photo_output = output.clone();
+                let photo_channel = channel.clone();
+                previews.spawn(async move {
+                    let bytes = rpc(photos).await.unwrap_or_default();
+                    let mut images = Vec::new();
+                    for bytes in bytes {
+                        let Ok(slot) = slots.clone().acquire_owned().await else { break };
+                        if let Some((Some(image), _)) = decode_image(slot, bytes, 640).await {
+                            images.push(image);
+                        }
+                    }
+                    publish(&photo_output, Response::ProfilePhotos(photo_channel, images));
+                    None
+                });
                 let card = self.client.profile(&channel);
                 let output = output.clone();
                 previews.spawn(async move {

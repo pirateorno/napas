@@ -79,6 +79,16 @@ impl MediaDraft {
     }
 }
 
+#[cfg(feature = "telegram")]
+#[derive(Debug)]
+pub enum OwnProfileEdit {
+    Load,
+    /// The new profile and the username it had when loaded.
+    Save(prism_telegram::OwnProfile, String),
+    /// A new photo from disk, or `None` to remove the current one.
+    Photo(Option<std::path::PathBuf>),
+}
+
 pub enum Request {
     SetModule(Service, bool),
     Cache(bool),
@@ -149,6 +159,9 @@ pub enum Request {
     /// The profile card of a chat.
     #[cfg(feature = "telegram")]
     Profile(EntityId),
+    /// Loads or changes the account's own profile.
+    #[cfg(feature = "telegram")]
+    OwnProfile(OwnProfileEdit),
     /// Public chats outside the dialog list whose name matches: (revision, query).
     #[cfg(feature = "telegram")]
     SearchGlobal(u64, String),
@@ -278,6 +291,12 @@ pub enum Response {
     /// A chat's profile card, or why it could not be loaded.
     #[cfg(feature = "telegram")]
     Profile(EntityId, Result<Box<prism_telegram::ProfileCard>, String>),
+    /// Profile photos of a chat, newest first, for the profile header.
+    #[cfg(feature = "telegram")]
+    ProfilePhotos(EntityId, Vec<makepad_widgets::image_cache::ImageBuffer>),
+    /// The own profile after `Load`, `None` after a saved change, or the error.
+    #[cfg(feature = "telegram")]
+    OwnProfile(Result<Option<prism_telegram::OwnProfile>, String>),
     #[cfg(feature = "telegram")]
     GlobalSearch(u64, Result<Vec<prism_telegram::GlobalPeer>, String>),
     /// Where a t.me link leads: the link and its target.
@@ -500,6 +519,7 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::OwnProfile(_)
                 | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)
@@ -602,6 +622,7 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::OwnProfile(_)
                 | Request::SearchGlobal(..)
                 | Request::Moderate(..)
                 | Request::ReplyOriginal(..)

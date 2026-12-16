@@ -391,8 +391,11 @@ impl App {
             return self.close_modal(cx);
         }
         match self.chat.modal {
-            Some(Modal::Settings) => self.settings_folder_actions(cx, actions),
+            Some(Modal::Settings) => {
+                self.own_profile_actions(cx, actions) || self.settings_folder_actions(cx, actions)
+            }
             Some(Modal::Moderation { .. }) => self.moderation_actions(cx, actions),
+            Some(Modal::Profile(..)) => self.profile_actions(cx, actions),
             _ => false,
         }
     }

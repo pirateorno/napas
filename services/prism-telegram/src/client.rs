@@ -50,7 +50,7 @@ pub use admin::Moderation;
 mod profile;
 mod global_search;
 pub use global_search::GlobalPeer;
-pub use profile::{ProfileCard, ProfileKind, ProfileMember};
+pub use profile::{OwnProfile, ProfileCard, ProfileKind, ProfileMember};
 mod links;
 pub(crate) use links::web_link;
 pub use links::{LinkTarget, TelegramLink};

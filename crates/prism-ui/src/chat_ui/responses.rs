@@ -318,6 +318,10 @@ impl App {
             }
             #[cfg(feature = "telegram")]
             Response::Profile(channel, card) => self.profile_response(cx, channel, card),
+            Response::OwnProfile(result) => self.own_profile_response(cx, result),
+            Response::ProfilePhotos(channel, images) => {
+                self.profile_photos_response(cx, channel, images)
+            }
             #[cfg(feature = "telegram")]
             Response::Translation(revision, result)
                 if revision == self.chat.edit_history_revision =>

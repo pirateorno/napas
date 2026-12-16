@@ -176,6 +176,9 @@ struct Lightbox {
     filename: String,
     /// Set when the Lightbox plays a video instead of showing a photo.
     video: Option<VideoKind>,
+    /// Message ids of the album the photo belongs to; arrows step through them.
+    album: Vec<EntityId>,
+    at: usize,
 }
 
 struct PostPreview {
@@ -334,6 +337,7 @@ impl Default for OlderHistory {
 enum DesktopResult {
     Draft(Result<Option<MediaDraft>, String>),
     Save(EntityId, EntityId, Option<std::path::PathBuf>, Option<i64>),
+    ProfilePhoto(Option<std::path::PathBuf>),
 }
 
 #[derive(Default)]
@@ -479,6 +483,14 @@ pub struct ChatUi {
     scheduled: HashMap<EntityId, schedule::Pending>,
     #[cfg(feature = "telegram")]
     lightbox: Option<Lightbox>,
+    /// Photos of the open profile box and the one shown.
+    #[cfg(feature = "telegram")]
+    profile_photos: Vec<Texture>,
+    #[cfg(feature = "telegram")]
+    profile_photo_at: usize,
+    /// The own profile as loaded, to tell a changed username apart.
+    #[cfg(feature = "telegram")]
+    own_profile: Option<prism_telegram::OwnProfile>,
     #[cfg(feature = "telegram")]
     lightbox_revision: u64,
     typing: Option<EntityId>,

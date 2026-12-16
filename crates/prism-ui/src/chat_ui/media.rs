@@ -23,6 +23,13 @@ impl App {
                     self.close_lightbox(cx);
                     return true;
                 }
+                Event::KeyDown(key)
+                    if matches!(key.key_code, KeyCode::ArrowLeft | KeyCode::ArrowRight) =>
+                {
+                    let step = if key.key_code == KeyCode::ArrowLeft { -1 } else { 1 };
+                    self.step_lightbox(cx, step);
+                    return true;
+                }
                 Event::MouseDown(mouse)
                     if mouse.button.is_primary()
                         && !area_contains(
@@ -269,47 +276,107 @@ impl App {
                 self.open_video(cx, &row, kind, texture, revealed);
                 return true;
             }
-            let filename = row
-                .message
-                .attachments
-                .first()
-                .map_or("photo.jpg", |file| file.filename.as_str());
+            let album = self
+                .chat
+                .rows
+                .iter()
+                .position(|r| r.message.id == row.message.id)
+                .map(|index| albums::span(&self.chat.rows, index))
+                .filter(|range| range.len() > 1)
+                .map_or_else(Vec::new, |range| {
+                    self.chat.rows[range].iter().map(|r| r.message.id.clone()).collect()
+                });
             self.dismiss_message_menu(cx);
-            self.chat.lightbox_revision += 1;
-            let revision = self.chat.lightbox_revision;
-            self.chat.lightbox = Some(Lightbox {
-                #[cfg(not(target_os = "android"))]
-                channel: row.message.channel.clone(),
-                #[cfg(not(target_os = "android"))]
-                message: row.message.id.clone(),
-                #[cfg(not(target_os = "android"))]
-                revealed,
-                filename: filename.into(),
-                video: None,
-            });
-            self.ui
-                .image(cx, ids!(lightbox_image))
-                .set_texture(cx, Some(texture));
-            self.ui
-                .button(cx, ids!(lightbox_save))
-                .set_visible(cx, cfg!(not(target_os = "android")));
-            self.ui.view(cx, ids!(lightbox)).set_visible(cx, true);
-            let request = Request::FullPhoto(
-                revision,
-                row.message.channel.clone(),
-                row.message.id.clone(),
-                revealed,
-            );
-            let status = if self.chat.send(request) {
-                "Загружаю фото в полном размере…"
-            } else {
-                "Фото в полном размере недоступно"
-            };
-            self.lightbox_status(cx, status);
+            let row = row.clone();
+            self.show_photo(cx, &row, Some(texture), revealed, album);
             self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
             return true;
         }
         false
+    }
+
+    #[cfg(feature = "telegram")]
+    fn show_photo(
+        &mut self,
+        cx: &mut Cx,
+        row: &ChatMessage,
+        texture: Option<Texture>,
+        revealed: Option<i64>,
+        album: Vec<EntityId>,
+    ) {
+        let filename = row
+            .message
+            .attachments
+            .first()
+            .map_or("photo.jpg", |file| file.filename.as_str());
+        let at = album.iter().position(|id| id == &row.message.id).unwrap_or(0);
+        let filename = if album.len() > 1 {
+            format!("{} из {} · {filename}", at + 1, album.len())
+        } else {
+            filename.into()
+        };
+        self.chat.lightbox_revision += 1;
+        let revision = self.chat.lightbox_revision;
+        #[cfg(target_os = "android")]
+        let _ = revealed;
+        self.chat.lightbox = Some(Lightbox {
+            #[cfg(not(target_os = "android"))]
+            channel: row.message.channel.clone(),
+            #[cfg(not(target_os = "android"))]
+            message: row.message.id.clone(),
+            #[cfg(not(target_os = "android"))]
+            revealed,
+            filename,
+            video: None,
+            album,
+            at,
+        });
+        let many = self.chat.lightbox.as_ref().is_some_and(|l| l.album.len() > 1);
+        self.ui.button(cx, ids!(lightbox_prev)).set_visible(cx, many);
+        self.ui.button(cx, ids!(lightbox_next)).set_visible(cx, many);
+        self.ui.image(cx, ids!(lightbox_image)).set_texture(cx, texture);
+        self.ui
+            .button(cx, ids!(lightbox_save))
+            .set_visible(cx, cfg!(not(target_os = "android")));
+        self.ui.view(cx, ids!(lightbox)).set_visible(cx, true);
+        let request = Request::FullPhoto(
+            revision,
+            row.message.channel.clone(),
+            row.message.id.clone(),
+            revealed,
+        );
+        let status = if self.chat.send(request) {
+            "Загружаю фото в полном размере…"
+        } else {
+            "Фото в полном размере недоступно"
+        };
+        self.lightbox_status(cx, status);
+        self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
+    }
+
+    /// Steps to the neighbouring photo of the open album.
+    #[cfg(feature = "telegram")]
+    pub(crate) fn step_lightbox(&mut self, cx: &mut Cx, step: isize) {
+        let Some(lightbox) = &self.chat.lightbox else { return };
+        let Some(next) = lightbox
+            .at
+            .checked_add_signed(step)
+            .and_then(|i| lightbox.album.get(i))
+            .and_then(|id| self.chat.rows.iter().find(|r| &r.message.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let album = lightbox.album.clone();
+        let texture = self
+            .chat
+            .post_previews
+            .get(&next.message.id)
+            .and_then(Option::as_ref)
+            .and_then(|p| p.photo.as_ref())
+            .map(|p| p.texture.clone());
+        let revealed = spoiler_id(&next.message);
+        self.show_photo(cx, &next, texture, revealed, album);
     }
 
     #[cfg(feature = "telegram")]
@@ -340,6 +407,12 @@ impl App {
         self.video_actions(cx, actions);
         if self.ui.button(cx, ids!(lightbox_close)).clicked(actions) {
             self.close_lightbox(cx);
+        }
+        if self.ui.button(cx, ids!(lightbox_prev)).clicked(actions) {
+            self.step_lightbox(cx, -1);
+        }
+        if self.ui.button(cx, ids!(lightbox_next)).clicked(actions) {
+            self.step_lightbox(cx, 1);
         }
         #[cfg(not(target_os = "android"))]
         if self.ui.button(cx, ids!(lightbox_save)).clicked(actions)
@@ -431,6 +504,11 @@ impl App {
             DesktopResult::Save(channel, id, Some(path), revealed) => {
                 self.queue_telegram_action(cx, Request::DownloadFile(channel, id, path, revealed));
             }
+            DesktopResult::ProfilePhoto(Some(path)) => self.edit_own_profile(
+                cx,
+                crate::chat_worker::OwnProfileEdit::Photo(Some(path)),
+                "Загружаю фото…",
+            ),
             _ => {}
         }
     }

@@ -101,6 +101,124 @@ impl TelegramClient {
     }
 }
 
+impl TelegramClient {
+    /// Up to `limit` profile photos of a chat, newest first, as encoded bytes.
+    /// A photo that fails to download is skipped rather than failing the rest.
+    pub fn profile_photos(
+        &self,
+        channel: &EntityId,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        let channel = channel.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let mut photos = client.iter_profile_photos(peer);
+            let mut out = Vec::new();
+            while out.len() < limit
+                && let Some(photo) = photos.next().await?
+            {
+                if let Ok(bytes) = super::download_photo_bytes(&client, &photo, 4 * 1024 * 1024).await {
+                    out.push(bytes);
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// The account's own editable profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnProfile {
+    pub first_name: String,
+    pub last_name: String,
+    pub about: String,
+    pub username: String,
+}
+
+impl TelegramClient {
+    pub fn own_profile(&self) -> impl Future<Output = Result<OwnProfile>> + use<> {
+        let client = self.client.clone();
+        async move {
+            let tl::enums::users::UserFull::Full(full) = client
+                .invoke(&tl::functions::users::GetFullUser {
+                    id: tl::enums::InputUser::UserSelf,
+                })
+                .await?;
+            let tl::enums::UserFull::Full(about) = full.full_user;
+            let me = client.get_me().await?;
+            Ok(OwnProfile {
+                first_name: me.first_name().unwrap_or_default().to_owned(),
+                last_name: me.last_name().unwrap_or_default().to_owned(),
+                about: about.about.unwrap_or_default(),
+                username: me.username().unwrap_or_default().to_owned(),
+            })
+        }
+    }
+
+    /// Saves the name and bio, and the username when it changed.
+    pub fn update_own_profile(
+        &self,
+        profile: OwnProfile,
+        old_username: String,
+    ) -> impl Future<Output = Result<()>> + use<> {
+        let client = self.client.clone();
+        async move {
+            client
+                .invoke(&tl::functions::account::UpdateProfile {
+                    first_name: Some(profile.first_name),
+                    last_name: Some(profile.last_name),
+                    about: Some(profile.about),
+                })
+                .await?;
+            if profile.username != old_username {
+                client
+                    .invoke(&tl::functions::account::UpdateUsername {
+                        username: profile.username,
+                    })
+                    .await?;
+            }
+            Ok(())
+        }
+    }
+
+    /// Uploads a new profile photo from disk; `None` removes the current one.
+    pub fn set_own_photo(
+        &self,
+        path: Option<std::path::PathBuf>,
+    ) -> impl Future<Output = Result<()>> + use<> {
+        let client = self.client.clone();
+        async move {
+            match path {
+                Some(path) => {
+                    let file = client.upload_file(&path).await?;
+                    client
+                        .invoke(&tl::functions::photos::UploadProfilePhoto {
+                            fallback: false,
+                            bot: None,
+                            file: Some(file.raw),
+                            video: None,
+                            video_start_ts: None,
+                            video_emoji_markup: None,
+                        })
+                        .await?;
+                }
+                None => {
+                    client
+                        .invoke(&tl::functions::photos::UpdateProfilePhoto {
+                            fallback: false,
+                            bot: None,
+                            id: tl::enums::InputPhoto::Empty,
+                        })
+                        .await?;
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 async fn person(client: &Client, peer: PeerRef, channel: EntityId) -> Result<ProfileCard> {
     let tl::enums::users::UserFull::Full(full) = client
         .invoke(&tl::functions::users::GetFullUser { id: peer.into() })

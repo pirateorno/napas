@@ -313,7 +313,8 @@ pub enum Response {
     #[cfg(feature = "telegram")]
     OwnProfile(Result<Option<prism_telegram::OwnProfile>, String>),
     #[cfg(feature = "telegram")]
-    InlineResults(u64, Result<prism_telegram::InlineResults, String>),
+    /// The bot's results and their decoded previews, in the same order.
+    InlineResults(u64, Result<(prism_telegram::InlineResults, Vec<Option<makepad_widgets::image_cache::ImageBuffer>>), String>),
     #[cfg(feature = "telegram")]
     InlineSent(EntityId, Result<(), String>),
     #[cfg(feature = "telegram")]

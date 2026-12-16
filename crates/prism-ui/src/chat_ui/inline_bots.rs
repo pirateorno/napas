@@ -7,6 +7,17 @@ pub(super) const INLINE_SLOTS: [&[LiveId]; 8] = [
     ids!(inline_4), ids!(inline_5), ids!(inline_6), ids!(inline_7),
 ];
 
+const INLINE_TILES: [(&[LiveId], &[LiveId], &[LiveId]); 8] = [
+    (ids!(inline_tile_0), ids!(inline_img_0), ids!(inline_pick_0)),
+    (ids!(inline_tile_1), ids!(inline_img_1), ids!(inline_pick_1)),
+    (ids!(inline_tile_2), ids!(inline_img_2), ids!(inline_pick_2)),
+    (ids!(inline_tile_3), ids!(inline_img_3), ids!(inline_pick_3)),
+    (ids!(inline_tile_4), ids!(inline_img_4), ids!(inline_pick_4)),
+    (ids!(inline_tile_5), ids!(inline_img_5), ids!(inline_pick_5)),
+    (ids!(inline_tile_6), ids!(inline_img_6), ids!(inline_pick_6)),
+    (ids!(inline_tile_7), ids!(inline_img_7), ids!(inline_pick_7)),
+];
+
 /// The query being typed and the bot's last answer to it.
 #[derive(Default)]
 pub(crate) struct InlineBot {
@@ -15,6 +26,7 @@ pub(crate) struct InlineBot {
     pending: Option<(String, String)>,
     asked: Option<(String, String)>,
     results: Option<prism_telegram::InlineResults>,
+    thumbs: Vec<Option<Texture>>,
     timer: Timer,
 }
 
@@ -38,6 +50,7 @@ impl App {
         if wanted.is_none() {
             inline.pending = None;
             inline.asked = None;
+            inline.thumbs.clear();
             if inline.results.take().is_some() {
                 self.render_inline(cx);
             }
@@ -66,13 +79,20 @@ impl App {
         &mut self,
         cx: &mut Cx,
         revision: u64,
-        results: Result<prism_telegram::InlineResults, String>,
+        results: Result<
+            (prism_telegram::InlineResults, Vec<Option<makepad_widgets::image_cache::ImageBuffer>>),
+            String,
+        >,
     ) {
         if revision != self.chat.inline.revision || self.chat.inline.asked.is_none() {
             return;
         }
         match results {
-            Ok(results) => self.chat.inline.results = Some(results),
+            Ok((results, thumbs)) => {
+                self.chat.inline.thumbs =
+                    thumbs.into_iter().map(|t| t.map(|t| t.into_new_texture(cx))).collect();
+                self.chat.inline.results = Some(results);
+            }
             Err(error) => {
                 self.chat.inline.results = None;
                 self.status(cx, &format!("Бот не ответил: {error}"));
@@ -92,9 +112,17 @@ impl App {
                 _ => format!("@{}", r.bot),
             }),
         );
+        // Picture bots get a grid of previews; the rest a list of titles.
+        let grid = !items.is_empty() && self.chat.inline.thumbs.iter().any(Option::is_some);
+        self.ui.view(cx, ids!(inline_grid)).set_visible(cx, grid);
+        for (index, (tile, image, _)) in INLINE_TILES.into_iter().enumerate() {
+            let texture = self.chat.inline.thumbs.get(index).cloned().flatten().filter(|_| grid);
+            self.ui.view(cx, tile).set_visible(cx, texture.is_some());
+            self.ui.image(cx, image).set_texture(cx, texture);
+        }
         for (index, slot) in INLINE_SLOTS.into_iter().enumerate() {
             let button = self.ui.button(cx, slot);
-            let item = items.get(index);
+            let item = items.get(index).filter(|_| !grid);
             button.set_visible(cx, item.is_some());
             if let Some(item) = item {
                 let text = if item.description.is_empty() {
@@ -113,6 +141,11 @@ impl App {
         let Some(index) = INLINE_SLOTS
             .into_iter()
             .position(|slot| self.ui.button(cx, slot).clicked(actions))
+            .or_else(|| {
+                INLINE_TILES
+                    .into_iter()
+                    .position(|(_, _, pick)| self.ui.button(cx, pick).clicked(actions))
+            })
         else {
             return false;
         };

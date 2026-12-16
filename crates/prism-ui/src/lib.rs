@@ -1304,6 +1304,41 @@ script_mod! {
                                             visible: false, width: Fill, height: Fit, flow: Down
                                             padding: 8, spacing: 2
                                             inline_title := SmallLabel{ width: Fill, padding: Inset{ left: 6, bottom: 2 }, draw_text +: { color: (C_ACCENT_TEXT) } }
+                                            inline_grid := View{
+                                                visible: false, width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_0 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_0 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_0 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_1 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_1 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_1 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_2 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_2 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_2 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_3 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_3 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_3 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_4 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_4 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_4 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_5 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_5 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_5 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_6 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_6 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_6 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                                View{ width: 104, height: 104, flow: Overlay, inline_tile_7 := View{ visible: false, width: Fill, height: Fill, flow: Overlay
+                                                    inline_img_7 := Image{ width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 } }
+                                                    inline_pick_7 := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                } }
+                                            }
                                             inline_0 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
                                             inline_1 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }
                                             inline_2 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bot.svg") } }

@@ -8,6 +8,8 @@ pub struct InlineItem {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// A small preview picture, as encoded bytes.
+    pub thumb: Option<Vec<u8>>,
 }
 
 /// The answer to one inline query; `query_id` is needed to send an item.
@@ -60,6 +62,7 @@ impl TelegramClient {
                 };
                 format!("{kind} {}", index + 1)
             };
+            let raw = results.results.clone();
             let items = results
                 .results
                 .into_iter()
@@ -69,14 +72,27 @@ impl TelegramClient {
                         title: r.title.or(r.url).unwrap_or_else(|| untitled(&r.r#type, index)),
                         description: r.description.unwrap_or_default(),
                         id: r.id,
+                        thumb: None,
                     },
                     tl::enums::BotInlineResult::BotInlineMediaResult(r) => InlineItem {
                         title: r.title.unwrap_or_else(|| untitled(&r.r#type, index)),
                         description: r.description.unwrap_or_default(),
                         id: r.id,
+                        thumb: None,
                     },
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            let mut items = items;
+            let proxied = raw.iter().any(|r| matches!(r, tl::enums::BotInlineResult::Result(r) if r.thumb.is_some() || r.content.is_some()));
+            let dc = if proxied { web_dc(&client).await } else { None };
+            let mut thumbs = tokio::task::JoinSet::new();
+            for (index, result) in raw.into_iter().enumerate().take(MAX_THUMBS) {
+                let client = client.clone();
+                thumbs.spawn(async move { (index, thumb(&client, dc, result).await) });
+            }
+            while let Some(Ok((index, bytes))) = thumbs.join_next().await {
+                items[index].thumb = bytes;
+            }
             Ok(InlineResults { bot, query_id: results.query_id, items })
         }
     }
@@ -112,6 +128,70 @@ impl TelegramClient {
             Ok(())
         }
     }
+}
+
+const MAX_THUMBS: usize = 8;
+
+/// Downloads a result's preview: a Telegram photo, or a web file proxied by Telegram.
+async fn thumb(client: &Client, dc: Option<i32>, result: tl::enums::BotInlineResult) -> Option<Vec<u8>> {
+    match result {
+        tl::enums::BotInlineResult::BotInlineMediaResult(r) => {
+            let photo = grammers_client::media::Photo::from_raw(r.photo?);
+            let size = photo.thumbs().into_iter().filter(|t| t.size() > 0).min_by_key(|t| t.size())?;
+            super::download_photo_bytes(client, &size, 256 * 1024).await.ok()
+        }
+        tl::enums::BotInlineResult::Result(r) => {
+            let tl::enums::WebDocument::Document(web) = r.thumb.or(r.content)? else {
+                return None;
+            };
+            web_file(client, dc?, web).await
+        }
+    }
+}
+
+/// The web-file DC, authorized for this account; `upload.getWebFile` only works there.
+async fn web_dc(client: &Client) -> Option<i32> {
+    let tl::enums::Config::Config(config) =
+        client.invoke(&tl::functions::help::GetConfig {}).await.ok()?;
+    let dc = config.webfile_dc_id;
+    if dc != config.this_dc {
+        let tl::enums::auth::ExportedAuthorization::Authorization(auth) = client
+            .invoke(&tl::functions::auth::ExportAuthorization { dc_id: dc })
+            .await
+            .ok()?;
+        // Fails harmlessly when the DC already knows this account.
+        let _ = client
+            .invoke_in_dc(dc, &tl::functions::auth::ImportAuthorization { id: auth.id, bytes: auth.bytes })
+            .await;
+    }
+    Some(dc)
+}
+
+async fn web_file(client: &Client, dc: i32, web: tl::types::WebDocument) -> Option<Vec<u8>> {
+    if web.size > 512 * 1024 {
+        return None;
+    }
+    let location = tl::enums::InputWebFileLocation::Location(tl::types::InputWebFileLocation {
+        url: web.url,
+        access_hash: web.access_hash,
+    });
+    let mut bytes = Vec::new();
+    loop {
+        let tl::enums::upload::WebFile::File(chunk) = client
+            .invoke_in_dc(dc, &tl::functions::upload::GetWebFile {
+                location: location.clone(),
+                offset: bytes.len() as i32,
+                limit: 128 * 1024,
+            })
+            .await
+            .ok()?;
+        let done = chunk.bytes.len() < 128 * 1024;
+        bytes.extend(chunk.bytes);
+        if done || bytes.len() > 512 * 1024 {
+            break;
+        }
+    }
+    (!bytes.is_empty()).then_some(bytes)
 }
 
 /// Splits `@bot query` into the bot's username and the query.

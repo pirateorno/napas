@@ -390,7 +390,16 @@ impl Live {
                 let job = self.client.inline_query(&channel, bot, query);
                 let output = output.clone();
                 previews.spawn(async move {
-                    let result = rpc(job).await.map_err(|e| e.to_string());
+                    let result = rpc(job).await.map_err(|e| e.to_string()).map(|results| {
+                        let thumbs = results
+                            .items
+                            .iter()
+                            .map(|item| {
+                                item.thumb.as_deref().and_then(|b| crate::telegram_media::image_buffer(b, 192))
+                            })
+                            .collect();
+                        (results, thumbs)
+                    });
                     publish(&output, Response::InlineResults(revision, result));
                     None
                 });

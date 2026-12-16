@@ -68,6 +68,10 @@ pub enum Command {
     Play,
     Pause,
     Next,
+    /// Jump to this millisecond of the track.
+    Seek(u32),
+    /// Device volume, 0 to 100.
+    Volume(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +85,8 @@ pub struct NowPlaying {
     /// Position in the track when Spotify answered, and its length.
     pub progress_ms: u32,
     pub duration_ms: u32,
+    /// The playing device's volume, 0 to 100; None when it cannot be changed.
+    pub volume: Option<u8>,
 }
 
 /// Lyrics timed to the track: lines with the millisecond each one starts at.
@@ -156,7 +162,8 @@ impl Spotify {
     }
 
     pub async fn now_playing(&mut self) -> Result<Option<NowPlaying>> {
-        let reply = self.api(Method::GET, "/me/player/currently-playing").await?;
+        // `/me/player` is `currently-playing` plus the device and its volume.
+        let reply = self.api(Method::GET, "/me/player").await?;
         if reply.status() == StatusCode::NO_CONTENT {
             return Ok(None);
         }
@@ -168,12 +175,14 @@ impl Spotify {
 
     pub async fn command(&mut self, command: Command) -> Result<()> {
         let (method, path) = match command {
-            Command::Previous => (Method::POST, "/me/player/previous"),
-            Command::Play => (Method::PUT, "/me/player/play"),
-            Command::Pause => (Method::PUT, "/me/player/pause"),
-            Command::Next => (Method::POST, "/me/player/next"),
+            Command::Previous => (Method::POST, "/me/player/previous".to_owned()),
+            Command::Play => (Method::PUT, "/me/player/play".to_owned()),
+            Command::Pause => (Method::PUT, "/me/player/pause".to_owned()),
+            Command::Next => (Method::POST, "/me/player/next".to_owned()),
+            Command::Seek(ms) => (Method::PUT, format!("/me/player/seek?position_ms={ms}")),
+            Command::Volume(percent) => (Method::PUT, format!("/me/player/volume?volume_percent={}", percent.min(100))),
         };
-        check(self.api(method, path).await?).await.map(drop)
+        check(self.api(method, &path).await?).await.map(drop)
     }
 
     /// Cover bytes from Spotify's image CDN.
@@ -392,6 +401,18 @@ struct Playing {
     #[serde(default)]
     progress_ms: u32,
     item: Option<Item>,
+    device: Option<Device>,
+}
+
+#[derive(Deserialize)]
+struct Device {
+    volume_percent: Option<u8>,
+    #[serde(default = "yes")]
+    supports_volume: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -444,6 +465,7 @@ impl Playing {
             cover,
             progress_ms: self.progress_ms,
             duration_ms: item.duration_ms,
+            volume: self.device.filter(|device| device.supports_volume).and_then(|device| device.volume_percent),
         })
     }
 }
@@ -456,7 +478,7 @@ mod tests {
     fn parses_the_playing_track_and_picks_a_mid_size_cover() {
         let json = br#"{"is_playing":true,"item":{"name":"Ghoul","artists":[{"name":"Twinky"},{"name":"B"}],
             "album":{"images":[{"url":"https://i.scdn.co/640","width":640},{"url":"https://i.scdn.co/300","width":300},
-            {"url":"https://i.scdn.co/64","width":64}]}}}"#;
+            {"url":"https://i.scdn.co/64","width":64}]}},"device":{"volume_percent":40,"supports_volume":true}}"#;
         let playing: Playing = sonic_rs::from_slice(json).unwrap();
         assert_eq!(
             playing.into_now_playing(),
@@ -468,6 +490,7 @@ mod tests {
                 cover: Some("https://i.scdn.co/300".into()),
                 progress_ms: 0,
                 duration_ms: 0,
+                volume: Some(40),
             })
         );
         let ad: Playing = sonic_rs::from_slice(br#"{"is_playing":true,"item":null}"#).unwrap();

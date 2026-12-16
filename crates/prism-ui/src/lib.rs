@@ -894,8 +894,14 @@ script_mod! {
                 island_left := SmallLabel{ width: 42 }
             }
             View{
-                width: Fill, height: Fit, align: Align{ x: 0.5 }
+                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                View{ width: Fill, height: 1 }
                 island_controls := MusicControls{}
+                island_volume_row := View{
+                    width: Fill, height: Fit, flow: Right, spacing: 6, align: Align{ x: 1.0, y: 0.5 }
+                    Icon{ icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: #ffffffb0, svg: crate_resource("self:resources/icons/volume-2.svg") } }
+                    island_volume := IslandProgress{ width: 80 }
+                }
             }
         }
         // A message: the chat's photo, its name and the text.
@@ -1704,7 +1710,21 @@ script_mod! {
                                     music_track := StrongLabel{ width: Fill, text: "Ничего не играет", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
                                     music_artist := SmallLabel{ width: Fill }
                                     music_controls := MusicControls{ visible: false, margin: Inset{ top: 10 } }
+                                    music_volume_row := View{
+                                        visible: false, width: 240, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }, margin: Inset{ top: 6 }
+                                        Icon{ icon_walk: Walk{ width: 16, height: 16 }, draw_icon +: { color: (C_TEXT_2), svg: crate_resource("self:resources/icons/volume-2.svg") } }
+                                        music_volume := IslandProgress{ height: 5 }
+                                    }
                                 }
+                            }
+                            SmallLabel{ text: "ОСТРОВ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
+                                    StrongLabel{ text: "Dynamic Island" }
+                                    SmallLabel{ width: Fill, text: "Трек и новые сообщения сверху окна, а когда Prism свёрнут — сверху экрана" }
+                                }
+                                island_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
                             }
                             }
                         }
@@ -1786,8 +1806,9 @@ script_mod! {
 
                     }
                     }
-                    View{
-                        width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.0 }, padding: Inset{ top: 64 }
+                    // In the top bar's middle; `island.rs` moves it right of the tabs when they meet.
+                    island_slot := View{
+                        width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.0 }, padding: Inset{ top: 9 }
                         island := IslandFace{ visible: false, width: 210, height: 38 }
                     }
                     message_overlay := MessageMenuOverlay{

@@ -71,6 +71,8 @@ pub(super) struct Island {
     hover: bool,
     /// The mouse in the main window, for hover.
     mouse: DVec2,
+    /// A press on the card's bars: the click under it must not open the tab.
+    bar_press: bool,
 }
 
 impl ChatUi {
@@ -144,10 +146,12 @@ impl App {
     pub(super) fn update_island(&mut self, cx: &mut Cx) {
         let island = &self.chat.island;
         #[cfg(all(windows, feature = "telegram"))]
-        let music = self.music_on_island(island.background);
+        let (music, off) = (self.music_on_island(island.background), self.chat.music.island_off);
         #[cfg(not(all(windows, feature = "telegram")))]
-        let music = false;
-        let target = if island.chat.is_some() {
+        let (music, off) = (false, false);
+        let target = if off {
+            None
+        } else if island.chat.is_some() {
             Some(Shape::Message)
         } else if music {
             Some(if island.hover { Shape::Card } else { Shape::Compact })
@@ -216,6 +220,18 @@ impl App {
             }
             self.ui.view(cx, ids!(island_notice)).set_uniform(cx, live_id!(radius), &[radius as f32]);
         } else {
+            // Centred, unless that puts it over the tabs: then just right of them.
+            let tabs = [ids!(home_service), ids!(discord_service), ids!(telegram_service), ids!(music_service)]
+                .into_iter()
+                .map(|tab| self.ui.widget(cx, tab))
+                .filter(|tab| tab.visible())
+                .map(|tab| { let rect = tab.area().rect(cx); rect.pos.x + rect.size.x })
+                .fold(0.0, f64::max);
+            let slot = self.ui.view(cx, ids!(island_slot));
+            let width = slot.area().rect(cx).size.x;
+            if let Some(mut slot) = slot.borrow_mut() {
+                slot.layout.padding.left = (2.0 * (tabs + 12.0) + size.x - width).clamp(0.0, (width - size.x).max(0.0));
+            }
             let island = self.ui.view(cx, ids!(island));
             if let Some(mut view) = island.borrow_mut() {
                 view.walk.width = Size::Fixed(size.x);
@@ -280,6 +296,12 @@ impl App {
         // Once Makepad has made the island window it hides until it is needed.
         #[cfg(windows)]
         self.chat.island.window.ready();
+        #[cfg(all(windows, feature = "telegram"))]
+        if matches!(event, Event::MouseDown(_)) {
+            self.chat.island.bar_press = self.music_bar_event(cx, event);
+        } else {
+            self.music_bar_event(cx, event);
+        }
         let main = self.ui.window(cx, ids!(main_window)).window_id();
         match event {
             Event::MouseMove(moved) if Some(moved.window_id) == main => {
@@ -317,6 +339,9 @@ impl App {
         let clicked = self.island_faces(cx).iter().any(|face| face.button(cx, ids!(island_open)).clicked(actions));
         if !clicked {
             return false;
+        }
+        if std::mem::take(&mut self.chat.island.bar_press) {
+            return true;
         }
         #[cfg(windows)]
         if self.chat.island.notice {

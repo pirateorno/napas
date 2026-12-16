@@ -28,7 +28,18 @@ pub(super) struct Music {
     at: Option<std::time::Instant>,
     /// Timed lyrics of this track and artist; empty when there are none.
     lyrics: Option<(String, String, prism_spotify::Lyrics)>,
+    /// The Dynamic Island switch in the «Музыка» tab; on until the profile says otherwise.
+    pub(super) island_off: bool,
+    /// A volume just set here: Spotify's own reply lags behind it a little.
+    volume_set: Option<(u8, std::time::Instant)>,
+    /// The volume bar under the mouse button.
+    volume_drag: Option<WidgetRef>,
 }
+
+/// How long a volume set here wins over the one Spotify reports.
+const VOLUME_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+/// The bars are thin: a press this far above or below still hits them.
+const BAR_SLACK: f64 = 8.0;
 
 impl Music {
     fn send(&self, request: SpotifyRequest) -> bool {
@@ -51,6 +62,11 @@ impl Music {
         now.progress_ms.saturating_add(since).min(now.duration_ms.max(now.progress_ms))
     }
 
+    fn volume(&self) -> Option<u8> {
+        let set = self.volume_set.filter(|(_, at)| at.elapsed() < VOLUME_HOLD || self.volume_drag.is_some());
+        set.map(|(volume, _)| volume).or(self.now.as_ref()?.volume)
+    }
+
     /// The lyrics line sung at this moment, if the track has timed lyrics.
     fn lyric(&self) -> &str {
         let (Some(now), Some((track, artist, lines))) = (&self.now, &self.lyrics) else { return "" };
@@ -65,6 +81,19 @@ impl Music {
 fn lyric_at(lines: &[(u32, String)], position: u32) -> &str {
     let index = lines.partition_point(|(at, _)| *at <= position);
     index.checked_sub(1).map_or("", |index| lines[index].1.as_str())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bar {
+    Seek,
+    IslandVolume,
+    Volume,
+}
+
+/// Where along the bar `x` falls, from 0 to 1.
+fn bar_share(bar: &WidgetRef, cx: &mut Cx, x: f64) -> f64 {
+    let rect = bar.area().rect(cx);
+    if rect.size.x <= 0.0 { 0.0 } else { ((x - rect.pos.x) / rect.size.x).clamp(0.0, 1.0) }
 }
 
 fn clock(ms: u32) -> String {
@@ -111,6 +140,9 @@ impl App {
                 SpotifyUpdate::Cover(url, image) => {
                     let texture = image.map(|image| image.into_new_texture(cx));
                     music.cover = Some((url, texture));
+                }
+                SpotifyUpdate::Island(on) => {
+                    music.island_off = !on;
                 }
                 SpotifyUpdate::Lyrics(track, artist, lines) => {
                     music.lyrics = Some((track, artist, lines.unwrap_or_default()));
@@ -206,12 +238,96 @@ impl App {
             place.widget(cx, ids!(music_play)).set_visible(cx, !playing);
             place.widget(cx, ids!(music_pause)).set_visible(cx, playing);
         }
-        let toggle = self.ui.check_box(cx, ids!(spotify_enabled));
-        if toggle.active(cx) != on {
-            toggle.set_active(cx, on, Animate::No);
+        for (toggle, on) in [(ids!(spotify_enabled), on), (ids!(island_enabled), !music.island_off)] {
+            let toggle = self.ui.check_box(cx, toggle);
+            if toggle.active(cx) != on {
+                toggle.set_active(cx, on, Animate::No);
+            }
+            toggle.set_text(if on { "Вкл" } else { "Выкл" });
         }
-        toggle.set_text(if on { "Вкл" } else { "Выкл" });
+        self.show_volume(cx);
+    }
+
+    fn show_volume(&mut self, cx: &mut Cx) {
+        let volume = self.chat.music.volume().filter(|_| self.chat.music.playing());
+        let level = volume.map_or(0.0, |volume| f32::from(volume) / 100.0);
+        self.ui.view(cx, ids!(music_volume_row)).set_visible(cx, volume.is_some());
+        self.ui.view(cx, ids!(music_volume)).set_uniform(cx, live_id!(progress), &[level]);
+        for face in self.island_faces(cx) {
+            face.view(cx, ids!(island_volume_row)).set_visible(cx, volume.is_some());
+            face.view(cx, ids!(island_volume)).set_uniform(cx, live_id!(progress), &[level]);
+        }
         self.ui.redraw(cx);
+    }
+
+    /// Bars that take a press now: the track's position and the volume, on
+    /// the island's card and in the «Музыка» tab, with their windows.
+    fn music_bars(&self, cx: &mut Cx) -> Vec<(Option<WindowId>, WidgetRef, Bar)> {
+        let main = self.ui.window(cx, ids!(main_window)).window_id();
+        let desktop = self.ui.window(cx, ids!(island_window)).window_id();
+        let mut bars = Vec::new();
+        for (window, face) in [main, desktop].into_iter().zip(self.island_faces(cx)) {
+            if face.visible() && face.widget(cx, ids!(island_card)).visible() {
+                bars.push((window, face.widget(cx, ids!(island_progress)), Bar::Seek));
+                bars.push((window, face.widget(cx, ids!(island_volume)), Bar::IslandVolume));
+            }
+        }
+        if self.chat.music.open && self.chat.home {
+            bars.push((main, self.ui.widget(cx, ids!(music_volume)), Bar::Volume));
+        }
+        bars
+    }
+
+    /// A press on a bar seeks the track or sets the volume; the volume
+    /// follows a drag too. Returns whether the press hit the island's card.
+    pub(super) fn music_bar_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        match event {
+            Event::MouseDown(down) if down.button.is_primary() && self.chat.music.playing() => {
+                let hit = self.music_bars(cx).into_iter().find(|(window, bar, _)| {
+                    let rect = bar.area().rect(cx);
+                    *window == Some(down.window_id)
+                        && bar.visible()
+                        && down.abs.x >= rect.pos.x
+                        && down.abs.x <= rect.pos.x + rect.size.x
+                        && (down.abs.y - (rect.pos.y + rect.size.y * 0.5)).abs() <= rect.size.y * 0.5 + BAR_SLACK
+                });
+                let Some((_, bar, kind)) = hit else { return false };
+                let share = bar_share(&bar, cx, down.abs.x);
+                if kind != Bar::Seek {
+                    self.chat.music.volume_drag = Some(bar);
+                    self.drag_volume(cx, share);
+                } else if let Some(now) = &mut self.chat.music.now {
+                    let ms = (share * f64::from(now.duration_ms)) as u32;
+                    now.progress_ms = ms;
+                    self.chat.music.at = Some(std::time::Instant::now());
+                    self.chat.music.send(SpotifyRequest::Command(Command::Seek(ms)));
+                    self.tick_music_island(cx);
+                }
+                kind != Bar::Volume
+            }
+            Event::MouseMove(moved) => {
+                if let Some(bar) = self.chat.music.volume_drag.clone() {
+                    let share = bar_share(&bar, cx, moved.abs.x);
+                    self.drag_volume(cx, share);
+                }
+                false
+            }
+            Event::MouseUp(_) => {
+                if self.chat.music.volume_drag.take().is_some()
+                    && let Some((volume, _)) = self.chat.music.volume_set
+                {
+                    self.chat.music.volume_set = Some((volume, std::time::Instant::now()));
+                    self.chat.music.send(SpotifyRequest::Command(Command::Volume(volume)));
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn drag_volume(&mut self, cx: &mut Cx, share: f64) {
+        self.chat.music.volume_set = Some(((share * 100.0).round() as u8, std::time::Instant::now()));
+        self.show_volume(cx);
     }
 
     pub(super) fn music_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
@@ -231,6 +347,13 @@ impl App {
             } else {
                 music.error = Some("Spotify занят, попробуйте ещё раз".into());
             }
+            self.refresh_music(cx);
+            self.update_island(cx);
+            return true;
+        }
+        if let Some(on) = self.ui.check_box(cx, ids!(island_enabled)).changed(actions) {
+            self.chat.music.island_off = !on;
+            self.chat.music.send(SpotifyRequest::Island(on));
             self.refresh_music(cx);
             self.update_island(cx);
             return true;
@@ -255,7 +378,7 @@ impl App {
             match command {
                 Command::Play => now.playing = true,
                 Command::Pause => now.playing = false,
-                Command::Previous | Command::Next => {}
+                Command::Previous | Command::Next | Command::Seek(_) | Command::Volume(_) => {}
             }
         }
         self.refresh_music(cx);

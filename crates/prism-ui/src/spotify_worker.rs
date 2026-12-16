@@ -20,6 +20,8 @@ pub(crate) enum SpotifyRequest {
     Login,
     Logout,
     Command(Command),
+    /// Turns the Dynamic Island on or off; kept in the profile.
+    Island(bool),
 }
 
 pub(crate) enum SpotifyUpdate {
@@ -32,6 +34,8 @@ pub(crate) enum SpotifyUpdate {
     /// Timed lyrics for this track and artist; None when LRCLIB has none.
     Lyrics(String, String, Option<Lyrics>),
     Error(String),
+    /// Whether the Dynamic Island is on, read from the profile at start.
+    Island(bool),
 }
 
 pub(crate) fn start(output: ToUISender<SpotifyUpdate>) -> SyncSender<SpotifyRequest> {
@@ -54,11 +58,19 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
         Ok(runtime) => runtime,
         Err(error) => return send(SpotifyUpdate::Error(error.to_string())),
     };
+    send(SpotifyUpdate::Island(!island_off().exists()));
     let mut spotify = match Spotify::from_env() {
         Ok(spotify) => spotify,
         Err(error) => {
             send(SpotifyUpdate::SignedIn(false));
-            return send(SpotifyUpdate::Error(error.to_string()));
+            send(SpotifyUpdate::Error(error.to_string()));
+            // Without Spotify the island switch still has to be kept.
+            for request in requests {
+                if let SpotifyRequest::Island(on) = request {
+                    save_island(on);
+                }
+            }
+            return;
         }
     };
     let mut signed_in = spotify.restore();
@@ -103,6 +115,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                     send(SpotifyUpdate::Error(error.to_string()));
                 }
             }
+            Some(SpotifyRequest::Island(on)) => save_island(on),
             None => {}
         }
         if !signed_in {
@@ -149,5 +162,22 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 }
             }
         }
+    }
+}
+
+/// The island is on unless this file exists.
+fn island_off() -> std::path::PathBuf {
+    crate::chat_worker::profile().join("island-off")
+}
+
+fn save_island(on: bool) {
+    let path = island_off();
+    let saved = if on {
+        std::fs::remove_file(&path).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
+    } else {
+        path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, b""))
+    };
+    if let Err(error) = saved {
+        eprintln!("prism-spotify: island switch not saved: {error}");
     }
 }

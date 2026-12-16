@@ -749,7 +749,7 @@ fn start_worker(
     (send, worker)
 }
 
-pub(super) fn profile() -> PathBuf {
+pub(crate) fn profile() -> PathBuf {
     if let Some(directory) = std::env::var_os("PRISM_PROFILE_DIR") {
         return directory.into();
     }

@@ -65,7 +65,8 @@ Drawn radius, whatever the parameter is called:
 |---|---|
 | 6 | small: chips, quotes, the account badge, grouped bubble corners |
 | 10 | controls: buttons, menu items, tabs, list rows, media cards |
-| 14 | message bubbles and bare photos (6 on the grouped corner) |
+| 14 | message bubbles (6 on the grouped corner) |
+| 8 | bare photos; 4 under a caption |
 | 16 | surfaces: menus, cards, dialogs |
 | full | pills and circles: avatars, badges, reaction chips, the top tabs |
 

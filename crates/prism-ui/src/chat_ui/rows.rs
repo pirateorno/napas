@@ -908,9 +908,9 @@ impl App {
                 let radius = if video == Some(VideoKind::Round) {
                     size.x / 2.0
                 } else if compact {
-                    14.0
+                    8.0
                 } else {
-                    6.0
+                    4.0
                 };
                 let mut target = item.widget(cx, ids!(post_photo));
                 script_apply_eval!(cx, target, { draw_bg +: { border_radius: #(radius) } });

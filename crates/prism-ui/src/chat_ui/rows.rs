@@ -566,9 +566,10 @@ impl App {
                         || (gif && body == "[Видео]")
                         || (video.is_some() && matches!(body, "[Видео]" | "[Кружок]"))
                         || (sticker.is_some() && body == "[Стикер]")))
-                || (document.is_some() && body == "[Файл]")
-                // The player already says it is a voice message.
-                || (row.voice_waveform.is_some() && body == "[Голосовое]"));
+                // The card or the player already says what the file is.
+                // Older Prism builds sent "[Голосовое]" as a real caption, escaped by Markdown.
+                || (document.is_some()
+                    && matches!(plain.trim(), "[Файл]" | "[Голосовое]")));
             let text = item.html(cx, ids!(message));
             let (body_width, details_width) = if let Some(mut html) = text.borrow_mut() {
                 html.draw_text.text_style.font_size = html.font_size;
@@ -619,13 +620,13 @@ impl App {
                 && link.is_none()
                 && reply_preview.is_none()
                 && !broadcast;
-            // A bare photo fills its bubble edge to edge, like Telegram; a captioned
-            // one keeps a thin 4 px rim so its corners follow the bubble's.
+            // Like Telegram, a photo spans its bubble edge to edge; a caption
+            // only adds text below it.
             let captioned = !compact && (mosaic || photo.is_some()) && link.is_none();
             let media_padding = if compact {
                 0.0
             } else if captioned {
-                8.0
+                0.0
             } else {
                 22.0
             };
@@ -660,7 +661,8 @@ impl App {
                 .max(heading_width)
                 .max(if comments.is_some() { 200.0 } else { 0.0 })
                 .max(if document.is_some() { 255.0 } else { 0.0 })
-                .max(text_width.max(quote_width).ceil() + 26.0)
+                // A caption wraps to its photo's width, as in Telegram.
+                .max(if captioned { quote_width + 26.0 } else { text_width.max(quote_width).ceil() + 26.0 })
                 .max(if telegram && !row.reactions.is_empty() {
                     // Room for the time on the last chip row, as in Telegram.
                     30.0 + details_width + row
@@ -790,12 +792,13 @@ impl App {
             let target = item.widget(cx, ids!(message_body));
             set_visibility(cx, target, display_body);
             if let Some(mut view) = item.view(cx, ids!(media)).borrow_mut() {
-                let side = if captioned { -7.0 } else { 0.0 };
+                // Cancels the bubble's 11 × 8 padding.
+                let side = if captioned { -11.0 } else { 0.0 };
                 view.walk.margin.left = side;
                 view.walk.margin.right = side;
                 // Only when nothing sits above the photo inside the bubble.
                 let first = captioned && reply_preview.is_none() && !(broadcast && show_author);
-                view.walk.margin.top = if first { -4.0 } else { 0.0 };
+                view.walk.margin.top = if first { -8.0 } else { 0.0 };
             }
             let target = item.widget(cx, ids!(media));
             set_visibility(
@@ -919,18 +922,23 @@ impl App {
                 view.walk.width = Size::Fixed(size.x);
                 view.walk.height = Size::Fixed(size.y);
                 drop(view);
-                // Round videos are circles; a bare photo follows the bubble's
-                // corners, one under a caption keeps small ones.
-                let radius = if video == Some(VideoKind::Round) {
-                    size.x / 2.0
+                // Round videos are circles. A captioned photo takes the bubble's top
+                // corners when it is the first thing in it, square ones otherwise.
+                let round = video == Some(VideoKind::Round);
+                let first = reply_preview.is_none() && !(broadcast && show_author);
+                let (top, bottom) = if round {
+                    (size.x / 2.0, size.x / 2.0)
                 } else if compact {
-                    8.0
+                    (8.0, 8.0)
+                } else if captioned && first {
+                    (7.0, 0.0)
                 } else {
-                    // Bubble's 14 px less the 4 px rim.
-                    10.0
+                    (0.0, 0.0)
                 };
                 let mut target = item.widget(cx, ids!(post_photo));
-                script_apply_eval!(cx, target, { draw_bg +: { border_radius: #(radius) } });
+                script_apply_eval!(cx, target, {
+                    draw_bg +: { border_radius: #(top) bottom_radius: #(bottom) }
+                });
             }
             let target = item.widget(cx, ids!(post_play));
             set_visibility(cx, target, inline_photo.is_some() && video.is_some());

@@ -550,7 +550,25 @@ script_mod! {
         }
         post_photo_frame := View{
             visible: false, width: Fill, height: Fit, flow: Overlay, event_order: EventOrder.Up
-            post_photo := Image{ width: Fill, height: Fill, fit: Stretch }
+            post_photo := Image{
+                width: Fill, height: Fill, fit: Stretch
+                // Top and bottom corners apart, so a captioned photo meets the bubble's top.
+                draw_bg +: {
+                    bottom_radius: instance(0.0)
+                    pixel: fn() {
+                        let color = mix(self.get_color(), #3, self.async_load)
+                        let picture = Pal.premul(vec4(color.xyz, color.w * self.opacity))
+                        if self.border_radius <= 0.0 && self.bottom_radius <= 0.0 {
+                            return picture
+                        }
+                        let sdf = Sdf2d.viewport(self.pos * self.rect_size)
+                        sdf.box_all(0.0, 0.0, self.rect_size.x, self.rect_size.y,
+                            self.border_radius, self.border_radius, self.bottom_radius, self.bottom_radius)
+                        sdf.fill_keep_premul(picture)
+                        return sdf.result
+                    }
+                }
+            }
             post_play := View{
                 visible: false, width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
                 RoundedView{

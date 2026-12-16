@@ -289,7 +289,8 @@ impl Actor {
                     let send = live.client.send_voice(
                         &row.message.channel,
                         note,
-                        row.message.body.clone(),
+                        // The body is only the local placeholder, not a caption.
+                        String::new(),
                         row.reply_to.as_ref(),
                     );
                     self.media.spawn(async move {

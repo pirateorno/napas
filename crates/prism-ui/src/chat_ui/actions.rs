@@ -170,7 +170,10 @@ impl App {
             return;
         }
         #[cfg(feature = "telegram")]
-        if self.modal_actions(cx, actions) || self.dialog_menu_actions(cx, actions) {
+        if self.island_actions(cx, actions)
+            || self.modal_actions(cx, actions)
+            || self.dialog_menu_actions(cx, actions)
+        {
             return;
         }
         if self.ui.button(cx, ids!(home_service)).clicked(actions)

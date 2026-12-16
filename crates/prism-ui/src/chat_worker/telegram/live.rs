@@ -1072,7 +1072,7 @@ impl Live {
                 {
                     publish(
                         output,
-                        Response::Saved(id.clone(), channel.clone(), Ok(Some(saved))),
+                        Response::Saved(id.clone(), channel.clone(), Ok(Some(saved.clone()))),
                     );
                 }
                 if existing.is_none()
@@ -1092,6 +1092,9 @@ impl Live {
                         if let Some(output) = output {
                             publish(output, Response::Read(read));
                         }
+                    }
+                    if let Some(output) = output {
+                        publish(output, Response::Incoming(saved));
                     }
                 }
             }

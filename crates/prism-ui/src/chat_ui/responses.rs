@@ -387,6 +387,8 @@ impl App {
                     Err(error) => self.status(cx, &format!("Не удалось изменить реакцию: {error}")),
                 }
             }
+            #[cfg(feature = "telegram")]
+            Response::Incoming(row) => self.show_island(cx, row),
             Response::Saved(id, channel, result) => {
                 #[cfg(feature = "telegram")]
                 if let Some(pending) = self.chat.scheduled.remove(&id) {

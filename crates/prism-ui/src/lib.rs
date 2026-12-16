@@ -1641,6 +1641,20 @@ script_mod! {
 
                     }
                     }
+                    // Floating Island: a message from another chat, opened with one click.
+                    View{
+                        width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.0 }, padding: Inset{ top: 64 }
+                        island := GlassCapsule{
+                            visible: false, width: 360, height: 52, flow: Overlay
+                            View{
+                                width: Fill, height: Fill, flow: Down, spacing: 2
+                                padding: Inset{ left: 24, right: 24 }, align: Align{ y: 0.5 }
+                                island_title := StrongLabel{ width: Fill }
+                                island_text := SmallLabel{ width: Fill }
+                            }
+                            island_open := ChatAction{ width: Fill, height: Fill, text: "" }
+                        }
+                    }
                     message_overlay := MessageMenuOverlay{
                         content: View{
                             width: Fill, height: Fill, flow: Overlay

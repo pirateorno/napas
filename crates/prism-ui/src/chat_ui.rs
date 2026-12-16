@@ -39,6 +39,8 @@ mod overlays;
 #[cfg(feature = "telegram")]
 mod forums;
 #[cfg(feature = "telegram")]
+mod island;
+#[cfg(feature = "telegram")]
 mod moderation;
 #[cfg(feature = "telegram")]
 mod profile;
@@ -504,6 +506,8 @@ pub struct ChatUi {
     draft_timer: Timer,
     #[cfg(feature = "telegram")]
     inline: inline_bots::InlineBot,
+    #[cfg(feature = "telegram")]
+    island: island::Island,
     peer_typing: Option<EntityId>,
     peer_timer: Timer,
     compact: bool,
@@ -1180,6 +1184,8 @@ impl App {
             _ if self.chat.draft_timer.is_event(event).is_some() => self.save_open_draft(cx),
             #[cfg(feature = "telegram")]
             _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
+            #[cfg(feature = "telegram")]
+            _ if self.island_timer(cx, event) => {}
             _ if self.chat.chat_search_focus.is_event(event).is_some() => {
                 // NextFrame runs before that frame's draw: wait until the field has been drawn.
                 let search = self.ui.widget(cx, ids!(chat_search));

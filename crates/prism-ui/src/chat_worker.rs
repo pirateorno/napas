@@ -260,6 +260,9 @@ pub enum Response {
     Search(u64, ChatResult<Vec<MessageHit>>),
     MessageEdits(u64, ChatResult<Vec<(i64, String)>>),
     Saved(EntityId, EntityId, ChatResult<Option<ChatMessage>>),
+    /// A new message from someone else in a chat other than the open one.
+    #[cfg(feature = "telegram")]
+    Incoming(ChatMessage),
     Typing(EntityId, EntityId, bool),
     Status(String),
     #[cfg(any(feature = "discord-login", feature = "telegram"))]

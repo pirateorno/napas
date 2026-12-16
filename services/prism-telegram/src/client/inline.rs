@@ -48,17 +48,30 @@ impl TelegramClient {
                     offset: String::new(),
                 })
                 .await?;
+            // Picture bots send no titles; name them by kind and number.
+            let untitled = |kind: &str, index: usize| {
+                let kind = match kind {
+                    "photo" => "Картинка",
+                    "gif" => "GIF",
+                    "video" => "Видео",
+                    "sticker" => "Стикер",
+                    "audio" | "voice" => "Аудио",
+                    other => other,
+                };
+                format!("{kind} {}", index + 1)
+            };
             let items = results
                 .results
                 .into_iter()
-                .map(|result| match result {
+                .enumerate()
+                .map(|(index, result)| match result {
                     tl::enums::BotInlineResult::Result(r) => InlineItem {
-                        title: r.title.or(r.url).unwrap_or_else(|| r.r#type.clone()),
+                        title: r.title.or(r.url).unwrap_or_else(|| untitled(&r.r#type, index)),
                         description: r.description.unwrap_or_default(),
                         id: r.id,
                     },
                     tl::enums::BotInlineResult::BotInlineMediaResult(r) => InlineItem {
-                        title: r.title.unwrap_or_else(|| r.r#type.clone()),
+                        title: r.title.unwrap_or_else(|| untitled(&r.r#type, index)),
                         description: r.description.unwrap_or_default(),
                         id: r.id,
                     },
@@ -105,13 +118,15 @@ impl TelegramClient {
 pub fn parse_inline(text: &str) -> Option<(&str, &str)> {
     let rest = text.strip_prefix('@')?;
     let (bot, query) = rest.split_once(' ')?;
-    (bot.len() >= 4 && bot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    // Official inline bots have short names: @gif, @pic, @vid.
+    (bot.len() >= 3 && bot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then_some((bot, query))
 }
 
 #[test]
 fn inline_needs_a_bot_name_and_a_space() {
-    assert_eq!(parse_inline("@gif cats"), None);
+    assert_eq!(parse_inline("@pic банан"), Some(("pic", "банан")));
+    assert_eq!(parse_inline("@ab x"), None);
     assert_eq!(parse_inline("@gifbot cats"), Some(("gifbot", "cats")));
     assert_eq!(parse_inline("@gifbot "), Some(("gifbot", "")));
     assert_eq!(parse_inline("@gifbot"), None);

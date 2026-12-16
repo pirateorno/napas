@@ -579,11 +579,23 @@ script_mod! {
             }
             post_photo_open := ChatAction{ width: Fill, height: Fill, text: "" }
         }
-        document_card := GlassIsland{
-            visible: false, width: Fill, height: Fit, flow: Right, spacing: 4
-            padding: Inset{ left: 8, right: 4, top: 4, bottom: 4 }, align: Align{ y: 0.5 }
-            draw_bg +: { corner: 21.0, tint: (C_SURFACE_RAISED), transmission: 0.36, surface_alpha: 0.82 }
-            voice_play := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
+        // Like Telegram: a file or voice note sits straight on the bubble, no inner card.
+        document_card := View{
+            visible: false, width: Fill, height: Fit, flow: Right, spacing: 10
+            align: Align{ y: 0.5 }
+            voice_play := RoundAction{
+                visible: false, width: 40, height: 40, text: ""
+                icon_walk: Walk{ width: 16, height: 16 }
+                draw_bg +: {
+                    pixel: fn() {
+                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                        sdf.circle(self.rect_size.x * 0.5, self.rect_size.y * 0.5, self.rect_size.x * 0.5 - 0.5);
+                        sdf.fill(mix(mix(#358ad5, #489aec, max(self.hover, self.focus)), #277ab9, self.down));
+                        return sdf.result;
+                    }
+                }
+                draw_icon +: { color: #ffffff, svg: crate_resource("self:resources/icons/play.svg") }
+            }
             View{
                 width: Fill, height: Fit, flow: Down, spacing: 4
                 voice_wave := VoiceWave{ visible: false }

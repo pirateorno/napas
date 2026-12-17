@@ -57,7 +57,7 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
     - [x] Удаление диалога (Client::delete_dialog)
     - [x] Синхронизация черновиков (messages::SaveDraft / GetAllDrafts / updateDraftMessage) и сохранение в SQLite (таблица drafts, офлайн-правки досылаются, «Черновик:» в списке чатов)
     - [x] Поиск внутри текущего чата (Client::search_messages) и глобальный поиск (search_all_messages)
-[ ] Telegram — группы, каналы, форумы и боты:
+[x] Telegram — группы, каналы, форумы и боты:
     - [x] Форумы/топики (messages::GetForumTopics, создание, чтение и отправка с top_msg_id):
           форум раскрывается в списке чатов как папка, темы открываются как отдельные чаты
           (история через messages::GetReplies, прочтение через ReadDiscussion, ответ в тему через reply_to на корень темы,
@@ -93,10 +93,13 @@ PRISM — МАСТЕР-ПЛАН ПРОЕКТА
 
 === ЭТАП 4. АНОНИМНОСТЬ, СЕЙФ, ПЕРСОНЫ И АНТИ-ДОКС (prism-core + prism-ui) ===
 [ ] Локальный шифрованный сейф (Zero-Knowledge Vault на чистом Rust без openssl-sys):
-    - мастер-пароль при запуске: Argon2id -> KEK -> DEK (без пароля сеть, БД и воркеры не запускаются)
-    - автоблокировка и Panic Lock (Ctrl+Shift+L) с очисткой ключей в ОЗУ (zeroize)
-    - полное шифрование на диске (XChaCha20-Poly1305): SQLite (messages.sqlite3, FTS5, доски, логи) через page-level VFS / SQLite3MultipleCiphers, state.rkyv, MediaCache, board_media/, telegram.session, токены и паспорта Персон
-    - быстрый экспорт и импорт всей Группы/Доски в единый зашифрованный архив (.prism)
+    - [x] мастер-пароль при запуске: Argon2id (64 MiB, 3 прохода) -> KEK -> случайный DEK в vault.bin (XChaCha20-Poly1305, заголовок как AAD);
+          prism-core/vault.rs + экран сейфа в prism-ui/vault_ui.rs: без пароля воркеры, сеть и БД не запускаются; при первом запуске пароль создаётся (мин. 8 символов, повтор)
+    - [x] Panic Lock (Ctrl+Shift+L): ключ зануляется (zeroize) и процесс завершается
+    - [ ] автоблокировка по простою
+    - [ ] смена мастер-пароля (перешифровать только DEK)
+    - [ ] полное шифрование на диске (XChaCha20-Poly1305): SQLite (messages.sqlite3, FTS5, доски, логи) через page-level VFS / SQLite3MultipleCiphers, state.rkyv, MediaCache, board_media/, telegram.session, токены и паспорта Персон
+    - [ ] быстрый экспорт и импорт всей Группы/Доски в единый зашифрованный архив (.prism)
 [ ] Группы и Персоны (единый профиль человека для всех соцсетей):
     - иерархия: Группа (напр. «Основа», «Dikarier», «Бананы») -> Персона (напр. «Ваня», «Биба») -> аккаунты (Telegram, Discord и др.)
     - полная изоляция на Персону: своя папка с общим StorageEngine (SQLite/rkyv/MediaCache), отдельный telegram.session и ключи

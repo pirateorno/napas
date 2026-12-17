@@ -50,12 +50,14 @@ prism/
    - `events.rs` — `EventBus` на ограниченном `tokio::sync::broadcast` (`PrismEvent`, `ConnectionState`).
    - `extensions.rs` — трейты-заглушки для будущих модулей без затягивания их зависимостей в ядро: `AudioEngine`, `McpRegistry`, `SyncEngine`, `PluginHost`.
    - `markdown.rs` — общий разбор Markdown (`pulldown-cmark`).
+   - `vault.rs` — сейф мастер-пароля: Argon2id → KEK → случайный DEK в `vault.bin` профиля (XChaCha20-Poly1305, заголовок — AAD, стоимость Argon2 из файла ограничена). DEK пока только открывает запуск; шифрование файлов им — следующий шаг.
    - `storage.rs` + `storage/` (`chat.rs`, `chat.sql`, `anti_delete.sql`, `reactions.sql`, `client_state.rs`, `client_state.sql`, `media.rs`, `schema.sql`) — `StorageEngine` и `MediaCache`.
 
 2. **`crates/prism-ui`** (`src/lib.rs`, `src/main.rs`)
    - UI на `makepad-widgets 2.0.0 (Git, rev в Cargo.toml)`, `PortalList` для виртуализированных списков. **Вся разметка `script_mod!`, GPU-шейдеры (`PrismMaterial`) и шаблоны виджетов лежат в `src/lib.rs`**, а логика экрана чата — в `chat_ui.rs`.
    - `chat_ui.rs`, `telegram_ui.rs`, `telegram_media.rs`, `login_ui.rs` — экраны и виджеты чатов, медиа/Lightbox и входа.
      - **Важно про вставку картинок на Windows (`telegram_media.rs` / `chat_ui.rs`):** в `telegram_media::windows_paste` используется Win32-хук `WH_GETMESSAGE`, который устанавливается в `run()` в потоке Win32 до запуска Makepad 2 и для вставки изображения подменяет `Ctrl+V` на `VK_F12` через защёлку `IMAGE_PASTE` (`take_image_paste()`). Не удаляй обработку `KeyCode::F12` в `chat_ui.rs` как «лишнюю».
+   - `vault_ui.rs` — экран сейфа: пока сейф закрыт, `app_body` скрыт и `start_session` (воркеры, Spotify, вход Discord) не вызывается; Ctrl+Shift+L — Panic Lock (зануление ключа и выход).
    - `chat_worker.rs` + `chat_worker/{network.rs, telegram.rs}`, `login_worker.rs` — фоновые Tokio-воркеры; обновление UI идёт через `ToUISender<Response>` + `SignalToUI`.
    - Фичи в `crates/prism-ui/Cargo.toml`:
      - `default = ["fixture-preview", "telegram"]` — без BoringSSL на Android; на Windows BoringSSL приходит всегда через `prism-spotify` (вкладка «Музыка», `PRISM_SPOTIFY_CLIENT_ID` в `.env`).

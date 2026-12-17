@@ -280,7 +280,7 @@ impl StorageEngine {
     }
 }
 
-fn persist(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
+pub(crate) fn persist(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
     let directory = destination
         .parent()
         .expect("storage paths have a directory");

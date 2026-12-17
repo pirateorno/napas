@@ -1132,6 +1132,23 @@ impl App {
         }
     }
 
+    /// Starts workers once the vault is open.
+    pub(super) fn start_session(&mut self, cx: &mut Cx) {
+        let profile = chat_worker::profile();
+        let enabled = chat_worker::modules(&profile);
+        self.chat.disabled = enabled.map(|value| !value);
+        self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), enabled));
+        self.ui
+            .label(cx, ids!(profile_path))
+            .set_text(cx, &profile.display().to_string());
+        #[cfg(all(windows, feature = "telegram"))]
+        self.start_music(cx);
+        if enabled[Service::Discord.index()] {
+            self.start_login(cx);
+        }
+        self.show_home(cx, true);
+    }
+
     pub(super) fn chat_event(&mut self, cx: &mut Cx, event: &Event) {
         #[cfg(feature = "telegram")]
         if self.voice_event(cx, event) || self.camera_event(cx, event) {
@@ -1139,19 +1156,9 @@ impl App {
         }
         match event {
             Event::Startup => {
-                let profile = chat_worker::profile();
-                let enabled = chat_worker::modules(&profile);
-                self.chat.disabled = enabled.map(|value| !value);
-                self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), enabled));
-                self.ui
-                    .label(cx, ids!(profile_path))
-                    .set_text(cx, &profile.display().to_string());
-                #[cfg(all(windows, feature = "telegram"))]
-                self.start_music(cx);
-                if enabled[Service::Discord.index()] {
-                    self.start_login(cx);
+                if self.vault_ready(cx) {
+                    self.start_session(cx);
                 }
-                self.show_home(cx, true);
             }
             // The desktop island is a window of its own: only the main one sizes the layout.
             Event::WindowGeomChange(change)

@@ -14,6 +14,7 @@ mod telegram_media;
 mod telegram_ui;
 #[cfg(feature = "telegram")]
 mod voice;
+mod vault_ui;
 
 use chat_ui::ChatUi;
 use login_ui::LoginUi;
@@ -932,7 +933,7 @@ script_mod! {
                 body +: {
                     workspace := View{
                     width: Fill, height: Fill, flow: Overlay, event_order: EventOrder.Up
-                    View{
+                    app_body := View{
                     width: Fill, height: Fill, flow: Down
                     Surface{
                         width: Fill, height: 56, flow: Right
@@ -1806,6 +1807,32 @@ script_mod! {
 
                     }
                     }
+                    vault_screen := Surface{
+                        visible: false
+                        width: Fill, height: Fill
+                        align: Align{ x: 0.5, y: 0.5 }
+                        GlassIsland{
+                            width: 380, height: Fit, flow: Down
+                            padding: 24, spacing: 8
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                PrismMark{}
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
+                                    vault_title := StrongLabel{ text: "Сейф Prism", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
+                                    vault_hint := SmallLabel{ width: Fill }
+                                }
+                            }
+                            vault_password := PillInput{ width: Fill, height: 36, empty_text: "Мастер-пароль", is_password: true }
+                            vault_confirm := View{
+                                visible: false, width: Fill, height: Fit
+                                vault_password_2 := PillInput{ width: Fill, height: 36, empty_text: "Повторите пароль", is_password: true }
+                            }
+                            vault_submit := SegmentButton{ text: "Открыть", height: 34 }
+                            vault_status := SmallLabel{ width: Fill }
+                            SmallLabel{ width: Fill, text: "Ctrl+Shift+L — экстренная блокировка" }
+                        }
+                    }
                     // In the top bar's middle; `island.rs` moves it right of the tabs when they meet.
                     island_slot := View{
                         width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.0 }, padding: Inset{ top: 9 }
@@ -2242,6 +2269,8 @@ pub struct App {
     chat: ChatUi,
     #[rust]
     login: LoginUi,
+    #[rust]
+    vault: Option<prism_core::vault::Key>,
 }
 
 #[cfg(test)]
@@ -2295,6 +2324,9 @@ impl AppMain for App {
         if let Event::Draw(event) = event {
             let mut draw = CxDraw::new(cx, event);
             self.draw_chat(&mut Cx2d::new(&mut draw));
+            return;
+        }
+        if self.vault_event(cx, event) {
             return;
         }
         #[cfg(feature = "telegram")]

@@ -1,0 +1,1249 @@
+//! The connected account: cache projection, request handling and update events.
+
+use super::*;
+
+impl Live {
+    pub(super) async fn open(profile: &Path, session: TelegramSession, ghost: bool) -> ChatResult<Self> {
+        let (client, events) = rpc(session.start()).await?;
+        let account = client.account();
+        let store = StorageEngine::open(
+            &profile.join("accounts").join(&account.id.remote),
+            64 * 1024 * 1024,
+        )?;
+        let mut snapshot = store.read_client_state(&account.id.service)?;
+        let saved = client.saved_messages().await;
+        if let Some(channel) = snapshot
+            .channels
+            .iter_mut()
+            .find(|channel| channel.id == saved.id)
+        {
+            channel.name = saved.name;
+        } else {
+            snapshot.channels.push(saved);
+        }
+        let dialog_states = client.cached_dialog_states()?;
+        snapshot.users.retain(|user| user.id != account.id);
+        snapshot.users.insert(0, account);
+        Ok(Self {
+            ghost,
+            client,
+            events: Some(events),
+            store,
+            snapshot,
+            folders: Vec::new(),
+            bots: HashSet::new(),
+            dialog_states,
+            presence: HashMap::new(),
+            dialog_updates_during_refresh: None,
+            presence_during_refresh: HashMap::new(),
+            channel: None,
+            reads_during_refresh: HashSet::new(),
+            picker_revision: 0,
+            picker_tasks: Vec::new(),
+            chat_slots: Arc::new(Semaphore::new(6)),
+            previews_during_refresh: HashSet::new(),
+            link_chats: Vec::new(),
+            deleted_during_history: None,
+            reactions_during_history: None,
+            topics: HashMap::new(),
+            comments: HashMap::new(),
+        })
+    }
+
+    pub(super) fn dialog_states_response(&self) -> Response {
+        Response::TelegramDialogStates(self.dialog_states.clone(), self.presence.clone())
+    }
+
+    pub(super) fn apply_dialog_changes(
+        &mut self,
+        changes: Vec<(EntityId, DialogChange)>,
+        output: Option<&ToUISender<Response>>,
+    ) -> ChatResult<()> {
+        if let Some(pending) = &mut self.dialog_updates_during_refresh {
+            pending.extend(changes.iter().cloned());
+        }
+        let mut changed = false;
+        for (id, change) in changes {
+            let state = self.dialog_states.entry(id.clone()).or_default();
+            let before = *state;
+            state.apply(change);
+            if *state != before {
+                changed = true;
+                if let Some(output) = output {
+                    publish(output, Response::TelegramDialogChanged(id, *state));
+                }
+            }
+        }
+        if changed {
+            self.client.save_dialog_states(&self.dialog_states)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_snapshot(&mut self, mut snapshot: StateSnapshot) -> ChatResult<()> {
+        let reads = std::mem::take(&mut self.reads_during_refresh);
+        let previews = std::mem::take(&mut self.previews_during_refresh);
+        let channels: HashSet<_> = snapshot
+            .channels
+            .iter()
+            .map(|channel| &channel.id)
+            .collect();
+        snapshot
+            .recent_messages
+            .retain(|message| !previews.contains(&message.channel));
+        snapshot.recent_messages.extend(
+            self.snapshot
+                .recent_messages
+                .iter()
+                .filter(|message| {
+                    previews.contains(&message.channel) && channels.contains(&message.channel)
+                })
+                .cloned(),
+        );
+        let recent: HashMap<_, _> = snapshot
+            .recent_messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| (message.channel.clone(), index))
+            .collect();
+        for cached in &self.snapshot.recent_messages {
+            let index = recent.get(&cached.channel).copied();
+            if channels.contains(&cached.channel)
+                && index.is_none_or(|index| {
+                    let remote = &snapshot.recent_messages[index];
+                    remote.id != cached.id && remote.sent_at_unix_ms <= cached.sent_at_unix_ms
+                })
+                && let Some(saved) = self.store.chat_message(&cached.id)?
+                && saved.deleted_at_ms.is_some()
+            {
+                if let Some(index) = index {
+                    snapshot.recent_messages[index] = saved.message;
+                } else {
+                    snapshot.recent_messages.push(saved.message);
+                }
+            }
+        }
+        snapshot
+            .read_states
+            .retain(|read| !reads.contains(&read.channel));
+        snapshot.read_states.extend(
+            self.snapshot
+                .read_states
+                .iter()
+                .filter(|read| reads.contains(&read.channel) && channels.contains(&read.channel))
+                .cloned(),
+        );
+        for user in &self.snapshot.users {
+            if !snapshot.users.iter().any(|entry| entry.id == user.id) {
+                snapshot.users.push(user.clone());
+            }
+        }
+        for message in &snapshot.recent_messages {
+            if self.store.chat_message(&message.id)?.is_none() {
+                self.store.upsert_message(message)?;
+            }
+        }
+        self.snapshot = snapshot;
+        self.relist_topics()?;
+        self.list_comments(false);
+        self.store
+            .replace_client_state(&service(), &self.snapshot)?;
+        // Joined link chats are dialogs now; the rest stay listed but are not cached.
+        let links = std::mem::take(&mut self.link_chats);
+        for channel in links {
+            self.add_link_chat(channel);
+        }
+        Ok(())
+    }
+
+    /// Lists a chat opened from a link so it can be opened like a dialog.
+    pub(super) fn add_link_chat(&mut self, channel: napas_core::model::UnifiedChannel) {
+        if self.has_channel(&channel.id) {
+            return;
+        }
+        self.snapshot.read_states.push(ReadState {
+            channel: channel.id.clone(),
+            last_read_message: None,
+            unread_count: None,
+            mention_count: 0,
+        });
+        self.snapshot.channels.push(channel.clone());
+        self.link_chats.push(channel);
+    }
+
+    async fn open_link(
+        &mut self,
+        link: String,
+        join: bool,
+        output: &ToUISender<Response>,
+    ) -> Response {
+        let Some(parsed) = napas_telegram::TelegramLink::parse(&link) else {
+            return Response::Link(link, Err("Ссылка не ведёт в Telegram-чат".into()));
+        };
+        let result = if join {
+            rpc(self.client.join_link(parsed)).await
+        } else {
+            rpc(self.client.resolve_link(parsed)).await
+        };
+        if let Ok(napas_telegram::LinkTarget::Chat { channel, .. }) = &result
+            && !self.has_channel(&channel.id)
+        {
+            self.add_link_chat(channel.clone());
+            publish(output, Response::Dialogs(Box::new(self.snapshot.clone())));
+        }
+        Response::Link(link, result)
+    }
+
+    pub(super) async fn request(
+        &mut self,
+        request: Request,
+        output: &ToUISender<Response>,
+        photo_slots: &Arc<Semaphore>,
+        previews: &mut JoinSet<Option<(u128, Vec<u8>)>>,
+    ) {
+        let picker_revision = match &request {
+            Request::SavedGifs(rev)
+            | Request::StickerPacks(rev)
+            | Request::PackStickers(rev, _)
+            | Request::PackPreview(rev, _) => Some(*rev),
+            _ => None,
+        };
+        if let Some(rev) = picker_revision
+            && self.picker_revision != rev
+        {
+            self.picker_revision = rev;
+            for task in self.picker_tasks.drain(..) {
+                task.abort();
+            }
+        }
+        let response = match request {
+            Request::Typing(_, _) if self.ghost => return,
+            Request::Typing(channel, active) => {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    self.client.set_typing(&channel, active),
+                )
+                .await;
+                return;
+            }
+            Request::SaveDraft(channel, body) => {
+                let saved = match self.store_local_draft(channel, body) {
+                    Ok(draft) => self.push_draft(draft).await,
+                    Err(error) => Err(error),
+                };
+                match saved {
+                    // A list sent before this save must not erase it in the UI.
+                    Ok(()) => self.drafts_response(),
+                    Err(error) => Response::Status(format!(
+                        "Черновик сохранён только на этом устройстве: {error}"
+                    )),
+                }
+            }
+            Request::OpenComments(channel, post) => self.open_comments(channel, post, output).await,
+            request @ (Request::ForumTopics(_) | Request::CreateTopic(..)) => {
+                match self.forum_request(request, output).await {
+                    Some(response) => response,
+                    None => return,
+                }
+            }
+            Request::OpenLink(link) => self.open_link(link, false, output).await,
+            Request::JoinLink(link) => self.open_link(link, true, output).await,
+            Request::Presence(user, watch) => {
+                let now = napas_discord::local::unix_millis() / 1000;
+                let result = (|| {
+                    if let Some(watch) = watch {
+                        self.store.set_presence_watched(&user, watch)?;
+                    }
+                    let watched = self.store.presence_watched(&user.service)?.contains(&user);
+                    Ok::<_, napas_core::storage::StorageError>((watched, self.store.presence_log(&user, now - 86_400, now)?))
+                })();
+                match result {
+                    Ok((watched, spans)) => Response::Presence(user, watched, spans),
+                    Err(error) => Response::Status(format!("Журнал онлайна: {error}")),
+                }
+            }
+            Request::MarkRead(channel) => match rpc(self.client.mark_as_read(&channel)).await {
+                Ok(()) => {
+                    let mut read = self.read_state(&channel);
+                    read.unread_count = Some(0);
+                    read.mention_count = 0;
+                    match self.record_read(read.clone()) {
+                        Ok(()) => Response::Read(read),
+                        Err(error) => Response::Status(format!("Прочитано. Ошибка кэша: {error}")),
+                    }
+                }
+                Err(error) => action_error("отметить прочитанным", error.as_ref()),
+            },
+            Request::ClearMentions(channel) => {
+                match rpc(self.client.clear_mentions(&channel)).await {
+                    Ok(()) => {
+                        let mut read = self.read_state(&channel);
+                        read.mention_count = 0;
+                        match self.record_read(read.clone()) {
+                            Ok(()) => Response::Read(read),
+                            Err(error) => Response::Status(format!(
+                                "Упоминания прочитаны. Ошибка кэша: {error}"
+                            )),
+                        }
+                    }
+                    Err(error) => action_error("прочитать упоминания", error.as_ref()),
+                }
+            }
+            Request::MuteChat(channel, until) => {
+                let result = rpc(self.client.set_muted(&channel, until)).await;
+                match result {
+                    Ok(until) => {
+                        if let Err(error) = self.apply_dialog_changes(
+                            vec![(channel, DialogChange::MuteUntil(until))],
+                            Some(output),
+                        ) {
+                            Response::Status(format!("Настройки изменены. Ошибка кэша: {error}"))
+                        } else {
+                            Response::Status(
+                                if until != 0 {
+                                    "Уведомления выключены"
+                                } else {
+                                    "Уведомления включены"
+                                }
+                                .into(),
+                            )
+                        }
+                    }
+                    Err(error) => action_error("изменить уведомления", error.as_ref()),
+                }
+            }
+            Request::ArchiveChat(channel, archived) => {
+                let result = rpc(self.client.set_archived(&channel, archived)).await;
+                match result {
+                    Ok(folder) => {
+                        if let Err(error) = self.apply_dialog_changes(
+                            vec![(channel, DialogChange::Folder(folder))],
+                            Some(output),
+                        ) {
+                            Response::Status(format!("Чат перемещён. Ошибка кэша: {error}"))
+                        } else {
+                            Response::Status(
+                                if archived {
+                                    "Чат перемещён в архив"
+                                } else {
+                                    "Чат возвращён из архива"
+                                }
+                                .into(),
+                            )
+                        }
+                    }
+                    Err(error) => action_error("переместить чат", error.as_ref()),
+                }
+            }
+            Request::Search(revision, query, channel) => Response::Search(
+                revision,
+                self.search(&query, channel.as_ref(), output).await,
+            ),
+            Request::MessageEdits(revision, id) => {
+                Response::MessageEdits(revision, self.store.message_edits(&id).map_err(Into::into))
+            }
+            Request::Quiet(row, None) => {
+                let result = self.send(&row, output, true).await.map(Some);
+                Response::Saved(row.message.id, row.message.channel, result)
+            }
+            Request::Send(row) => {
+                let result = self.send(&row, output, false).await.map(Some);
+                Response::Saved(row.message.id, row.message.channel, result)
+            }
+            Request::Edit(id, channel, text) => {
+                let result = self.edit(&channel, &id, &text, output).await.map(Some);
+                Response::Saved(id, channel, result)
+            }
+            Request::Delete(id, channel) => {
+                let result = self.delete(&channel, &id).await.map(|()| None);
+                if result.is_ok() {
+                    if let Some(deleted) = &mut self.deleted_during_history {
+                        deleted.insert(id.clone());
+                    }
+                    self.update_dialog_preview(&channel, Some(output));
+                }
+                Response::Saved(id, channel, result)
+            }
+            Request::Forward {
+                from_channel,
+                messages,
+                to_channel,
+            } => {
+                self.forward(&from_channel, &messages, &to_channel, output)
+                    .await
+            }
+            Request::ToggleReaction {
+                channel,
+                message,
+                emoji,
+                add,
+            } => {
+                let result = self
+                    .toggle_reaction(&channel, &message, &emoji, add, output)
+                    .await;
+                Response::ReactionToggled(channel, message, result)
+            }
+            Request::EditText(id, channel) => {
+                let result = rpc(self.client.message(&channel, &id))
+                    .await
+                    .map(|message| message.text);
+                Response::EditText(id, channel, result)
+            }
+            Request::Moderate(chat, member, action) => {
+                let done = self.client.moderate(&chat, &member, action);
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(
+                        &output,
+                        match rpc(done).await {
+                            Ok(()) => Response::Status(action.done().into()),
+                            Err(error) => action_error("изменить права участника", error.as_ref()),
+                        },
+                    );
+                    None
+                });
+                return;
+            }
+            Request::SearchGlobal(revision, query) => {
+                let found = self.client.search_global(&query);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let found = rpc(found).await.map_err(|error| error.to_string());
+                    publish(&output, Response::GlobalSearch(revision, found));
+                    None
+                });
+                return;
+            }
+            Request::InlineQuery(revision, channel, bot, query) => {
+                let job = self.client.inline_query(&channel, bot, query);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let result = rpc(job).await.map_err(|e| e.to_string()).map(|results| {
+                        let thumbs = results
+                            .items
+                            .iter()
+                            .map(|item| {
+                                item.thumb.as_deref().and_then(|b| crate::telegram_media::image_buffer(b, 320))
+                            })
+                            .collect();
+                        (results, thumbs)
+                    });
+                    publish(&output, Response::InlineResults(revision, result));
+                    None
+                });
+                return;
+            }
+            Request::SendInline(channel, query_id, id) => {
+                let job = self.client.send_inline(&channel, query_id, id);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let result = rpc(job).await.map_err(|e| e.to_string());
+                    publish(&output, Response::InlineSent(channel, result));
+                    None
+                });
+                return;
+            }
+            Request::BotButton(channel, id, data) => {
+                let press = self.client.bot_callback(&channel, &id, data);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let status = match rpc(press).await {
+                        Ok(answer) => answer.unwrap_or_default(),
+                        Err(error) => format!("Бот не ответил: {error}"),
+                    };
+                    if !status.is_empty() {
+                        publish(&output, Response::Status(status));
+                    }
+                    None
+                });
+                return;
+            }
+            Request::OwnProfile(edit) => {
+                let output = output.clone();
+                let send = move |result: Result<Option<napas_telegram::OwnProfile>, String>| {
+                    publish(&output, Response::OwnProfile(result));
+                };
+                match edit {
+                    crate::chat_worker::OwnProfileEdit::Load => {
+                        let job = self.client.own_profile();
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(Some).map_err(|e| e.to_string()));
+                            None
+                        });
+                    }
+                    crate::chat_worker::OwnProfileEdit::Save(profile, old) => {
+                        let job = self.client.update_own_profile(profile, old);
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(|()| None).map_err(|e| e.to_string()));
+                            None
+                        });
+                    }
+                    crate::chat_worker::OwnProfileEdit::Photo(path) => {
+                        let job = self.client.set_own_photo(path);
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(|()| None).map_err(|e| e.to_string()));
+                            None
+                        });
+                    }
+                }
+                return;
+            }
+            Request::Profile(channel) => {
+                let photos = self.client.profile_photos(&channel, 10);
+                let slots = photo_slots.clone();
+                let photo_output = output.clone();
+                let photo_channel = channel.clone();
+                previews.spawn(async move {
+                    let bytes = rpc(photos).await.unwrap_or_default();
+                    let mut images = Vec::new();
+                    for bytes in bytes {
+                        let Ok(slot) = slots.clone().acquire_owned().await else { break };
+                        if let Some((Some(image), _)) = decode_image(slot, bytes, 640).await {
+                            images.push(image);
+                        }
+                    }
+                    publish(&photo_output, Response::ProfilePhotos(photo_channel, images));
+                    None
+                });
+                let card = self.client.profile(&channel);
+                let output = output.clone();
+                previews.spawn(async move {
+                    let card = rpc(card)
+                        .await
+                        .map(Box::new)
+                        .map_err(|error| error.to_string());
+                    publish(&output, Response::Profile(channel, card));
+                    None
+                });
+                return;
+            }
+            Request::StickerPacks(rev) => {
+                let sets = self.client.sticker_packs();
+                let output = output.clone();
+                self.picker_tasks.push(previews.spawn(async move {
+                    publish(&output, Response::StickerPacks(rev, rpc(sets).await));
+                    None
+                }));
+                return;
+            }
+            Request::SavedGifs(rev) => {
+                let gifs = self.client.saved_gifs();
+                let output = output.clone();
+                self.picker_tasks.push(previews.spawn(async move {
+                    publish(&output, Response::PackStickers(rev, rpc(gifs).await));
+                    None
+                }));
+                return;
+            }
+            Request::PackStickers(rev, name) => {
+                let pack = self.client.pack_stickers(name);
+                let output = output.clone();
+                self.picker_tasks.push(previews.spawn(async move {
+                    publish(&output, Response::PackStickers(rev, rpc(pack).await));
+                    None
+                }));
+                return;
+            }
+            request @ (Request::PostPreview(_, _, _, Some(_), _) | Request::PackPreview(..)) => {
+                let gif = matches!(&request, Request::PackPreview(_,item) if item.is_gif());
+                let (generation, document_id, message, remote) = match request {
+                    Request::PostPreview(rev, channel, id, Some(doc), _) => {
+                        let remote = self.client.sticker_bytes(channel, id.clone(), doc);
+                        (rev, doc, Some(id), Box::pin(remote) as StickerDownload)
+                    }
+                    Request::PackPreview(rev, sticker) => (
+                        rev,
+                        sticker.id(),
+                        None,
+                        Box::pin(self.client.pack_preview(sticker)) as _,
+                    ),
+                    _ => unreachable!(),
+                };
+                let key = (u128::from(u64::from_be_bytes(if gif {
+                    *b"tggifpic"
+                } else {
+                    *b"tgstickr"
+                })) << 64)
+                    | u128::from(document_id as u64);
+                let cached = self.store.media().get(key).ok().flatten();
+                let slots = if message.is_some() {
+                    self.chat_slots.clone()
+                } else {
+                    photo_slots.clone()
+                };
+                let output = output.clone();
+                let handle = previews.spawn(async move {
+                    let load = load_cached_image(
+                        cached,
+                        remote,
+                        slots,
+                        napas_telegram::MAX_STICKER_BYTES,
+                        if gif {
+                            |bytes| crate::telegram_media::image_buffer(bytes, 160)
+                        } else if message.is_none() {
+                            crate::telegram_media::sticker_thumbnail
+                        } else {
+                            crate::telegram_media::sticker_buffer
+                        },
+                    );
+                    let (preview, write) = match tokio::time::timeout(RPC_TIMEOUT, load).await {
+                        Ok(Ok((image, bytes))) => (Some(image), bytes.map(|bytes| (key, bytes))),
+                        _ => (None, None),
+                    };
+                    let reply = match message {
+                        Some(id) => Response::PostPreview(
+                            generation,
+                            id,
+                            None,
+                            preview.map(|image| DecodedPostPreview {
+                                image: Some(image),
+                                link: None,
+                            }),
+                        ),
+                        None => Response::PackPreview(generation, document_id, preview),
+                    };
+                    publish(&output, reply);
+                    write
+                });
+                if picker_revision.is_some() {
+                    self.picker_tasks.push(handle);
+                }
+                return;
+            }
+            Request::Translate(rev, channel, id) => {
+                let task = self.client.translate_message(channel, id);
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(&output, Response::Translation(rev, rpc(task).await));
+                    None
+                });
+                return;
+            }
+            Request::ReplyOriginal(rev, channel, source, id) => {
+                if let Some(original) = cached_original(&self.store, &channel, &id) {
+                    Response::ReplyOriginal(rev, id, Some(original))
+                } else {
+                    let original = self.client.reply_original(channel, source, id.clone());
+                    let slots = photo_slots.clone();
+                    let output = output.clone();
+                    previews.spawn(async move {
+                        let result = tokio::time::timeout(HISTORY_TIMEOUT, async {
+                            let _slot = slots.acquire_owned().await.ok()?;
+                            original.await.ok().flatten()
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        let message = result.map(|item| {
+                            if let Some(author) = item.author {
+                                publish(&output, Response::Users(vec![author]));
+                            }
+                            item.chat.message
+                        });
+                        publish(&output, Response::ReplyOriginal(rev, id, message));
+                        None
+                    });
+                    return;
+                }
+            }
+            Request::PostPreview(generation, channel, id, None, revealed) => {
+                let slots = self.chat_slots.clone();
+                let output = output.clone();
+                let preview = self.client.post_preview(channel, id.clone(), revealed);
+                previews.spawn(async move {
+                    let result = tokio::time::timeout(RPC_TIMEOUT, async {
+                        let slot = slots.acquire_owned().await.ok()?;
+                        let preview = preview.await.ok().flatten()?;
+                        let image = match preview.image {
+                            Some(bytes) => decode_image(slot, bytes, 640).await?.0,
+                            None => None,
+                        };
+                        Some(DecodedPostPreview {
+                            image,
+                            link: preview.link,
+                        })
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    publish(
+                        &output,
+                        Response::PostPreview(generation, id, revealed, result),
+                    );
+                    None
+                });
+                return;
+            }
+            Request::DialogPhoto(generation, channel) => {
+                let slots = photo_slots.clone();
+                let output = output.clone();
+                let photo_id = self
+                    .dialog_states
+                    .get(&channel)
+                    .and_then(|state| state.photo_id);
+                let key = photo_id
+                    .filter(|id| *id != 0)
+                    .map(|id| (0x7467_6176_6174_6172_u128 << 64) | u128::from(id as u64));
+                let cached = key.and_then(|key| self.store.media().get(key).ok().flatten());
+                let photo = self.client.dialog_photo_by_id(channel.clone(), photo_id);
+                previews.spawn(async move {
+                    let result = async {
+                        let slot = slots.clone().acquire_owned().await.ok()?;
+                        if let Some(file) = cached {
+                            let cached = tokio::task::spawn_blocking(move || {
+                                let mut bytes = Vec::new();
+                                file.take(128 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+                                if bytes.len() > 128 * 1024 {
+                                    return None;
+                                }
+                                crate::telegram_media::image_buffer(&bytes, 256)
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                            if let Some(image) = cached {
+                                return Some((image, None));
+                            }
+                        }
+                        let bytes = tokio::time::timeout(PHOTO_TIMEOUT, photo)
+                            .await
+                            .ok()?
+                            .ok()??;
+                        let (image, bytes) = decode_image(slot, bytes, 256).await?;
+                        Some((image?, key.map(|key| (key, bytes))))
+                    }
+                    .await;
+                    let (image, write) =
+                        result.map_or((None, None), |(image, write)| (Some(image), write));
+                    publish(&output, Response::DialogPhoto(generation, channel, image));
+                    write
+                });
+                return;
+            }
+            _ => return,
+        };
+        publish(output, response);
+    }
+
+    pub(super) fn check_message_action(&self, channel: &EntityId, id: &EntityId) -> ChatResult<()> {
+        if self
+            .store
+            .chat_message(id)?
+            .is_some_and(|row| &row.message.channel != channel || row.deleted_at_ms.is_some())
+        {
+            return Err("Сообщение удалено или недоступно".into());
+        }
+        Ok(())
+    }
+
+    pub(super) async fn toggle_reaction(
+        &mut self,
+        channel: &EntityId,
+        id: &EntityId,
+        emoji: &str,
+        add: bool,
+        output: &ToUISender<Response>,
+    ) -> ChatResult<Vec<MessageReaction>> {
+        self.check_message_action(channel, id)?;
+        let reactions = rpc(self.client.toggle_reaction(channel, id, emoji, add)).await?;
+        if let Err(error) = self.apply_reactions(channel, id, reactions.clone(), false, None) {
+            publish(
+                output,
+                Response::Status(format!("Реакция отправлена. Ошибка кэша: {error}")),
+            );
+        }
+        Ok(reactions)
+    }
+
+    pub(super) fn apply_reactions(
+        &mut self,
+        channel: &EntityId,
+        id: &EntityId,
+        mut reactions: Vec<MessageReaction>,
+        mut partial: bool,
+        output: Option<&ToUISender<Response>>,
+    ) -> ChatResult<()> {
+        let row = self.store.chat_message(id)?;
+        // A forum's update names the forum; the message is filed under its topic.
+        let channel = match &row {
+            Some(row) if same_dialog(channel, &row.message.channel) => row.message.channel.clone(),
+            Some(_) => return Ok(()),
+            None => channel.clone(),
+        };
+        let channel = &channel;
+        if let Some(row) = row {
+            if row.deleted_at_ms.is_some() {
+                return Ok(());
+            }
+            if partial {
+                MessageReaction::preserve_chosen(&mut reactions, &row.reactions);
+                partial = false;
+            }
+            if row.reactions != reactions {
+                self.store.update_message_reactions(id, &reactions)?;
+                if let Some(output) = output {
+                    publish(
+                        output,
+                        Response::ReactionsChanged(channel.clone(), id.clone(), reactions.clone()),
+                    );
+                }
+            }
+        }
+        if self.channel.as_ref() == Some(channel)
+            && let Some(updates) = &mut self.reactions_during_history
+        {
+            if partial && let Some((previous, previous_partial)) = updates.get(id) {
+                MessageReaction::preserve_chosen(&mut reactions, previous);
+                partial = *previous_partial;
+            }
+            updates.insert(id.clone(), (reactions, partial));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn forward(
+        &mut self,
+        from: &EntityId,
+        messages: &[EntityId],
+        to: &EntityId,
+        output: &ToUISender<Response>,
+    ) -> Response {
+        let result = async {
+            for id in messages {
+                self.check_message_action(from, id)?;
+            }
+            rpc(self.client.forward_messages(from, messages, to)).await
+        }
+        .await;
+        let forwarded = match result {
+            Ok(messages) => messages,
+            Err(error) => return action_error("переслать сообщение", error.as_ref()),
+        };
+        let rows: Vec<_> = forwarded
+            .iter()
+            .map(|message| message.chat.clone())
+            .collect();
+        if let Err(error) = self.cache_messages(forwarded, Some(output)) {
+            return Response::Status(format!("Переслано. Не удалось обновить кэш: {error}"));
+        }
+        self.update_dialog_preview(to, Some(output));
+        for row in rows {
+            publish(
+                output,
+                Response::Saved(row.message.id.clone(), to.clone(), Ok(Some(row))),
+            );
+        }
+        Response::Status("Переслано".into())
+    }
+
+    pub(super) async fn search(
+        &mut self,
+        query: &str,
+        channel: Option<&EntityId>,
+        output: &ToUISender<Response>,
+    ) -> ChatResult<Vec<MessageHit>> {
+        let result = match channel {
+            Some(id) => rpc(self.client.search_chat(id, query, PAGE)).await,
+            None => rpc(self.client.search(query, PAGE)).await,
+        };
+        match result {
+            Ok(mut messages) => {
+                messages.retain(|hit| self.has_channel(&hit.chat.message.channel));
+                let mut hits = self
+                    .store
+                    .search_messages(query, PAGE as u32, true, channel)?;
+                hits.retain(|hit| self.has_channel(&hit.channel));
+                let deleted: HashSet<_> = hits.iter().map(|hit| hit.id.clone()).collect();
+                hits.extend(
+                    messages
+                        .iter()
+                        .filter(|hit| !deleted.contains(&hit.chat.message.id))
+                        .map(|hit| MessageHit {
+                            id: hit.chat.message.id.clone(),
+                            channel: hit.chat.message.channel.clone(),
+                            sent_at_unix_ms: hit.chat.message.sent_at_unix_ms,
+                            snippet: hit.text.chars().take(160).collect(),
+                        }),
+                );
+                self.cache_messages(messages.into_iter().rev(), Some(output))?;
+                Ok(hits)
+            }
+            Err(error) => {
+                let mut hits = self
+                    .store
+                    .search_messages(query, PAGE as u32, false, channel)?;
+                hits.retain(|hit| self.has_channel(&hit.channel));
+                if hits.is_empty() {
+                    return Err(error);
+                }
+                Ok(hits)
+            }
+        }
+    }
+
+    pub(super) async fn send(
+        &mut self,
+        row: &ChatMessage,
+        output: &ToUISender<Response>,
+        silent: bool,
+    ) -> ChatResult<ChatMessage> {
+        let mut saved = rpc(self.client.send_text(
+            &row.message.channel,
+            &row.message.body,
+            row.reply_to.as_ref(),
+            silent,
+        ))
+        .await?;
+        saved.reply_preview.clone_from(&row.reply_preview);
+        self.cache_after_mutation(&saved, output);
+        Ok(saved)
+    }
+
+    pub(super) async fn edit(
+        &mut self,
+        channel: &EntityId,
+        id: &EntityId,
+        text: &str,
+        output: &ToUISender<Response>,
+    ) -> ChatResult<ChatMessage> {
+        let mut row = self.store.chat_message(id)?.ok_or("Сообщение недоступно")?;
+        rpc(self.client.edit_message(channel, id, text)).await?;
+        let body = napas_telegram::entities_to_markdown(text, &[]);
+        row.has_edits |= row.message.body != body;
+        row.message.body = body;
+        row.edited_at_ms =
+            match tokio::time::timeout(Duration::from_secs(2), self.client.message(channel, id))
+                .await
+            {
+                Ok(Ok(updated)) if updated.text == text => updated.chat.edited_at_ms,
+                _ => Some(napas_discord::local::unix_millis() / 1000 * 1000),
+            };
+        self.cache_after_mutation(&row, output);
+        Ok(row)
+    }
+
+    pub(super) async fn delete(&self, channel: &EntityId, id: &EntityId) -> ChatResult<()> {
+        let already_deleted = self
+            .store
+            .chat_message(id)?
+            .is_some_and(|row| &row.message.channel == channel && row.deleted_at_ms.is_some());
+        if !already_deleted {
+            rpc(self.client.delete_message(channel, id)).await?;
+        }
+        self.store.remove_message(id)?;
+        Ok(())
+    }
+
+    pub(super) fn cache_after_mutation(
+        &mut self,
+        row: &ChatMessage,
+        output: &ToUISender<Response>,
+    ) {
+        if let Err(error) = self.store.save_chat_message(row) {
+            publish(
+                output,
+                Response::Status(format!(
+                    "Изменение отправлено. Ошибка кэша Telegram: {error}"
+                )),
+            );
+        } else {
+            self.update_dialog_preview(&row.message.channel, Some(output));
+        }
+    }
+
+    pub(super) fn update_dialog_preview(
+        &mut self,
+        channel: &EntityId,
+        output: Option<&ToUISender<Response>>,
+    ) {
+        // An unlisted topic's message still updates its forum's preview.
+        let listed = self.has_channel(channel)
+            || napas_telegram::split_topic(channel)
+                .is_some_and(|(forum, _)| self.has_channel(&forum));
+        if !listed {
+            return;
+        }
+        let Ok(messages) = self.store.recent_messages(channel, 1) else {
+            return;
+        };
+        let next = messages.into_iter().next();
+        self.remember_topic(channel, Some(next.as_ref()), None);
+        let recent = &mut self.snapshot.recent_messages;
+        if recent.iter().find(|message| &message.channel == channel) == next.as_ref() {
+            return;
+        }
+        self.previews_during_refresh.insert(channel.clone());
+        recent.retain(|message| &message.channel != channel);
+        recent.extend(next.clone());
+        if let Some(output) = output {
+            publish(output, Response::DialogPreview(channel.clone(), next));
+        }
+    }
+
+    pub(super) fn has_channel(&self, channel: &EntityId) -> bool {
+        self.snapshot
+            .channels
+            .iter()
+            .any(|entry| &entry.id == channel)
+    }
+
+    /// Presence tracker: every status Telegram pushes (it pushes them for the accounts this
+    /// one talks to) lands in presence_log as online intervals.
+    pub(super) fn record_presence(&self, user: &EntityId, presence: UserPresence) {
+        let now = napas_discord::local::unix_millis() / 1000;
+        let result = match presence {
+            UserPresence::OnlineUntil(_) => self.store.presence_online(user, now),
+            UserPresence::OfflineSince(at) => self.store.presence_offline(user, i64::from(at).min(now)).map(drop),
+            // Hidden last seen: only "went offline" is known, and only now.
+            _ if self.presence.get(user).is_some_and(|old| matches!(old, UserPresence::OnlineUntil(_))) => {
+                self.store.presence_offline(user, now).map(drop)
+            }
+            _ => Ok(()),
+        };
+        if let Err(error) = result {
+            eprintln!("presence log: {error}");
+        }
+    }
+
+    /// Polls the watched accounts' statuses: Telegram pushes them only for some contacts.
+    pub(super) async fn poll_presence(&mut self) {
+        let Ok(watched) = self.store.presence_watched(&ServiceId("telegram".into())) else { return };
+        if watched.is_empty() {
+            return;
+        }
+        let poll = self.client.presences(watched);
+        if let Ok(Ok(statuses)) = tokio::time::timeout(Duration::from_secs(10), poll).await {
+            for (user, presence) in statuses {
+                self.record_presence(&user, presence);
+                self.presence.insert(user, presence);
+            }
+        }
+    }
+
+    pub(super) fn read_state(&self, channel: &EntityId) -> ReadState {
+        self.snapshot
+            .read_states
+            .iter()
+            .find(|entry| &entry.channel == channel)
+            .cloned()
+            .unwrap_or_else(|| ReadState {
+                channel: channel.clone(),
+                last_read_message: None,
+                unread_count: None,
+                mention_count: 0,
+            })
+    }
+
+    pub(super) fn record_read(&mut self, read: ReadState) -> ChatResult<()> {
+        self.store.upsert_read_state(&read)?;
+        self.remember_topic(&read.channel.clone(), None, Some(&read));
+        self.reads_during_refresh.insert(read.channel.clone());
+        if let Some(entry) = self
+            .snapshot
+            .read_states
+            .iter_mut()
+            .find(|entry| entry.channel == read.channel)
+        {
+            *entry = read;
+        } else {
+            self.snapshot.read_states.push(read);
+        }
+        Ok(())
+    }
+
+    pub(super) fn cache_history(
+        &mut self,
+        messages: impl IntoIterator<Item = TelegramMessage>,
+        output: Option<&ToUISender<Response>>,
+    ) -> ChatResult<()> {
+        let updates = self.reactions_during_history.take().unwrap_or_default();
+        let messages = messages.into_iter().map(|mut message| {
+            if let Some((reactions, partial)) = updates.get(&message.chat.message.id) {
+                let mut latest = reactions.clone();
+                if *partial {
+                    MessageReaction::preserve_chosen(&mut latest, &message.chat.reactions);
+                }
+                message.chat.reactions = latest;
+                message.reactions_partial &= *partial;
+            }
+            message
+        });
+        self.cache_messages(messages, output)
+    }
+
+    pub(super) fn cache_messages(
+        &mut self,
+        messages: impl IntoIterator<Item = TelegramMessage>,
+        output: Option<&ToUISender<Response>>,
+    ) -> ChatResult<()> {
+        let mut users = Vec::new();
+        self.store
+            .cache_remote_chat_messages(messages.into_iter().map(|message| {
+                users.extend(message.author);
+                (message.chat, message.reactions_partial)
+            }))?;
+        users.retain(|user| upsert_user(&mut self.snapshot, user));
+        if !users.is_empty() {
+            self.store
+                .replace_client_state(&service(), &self.snapshot)?;
+            if let Some(output) = output {
+                publish(output, Response::Users(users));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_event(
+        &mut self,
+        event: TelegramEvent,
+        output: Option<&ToUISender<Response>>,
+    ) -> ChatResult<()> {
+        let new_message = matches!(&event, TelegramEvent::NewMessage(_));
+        match event {
+            TelegramEvent::NewMessage(mut message) | TelegramEvent::MessageEdited(mut message) => {
+                if message.thread.is_some() {
+                    let mut routed = (*message).clone();
+                    self.route_comment(&mut routed.chat, routed.thread);
+                    message = Arc::new(routed);
+                }
+                let row = &message.chat;
+                let id = &row.message.id;
+                let channel = &row.message.channel;
+                let existing = self.store.chat_message(id)?;
+                if new_message && let Some(output) = output {
+                    publish(
+                        output,
+                        Response::Typing(channel.clone(), row.message.author.clone(), false),
+                    );
+                }
+                self.cache_messages([(*message).clone()], output)?;
+                self.update_dialog_preview(channel, output);
+                let mut saved = self.store.chat_message(id)?.unwrap_or_else(|| row.clone());
+                if saved.reply_preview.is_none() {
+                    saved.reply_preview.clone_from(&row.reply_preview);
+                }
+                if let Some(output) = output
+                    && existing.as_ref().is_none_or(|existing| {
+                        existing.message != saved.message
+                            || existing.reply_to != saved.reply_to
+                            || existing.edited_at_ms != saved.edited_at_ms
+                            || existing.reactions != saved.reactions
+                            || existing.extras != saved.extras
+                    })
+                {
+                    publish(
+                        output,
+                        Response::Saved(id.clone(), channel.clone(), Ok(Some(saved.clone()))),
+                    );
+                }
+                if existing.is_none()
+                    && row.edited_at_ms.is_none()
+                    && row.message.author != self.client.account().id
+                    && self.channel.as_ref() != Some(channel)
+                {
+                    // A topic's message also counts for its forum in the chat list.
+                    let forum = napas_telegram::split_topic(channel).map(|(forum, _)| forum);
+                    for unread in std::iter::once(channel).chain(forum.as_ref()) {
+                        if !self.has_channel(unread) {
+                            continue;
+                        }
+                        let mut read = self.read_state(unread);
+                        read.unread_count = Some(read.unread_count.unwrap_or(0).saturating_add(1));
+                        self.record_read(read.clone())?;
+                        if let Some(output) = output {
+                            publish(output, Response::Read(read));
+                        }
+                    }
+                    if let Some(output) = output {
+                        publish(output, Response::Incoming(saved));
+                    }
+                }
+            }
+            TelegramEvent::MessageDeleted { channel, messages } => {
+                for id in messages {
+                    let Some(row) = self.store.chat_message(&id)? else {
+                        if let Some(deleted) = &mut self.deleted_during_history {
+                            deleted.insert(id);
+                        }
+                        continue;
+                    };
+                    if channel
+                        .as_ref()
+                        .is_some_and(|channel| !same_dialog(channel, &row.message.channel))
+                    {
+                        continue;
+                    }
+                    if row.deleted_at_ms.is_some() {
+                        continue;
+                    }
+                    self.store
+                        .mark_message_deleted(&id, napas_discord::local::unix_millis())?;
+                    self.update_dialog_preview(&row.message.channel, output);
+                    if let Some(output) = output
+                        && let Some(saved) = self.store.chat_message(&id)?
+                    {
+                        publish(
+                            output,
+                            Response::Saved(id, row.message.channel, Ok(Some(saved))),
+                        );
+                    }
+                }
+            }
+            TelegramEvent::ReactionsChanged {
+                channel,
+                message,
+                reactions,
+                partial,
+            } => {
+                self.apply_reactions(&channel, &message, reactions, partial, output)?;
+            }
+            TelegramEvent::DialogStateChanged(changes) => {
+                self.apply_dialog_changes(changes, output)?
+            }
+            TelegramEvent::Typing {
+                channel,
+                user,
+                active,
+            } => {
+                if let Some(output) = output {
+                    publish(output, Response::Typing(channel, user, active));
+                }
+            }
+            TelegramEvent::UserStatus(user, presence) => {
+                self.record_presence(&user, presence);
+                self.presence.insert(user.clone(), presence);
+                if self.dialog_updates_during_refresh.is_some() {
+                    self.presence_during_refresh.insert(user.clone(), presence);
+                }
+                if self.channel.as_ref() == Some(&user)
+                    && let Some(output) = output
+                {
+                    publish(output, Response::TelegramPresence(user, presence));
+                }
+            }
+            TelegramEvent::Draft(draft) => {
+                if self.remote_draft(draft)?
+                    && let Some(output) = output
+                {
+                    publish(output, self.drafts_response());
+                }
+            }
+            TelegramEvent::UpdateStreamFailed(_)
+            | TelegramEvent::DialogsChanged
+            | TelegramEvent::PinnedChanged(_) => {}
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn upsert_user(snapshot: &mut StateSnapshot, user: &UnifiedUser) -> bool {
+    if let Some(existing) = snapshot.users.iter_mut().find(|entry| entry.id == user.id) {
+        if existing == user {
+            return false;
+        }
+        *existing = user.clone();
+    } else {
+        snapshot.users.push(user.clone());
+    }
+    true
+}

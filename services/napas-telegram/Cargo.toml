@@ -1,0 +1,23 @@
+[package]
+name = "napas-telegram"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dotenvy = "0.15"
+grammers-client = { version = "0.12", default-features = false, features = ["fs", "parse_invite_link"] }
+grammers-mtsender = { version = "0.12", features = ["proxy"] }
+grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+napas-core.workspace = true
+serde.workspace = true
+sonic-rs.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+url = "2.5"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "time", "net", "io-util"] }

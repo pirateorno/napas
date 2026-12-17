@@ -1,12 +1,12 @@
-# AGENTS.md — Руководство по проекту Prism
+# AGENTS.md — Руководство по проекту Napas Client
 
-Этот файл описывает устройство репозитория **Prism**, ключевые архитектурные правила, команды сборки и проверки, а также работу с директорией `sources/`, где лежат эталонные исходники других клиентов.
+Этот файл описывает устройство репозитория **Napas**, ключевые архитектурные правила, команды сборки и проверки, а также работу с директорией `sources/`, где лежат эталонные исходники других клиентов.
 
 ---
 
-## 1. Что такое Prism
+## 1. Что такое Napas Client
 
-**Prism** — нативный кроссплатформенный клиент на Rust (UI на **Makepad**), объединяющий несколько сервисов в одном приложении.
+**Napas Client** (раньше Prism) — нативный кроссплатформенный клиент на Rust (UI на **Makepad**), объединяющий несколько сервисов в одном приложении.
 На текущем этапе реализованы база ядра, локальное хранилище и два мессенджера:
 - **Telegram** (личный клиент на базе `grammers` 0.12: вход с 2FA, диалоги, папки/фильтры, фото/документы/Lightbox, ответы, правка/удаление, анти-удаление, реакции, закреплённые сообщения, статусы прочтения и набора, Избранное/Архив).
 - **Discord** (клиент личного аккаунта: локальная модель `READY`, REST/Gateway транспорт на `wreq` + `sonic-rs`, нативный экран входа, `mock_discord`, Keyring; доработка дерева каналов, прав, медиа и голоса идёт по `DISCORD_CHECKLIST.md`).
@@ -18,7 +18,7 @@
 ## 2. Структура репозитория
 
 ```text
-prism/
+napas/
 ├── Cargo.toml                  # Workspace (edition 2024, rust-version 1.98, resolver 3)
 ├── Cargo.lock
 ├── README.md                   # Документация по архитектуре, TLS и запуску
@@ -27,47 +27,48 @@ prism/
 ├── TELEGRAM_METHODS.txt        # Сводка методов grammers 0.12 / Telegram API layer 233
 ├── .env.example                # Шаблон переменных окружения (loopback Discord, TG API ID/HASH)
 ├── crates/
-│   ├── prism-core/             # Общие модели, ServiceAdapter, EventBus, StorageEngine, Markdown
-│   └── prism-ui/               # Нативный UI на Makepad (окна, шейдеры, чаты, вход, воркеры)
+│   ├── napas-core/             # Общие модели, ServiceAdapter, EventBus, StorageEngine, Markdown
+│   └── napas-client/               # Нативный UI на Makepad (окна, шейдеры, чаты, вход, воркеры)
 ├── services/
-│   ├── prism-discord/          # Адаптер Discord: REST, Gateway, auth/login, payload, keyring
-│   ├── prism-spotify/          # Spotify Web API (PKCE-вход, трек, обложка, управление) + тексты LRCLIB на wreq
-│   └── prism-telegram/         # Адаптер Telegram на grammers 0.12
+│   ├── napas-discord/          # Адаптер Discord: REST, Gateway, auth/login, payload, keyring
+│   ├── napas-spotify/          # Spotify Web API (PKCE-вход, трек, обложка, управление) + тексты LRCLIB на wreq
+│   └── napas-telegram/         # Адаптер Telegram на grammers 0.12
 ├── scripts/
 │   └── check-tls-deps.ps1      # Проверка Cargo.lock: только BoringSSL (btls-sys), без openssl-sys
-└── sources/                    # Справочные исходники других клиентов (НЕ часть сборки Prism!)
+└── sources/                    # Справочные исходники других клиентов (НЕ часть сборки Napas!)
     ├── icons/                  # Lucide и Simple Icons, локальные SVG для интерфейса
     ├── Serein-main/            # Rust-клиент Discord (egui/wgpu)
     ├── td-master/              # TDLib (C++ библиотека Telegram + TL-схемы)
     └── tdesktop-dev/           # Telegram Desktop (C++ / Qt)
 ```
 
-### Основные крейты Prism
+### Основные крейты Napas
 
-1. **`crates/prism-core`** (`src/lib.rs`)
+1. **`crates/napas-core`** (`src/lib.rs`)
    - `model.rs` — унифицированные модели с идентификаторами сервиса (`ServiceId`, `EntityId`, `UnifiedUser`, `UnifiedGuild`, `UnifiedChannel`, `ChannelKind`, `GuildFolder`, `UnifiedMessage`, `StateSnapshot`, `ReadState`, `PresenceStatus`, `RelationshipKind`, `UnifiedAudioTrack`, реакции и др.).
    - `adapter.rs` — объектобезопасный асинхронный трейт `ServiceAdapter` (`connect`, `disconnect`, `synchronize`, `execute(ServiceAction)`) и `ToolDescriptor` (задел под подтверждаемые действия через MCP).
    - `events.rs` — `EventBus` на ограниченном `tokio::sync::broadcast` (`PrismEvent`, `ConnectionState`).
    - `extensions.rs` — трейты-заглушки для будущих модулей без затягивания их зависимостей в ядро: `AudioEngine`, `McpRegistry`, `SyncEngine`, `PluginHost`.
    - `markdown.rs` — общий разбор Markdown (`pulldown-cmark`).
    - `vault.rs` — сейф мастер-пароля: Argon2id → KEK → случайный DEK в `vault.bin` профиля (XChaCha20-Poly1305, заголовок — AAD, стоимость Argon2 из файла ограничена). После `Key::activate()` подключи DEK шифруют профиль: `vault::seal`/`unseal` для `state.rkyv`, `MediaCache` и `telegram.session` (старые открытые файлы читаются как есть), ключ SQLite — в `storage::connect`. `vault/tpm.rs` (Windows) — вход по PIN: DEK дополнительно обёрнут RSA-ключом в TPM (`vault.tpm`); тест с настоящим TPM помечен `#[ignore]`, т.к. тратит попытку счётчика блокировки.
+   - **Переименование Prism → Napas Client:** крейты стали `napas-*`, папка профиля — `%LOCALAPPDATA%\Napas Client` (старая `Prism` переносится при первом запуске). Не меняй ради «единообразия» то, что уже лежит на диске или в ОС: сигнатуры `PRISM-SNAPSHOT`/`PRISM-VAULT1`/`PRISM-ENC1`, имя ключа TPM `Prism-Vault-*`, службы keyring `prism-discord-loopback` и `prism-spotify`, переменные `PRISM_*` в `.env` — иначе старые данные и входы перестанут читаться.
    - `personas.rs` — Группы и Персоны: `Registry` в `personas.json` (запечатан сейфом). Данные Персоны — в `personas/<id>/`, а у первой (`main`) — в корне профиля. Корень (`chat_worker::profile()`) хранит только общее: `vault.bin`, `vault.tpm`, `personas.json`.
    - `storage.rs` + `storage/` (`chat.rs`, `chat.sql`, `anti_delete.sql`, `reactions.sql`, `client_state.rs`, `client_state.sql`, `media.rs`, `schema.sql`) — `StorageEngine` и `MediaCache`.
 
-2. **`crates/prism-ui`** (`src/lib.rs`, `src/main.rs`)
+2. **`crates/napas-client`** (`src/lib.rs`, `src/main.rs`)
    - UI на `makepad-widgets 2.0.0 (Git, rev в Cargo.toml)`, `PortalList` для виртуализированных списков. **Вся разметка `script_mod!`, GPU-шейдеры (`PrismMaterial`) и шаблоны виджетов лежат в `src/lib.rs`**, а логика экрана чата — в `chat_ui.rs`.
    - `chat_ui.rs`, `telegram_ui.rs`, `telegram_media.rs`, `login_ui.rs` — экраны и виджеты чатов, медиа/Lightbox и входа.
      - **Важно про вставку картинок на Windows (`telegram_media.rs` / `chat_ui.rs`):** в `telegram_media::windows_paste` используется Win32-хук `WH_GETMESSAGE`, который устанавливается в `run()` в потоке Win32 до запуска Makepad 2 и для вставки изображения подменяет `Ctrl+V` на `VK_F12` через защёлку `IMAGE_PASTE` (`take_image_paste()`). Не удаляй обработку `KeyCode::F12` в `chat_ui.rs` как «лишнюю».
    - `vault_ui.rs` — экран сейфа: до первого входа `start_session` (воркеры, Spotify, вход Discord) не вызывается; позже блокировка (Ctrl+Shift+L, простой, Win+L) лишь зануляет ключ и скрывает `app_body`. `guard.rs` (Windows) — защита процесса, глобальная Ctrl+Alt+Shift+L (экстренный выход) и сигналы блокировки.
    - **SQLite = SQLite3 Multiple Ciphers:** `vendor/libsqlite3-sys` (форк 0.41.0 через `[patch.crates-io]`) собирает `sqlite3mc-src` вместо обычного `sqlite3.c`. При обновлении `rusqlite` обнови и форк, иначе шифрование базы пропадёт.
    - `chat_worker.rs` + `chat_worker/{network.rs, telegram.rs}`, `login_worker.rs` — фоновые Tokio-воркеры; обновление UI идёт через `ToUISender<Response>` + `SignalToUI`.
-   - Фичи в `crates/prism-ui/Cargo.toml`:
-     - `default = ["fixture-preview", "telegram"]` — без BoringSSL на Android; на Windows BoringSSL приходит всегда через `prism-spotify` (вкладка «Музыка», `PRISM_SPOTIFY_CLIENT_ID` в `.env`).
-     - `fixture-preview` — предпросмотр на данных `services/prism-discord/tests/sample_ready.json`.
-     - `telegram` — интеграция с `prism-telegram`, декодирование картинок (`image`), буфер обмена (`arboard`) и диалог файлов (`rfd`) на десктопе.
-     - `discord-login` — включает нативный экран входа Discord (`prism-discord/transport` + BoringSSL) и модули `chat_worker/network.rs` и `login_worker.rs` (`network`).
+   - Фичи в `crates/napas-client/Cargo.toml`:
+     - `default = ["fixture-preview", "telegram"]` — без BoringSSL на Android; на Windows BoringSSL приходит всегда через `napas-spotify` (вкладка «Музыка», `PRISM_SPOTIFY_CLIENT_ID` в `.env`).
+     - `fixture-preview` — предпросмотр на данных `services/napas-discord/tests/sample_ready.json`.
+     - `telegram` — интеграция с `napas-telegram`, декодирование картинок (`image`), буфер обмена (`arboard`) и диалог файлов (`rfd`) на десктопе.
+     - `discord-login` — включает нативный экран входа Discord (`napas-discord/transport` + BoringSSL) и модули `chat_worker/network.rs` и `login_worker.rs` (`network`).
 
-3. **`services/prism-discord`**
+3. **`services/napas-discord`**
    - `device.rs` — хранение cookies устройства в памяти между входом и REST-запросами.
    - `fingerprint.rs` — свойства клиента для REST и Gateway.
    - `auth.rs` — чистая (несетевая) логика разбора/валидации входа (с правилами из `Serein`).
@@ -79,9 +80,9 @@ prism/
    - `local.rs` — локальные вспомогательные структуры.
    - `examples/` — `mock_discord.rs` (локальный стенд на одном порту `127.0.0.1:19090`: сервер делает `socket.peek` и сам роутит REST `/api/v10/` и WebSocket `GET /gateway`, отдельного порта 19091 нет) и `session_keyring.rs`.
    - `tests/` — `fixture.rs`, `login.rs`, `loopback.rs`, `session_config.rs`, `sample_ready.json`.
-   - Фича `transport` (по умолчанию включена в крейте, но выключена в зависимости `prism-ui` без `discord-login`) подключает `wreq`, `keyring`, `dotenvy`, `tokio`.
+   - Фича `transport` (по умолчанию включена в крейте, но выключена в зависимости `napas-client` без `discord-login`) подключает `wreq`, `keyring`, `dotenvy`, `tokio`.
 
-4. **`services/prism-telegram`**
+4. **`services/napas-telegram`**
    - Обёртка над `grammers-client` / `grammers-mtsender` / `grammers-session` (`0.12`).
    - `config.rs` — загрузка `PRISM_TG_API_ID` / `PRISM_TG_API_HASH`.
    - `session.rs`, `file_session.rs` — `TelegramSession`, шаги авторизации (`LoginState`), файловая сессия.
@@ -116,57 +117,57 @@ prism/
 
 ```powershell
 # Обычный запуск UI (по умолчанию: fixture-preview + telegram; на Windows с BoringSSL для Spotify)
-cargo run --locked -p prism-ui
+cargo run --locked -p napas-client
 
 # Только предпросмотр фикстуры Discord
-cargo run --locked -p prism-ui --features fixture-preview
+cargo run --locked -p napas-client --features fixture-preview
 
 # Запуск с нативным входом Discord (требует Git, CMake, NASM, libclang / LIBCLANG_PATH)
-cargo run --locked -p prism-ui --features discord-login
+cargo run --locked -p napas-client --features discord-login
 
 # Запуск локального мок-сервера Discord и проверка keyring
-cargo run --locked -p prism-discord --example mock_discord
-cargo run --locked -p prism-discord --example session_keyring -- save loopback
-cargo run --locked -p prism-discord --example session_keyring -- check .env
+cargo run --locked -p napas-discord --example mock_discord
+cargo run --locked -p napas-discord --example session_keyring -- save loopback
+cargo run --locked -p napas-discord --example session_keyring -- check .env
 
-# Прогон тестов workspace (ВНИМАНИЕ: в prism-ui по умолчанию выключена фича discord-login,
+# Прогон тестов workspace (ВНИМАНИЕ: в napas-client по умолчанию выключена фича discord-login,
 # поэтому без --all-features модули login_worker.rs (network) и chat_worker/network.rs не компилируются!)
 cargo test --locked --workspace
 
-# Полная проверка prism-ui, включая discord-login (требует CMake, NASM, libclang)
-cargo test --locked -p prism-ui --all-features
-cargo check --locked -p prism-ui --features discord-login
+# Полная проверка napas-client, включая discord-login (требует CMake, NASM, libclang)
+cargo test --locked -p napas-client --all-features
+cargo check --locked -p napas-client --features discord-login
 
 # Проверка TLS-зависимостей (запрет openssl-sys, наличие boring-sys/btls-sys)
 ./scripts/check-tls-deps.ps1
 
 # Сборка нативной библиотеки для Android ARM64 (NDK 27.1+, API 29)
-cargo rustc --locked -p prism-ui --lib --target aarch64-linux-android --crate-type cdylib
+cargo rustc --locked -p napas-client --lib --target aarch64-linux-android --crate-type cdylib
 ```
 
 ---
 
 ## 5. Папка `sources/` — как ею пользоваться
 
-> **Правило поиска:** при поиске по коду Prism **всегда исключай `sources/`** (например, `--glob '!sources/**'` в `rg` или поиск только по `crates/`, `services/`). Папки `td-master`, `tdesktop-dev` и `Serein-main` огромны — слепой поиск по корню мгновенно забьёт контекст десятками тысяч строк чужого C++/Rust. Внутрь `sources/` заходи только точечно, как в справочник.
+> **Правило поиска:** при поиске по коду Napas **всегда исключай `sources/`** (например, `--glob '!sources/**'` в `rg` или поиск только по `crates/`, `services/`). Папки `td-master`, `tdesktop-dev` и `Serein-main` огромны — слепой поиск по корню мгновенно забьёт контекст десятками тысяч строк чужого C++/Rust. Внутрь `sources/` заходи только точечно, как в справочник.
 
-Директория `sources/` содержит **эталонные исходники сторонних клиентов**. Они **не входят в workspace Prism** и не компилируются вместе с ним — это локальная база знаний.
+Директория `sources/` содержит **эталонные исходники сторонних клиентов**. Они **не входят в workspace Napas** и не компилируются вместе с ним — это локальная база знаний.
 
 **Когда туда смотреть:**
-Если при разработке фичи в Prism непонятно:
+Если при разработке фичи в Napas непонятно:
 - как устроен протокол, порядок сетевых запросов, формат JSON/TL-ответов или обработка конкретных кодов ошибок;
 - как в оригинале работают сложные клиентские механизмы (расчёт `Permissions` в Discord, `ReadState`/Ack, папки серверов, Voice Gateway, `Pts`/обновления в Telegram, альбомы, цитаты/Reply, фильтры диалогов, `FileReference`, автоподгрузка истории и т.п.);
 - какие граничные случаи нужно учесть;
 
 — **иди в `sources/` и изучай, как соответствующая функция реализована там**.
-Используй `sources/` как референс по алгоритмам и протоколу, перенося логику в архитектуру Prism (`prism-core`, `prism-ui` / Makepad, `sonic-rs`, `wreq`, `grammers`). Не копируй бездумно зависимости или UI-фреймворки из `sources/` (`egui`, `Qt`, `OpenSSL` и т.п.), а при заимствовании отдельных правил из `Serein` сохраняй пометку об источнике (MIT OR Apache-2.0), как это уже сделано для `login.rs`.
+Используй `sources/` как референс по алгоритмам и протоколу, перенося логику в архитектуру Napas (`napas-core`, `napas-client` / Makepad, `sonic-rs`, `wreq`, `grammers`). Не копируй бездумно зависимости или UI-фреймворки из `sources/` (`egui`, `Qt`, `OpenSSL` и т.п.), а при заимствовании отдельных правил из `Serein` сохраняй пометку об источнике (MIT OR Apache-2.0), как это уже сделано для `login.rs`.
 
 ### Карта содержимого `sources/`
 
 #### 5.1. `sources/Serein-main/` — нативный Rust-клиент Discord (`egui` + `wgpu`)
-Самый близкий по языку и целям референс для `prism-discord` и будущих Discord-фич:
+Самый близкий по языку и целям референс для `napas-discord` и будущих Discord-фич:
 - **`AGENTS.md` и `docs/`** — подробная документация по архитектуре и протоколу:
-  - `docs/authentication.md` — поток входа, MFA, капча, обработка 429 (на его основе уже построена часть `prism-discord/src/auth.rs` и `login.rs`).
+  - `docs/authentication.md` — поток входа, MFA, капча, обработка 429 (на его основе уже построена часть `napas-discord/src/auth.rs` и `login.rs`).
   - `docs/discord-compatibility.md`, `docs/architecture.md`, `docs/voice.md`, `docs/storage-policy.md`, `docs/performance.md`, `docs/threat-model.md`.
 - **`crates/discord-protocol/src/`** — структуры wire-протокола и парсинг событий/сущностей:
   - `ready.rs`, `read_state.rs`, `guild_folders.rs`, `permissions.rs`, `messaging_permissions.rs`, `embeds.rs`, `attachments.rs`, `reactions.rs`, `pins.rs`, `polls.rs`, `threads.rs`, `thread_members.rs`, `forum.rs`, `presence.rs`, `relationships.rs`, `search.rs`, `stickers.rs`, `gifs.rs`, `typing.rs`, `notifications.rs`.
@@ -210,7 +211,7 @@ cargo rustc --locked -p prism-ui --lib --target aarch64-linux-android --crate-ty
 
 - `lucide/<имя>.svg` — контурные иконки для действий и навигации. В соседних JSON есть метаданные, включая авторов и варианты применения.
 - `simpleicons/<имя>.svg` — логотипы сервисов и брендов, например `telegram.svg`.
-- Ищи нужный файл точечно внутри соответствующего набора. Перед использованием проверь условия лицензии и правила бренда. Переноси в ресурсы Prism только выбранные SVG, сохраняя `viewBox` и необходимые атрибуции. Сборка не должна зависеть от наличия `sources/`.
+- Ищи нужный файл точечно внутри соответствующего набора. Перед использованием проверь условия лицензии и правила бренда. Переноси в ресурсы Napas только выбранные SVG, сохраняя `viewBox` и необходимые атрибуции. Сборка не должна зависеть от наличия `sources/`.
 
 ---
 
@@ -218,5 +219,5 @@ cargo rustc --locked -p prism-ui --lib --target aarch64-linux-android --crate-ty
 
 1. Перед крупной доработкой сверься с `PLAN.txt` и `DISCORD_CHECKLIST.md`, чтобы не нарушать текущий этап и архитектурные границы.
 2. Если задача касается протокола Discord/Telegram, неочевидной обработки событий или воспроизведения поведения официального/нативного клиента — сначала найди аналогичный узел в `sources/` (`Serein-main`, `td-master`, `tdesktop-dev`) и проверь детали реализации там.
-3. Пиши компактные, неблокирующие изменения: сетевую логику и парсинг держи в `services/prism-*`, общие модели/БД — в `crates/prism-core`, отображение и взаимодействие с Makepad — в `crates/prism-ui`.
+3. Пиши компактные, неблокирующие изменения: сетевую логику и парсинг держи в `services/prism-*`, общие модели/БД — в `crates/napas-core`, отображение и взаимодействие с Makepad — в `crates/napas-client`.
 4. После изменений прогоняй `cargo test --locked --workspace` (или таргетированные тесты + проверку UI-сборки) и `./scripts/check-tls-deps.ps1`, если менялись зависимости или `Cargo.lock`.

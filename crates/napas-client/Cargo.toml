@@ -1,0 +1,50 @@
+[package]
+name = "napas-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["fixture-preview", "telegram"]
+fixture-preview = []
+telegram = [
+    "dep:napas-telegram", "dep:image", "dep:flate2", "dep:rasterlottie", "dep:serde_json",
+    "dep:rusty_vp9", "dep:webm-iterable", "dep:arboard", "dep:rfd", "dep:makepad-opus",
+    "dep:makepad-audio-decode", "dep:makepad-video", "tokio/rt", "tokio/time",
+]
+# Native sign-in screen. Links BoringSSL through the Discord transport.
+discord-login = ["napas-discord/transport", "tokio/rt", "tokio/time", "tokio/net"]
+
+[dependencies]
+rusty_vp9 = { version = "0.3", optional = true }
+webm-iterable = { version = "0.7.1", optional = true }
+flate2 = { version = "1", optional = true }
+rasterlottie = { version = "0.3", default-features = false, optional = true }
+# Strips Lottie features rasterlottie cannot draw (already pulled in by rasterlottie).
+serde_json = { version = "1", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"], optional = true }
+makepad-widgets.workspace = true
+makepad-opus = { workspace = true, optional = true }
+makepad-audio-decode = { workspace = true, optional = true }
+# Round video recording (the encoder reports Android as unsupported).
+makepad-video = { workspace = true, optional = true }
+napas-core.workspace = true
+napas-discord = { path = "../../services/napas-discord", default-features = false }
+napas-telegram = { path = "../../services/napas-telegram", optional = true }
+tokio.workspace = true
+zeroize = "1"
+zxcvbn = "3.1.2"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3.7", optional = true }
+rfd = { version = "0.18", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# Spotify Web API for the «Музыка» tab; brings BoringSSL into the Windows build.
+napas-spotify = { path = "../../services/napas-spotify" }
+windows-sys = { version = "0.101", features = ["Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_Debug", "Win32_System_ErrorReporting", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation"] }

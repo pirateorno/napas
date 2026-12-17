@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/prism-core",
-    "crates/prism-ui",
-    "services/prism-discord",
-    "services/prism-spotify",
-    "services/prism-telegram",
+    "crates/napas-core",
+    "crates/napas-client",
+    "services/napas-discord",
+    "services/napas-spotify",
+    "services/napas-telegram",
 ]
-default-members = ["crates/prism-ui"]
+default-members = ["crates/napas-client"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,7 +16,7 @@ rust-version = "1.98"
 publish = false
 
 [workspace.dependencies]
-prism-core = { path = "crates/prism-core" }
+napas-core = { path = "crates/napas-core" }
 # Pure Rust Opus codec and Ogg reader for Telegram voice notes (same Makepad revision).
 makepad-opus = { git = "https://github.com/makepad/makepad.git", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }
 makepad-audio-decode = { git = "https://github.com/makepad/makepad.git", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }

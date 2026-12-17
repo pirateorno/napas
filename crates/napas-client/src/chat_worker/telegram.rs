@@ -1,0 +1,963 @@
+use napas_core::personas::Passport;
+use std::{
+    collections::{HashMap, HashSet},
+    future,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use makepad_widgets::ToUISender;
+use napas_core::{
+    model::{
+        ChatMessage, EntityId, MessageReaction, ReadState, ServiceId, StateSnapshot, UnifiedUser,
+    },
+    storage::{MessageHit, StorageEngine},
+};
+use napas_telegram::{
+    DialogChange, DialogFolder, DialogState, LoginState, MAX_PHOTO_BYTES, TelegramClient,
+    TelegramConfig, TelegramDialogs, TelegramEvent, TelegramMessage, TelegramSession, UserPresence,
+};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot},
+    task::{AbortHandle, JoinHandle, JoinSet},
+    time::Instant,
+};
+use zeroize::Zeroizing;
+
+use super::{ChatResult, DecodedPostPreview, Request, Response};
+use makepad_widgets::image_cache::ImageBuffer;
+
+mod dialogs;
+mod drafts;
+mod history;
+use history::*;
+mod comments;
+mod live;
+mod media;
+mod replies;
+mod topics;
+use media::*;
+use replies::*;
+use topics::same_dialog;
+
+const PAGE: usize = 50;
+const HISTORY_TIMEOUT: Duration = Duration::from_secs(8);
+const PHOTO_TIMEOUT: Duration = Duration::from_secs(3);
+const RPC_TIMEOUT: Duration = Duration::from_secs(20);
+const FIRST_RETRY: Duration = Duration::from_secs(2);
+const MAX_RETRY: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginStep {
+    Connecting,
+    Credentials,
+    Retry,
+    Phone,
+    Code,
+    Password,
+}
+
+#[derive(Clone)]
+pub struct LoginUpdate {
+    pub step: LoginStep,
+    pub text: String,
+}
+
+pub enum LoginCommand {
+    Retry,
+    Credentials(String, Zeroizing<String>),
+    Phone(String),
+    Code(Zeroizing<String>),
+    Password(Zeroizing<String>),
+    Logout,
+}
+
+pub(super) enum Command {
+    WarmUp,
+    Activate,
+    Deactivate,
+    Login(LoginCommand),
+    Chat(Box<Request>, OwnedSemaphorePermit),
+}
+
+enum PinChange {
+    Pin(EntityId, bool),
+    Unpin(EntityId),
+    UnpinAll,
+}
+
+enum HistoryResult {
+    Open {
+        revision: u64,
+        channel: EntityId,
+        anchor: Option<EntityId>,
+        result: ChatResult<(Vec<TelegramMessage>, bool)>,
+    },
+    Older {
+        revision: u64,
+        channel: EntityId,
+        before: EntityId,
+        result: ChatResult<(Vec<TelegramMessage>, bool)>,
+    },
+}
+
+struct HistoryTask {
+    revision: u64,
+    before: Option<EntityId>,
+    task: JoinHandle<HistoryResult>,
+}
+
+/// How often the presence tracker asks Telegram about the accounts it watches.
+const PRESENCE_POLL: Duration = Duration::from_secs(60);
+
+type StickerDownload =
+    std::pin::Pin<Box<dyn Future<Output = napas_telegram::Result<Vec<u8>>> + Send>>;
+type LoadedPhoto = (ImageBuffer, Option<Vec<u8>>);
+
+/// An outgoing message whose files are ready for upload.
+struct Upload {
+    row: ChatMessage,
+    files: Vec<(napas_telegram::MediaSource, String)>,
+    as_photo: bool,
+    schedule: Option<i64>,
+    silent: bool,
+}
+
+enum MediaResult {
+    /// Photos re-encoded off the actor thread, ready to upload.
+    Prepared(Box<(Upload, Result<(), String>)>),
+    Album(Box<(ChatMessage, ChatResult<Vec<ChatMessage>>)>),
+    Scheduled(EntityId, EntityId, ChatResult<()>),
+    Sent(Box<(ChatMessage, ChatResult<ChatMessage>)>),
+    Photo(u64, u128, ChatResult<LoadedPhoto>),
+    /// A Lightbox video and whether its file should enter the media cache.
+    Video(u64, u128, ChatResult<(Vec<u8>, bool)>),
+    /// A decoded voice note and the downloaded file to cache.
+    Voice(EntityId, u128, ChatResult<(Arc<[f32]>, Option<Vec<u8>>)>),
+    /// A recording encoded off the actor thread, ready to upload.
+    VoiceEncoded(Box<(ChatMessage, Result<napas_telegram::VoiceNote, String>)>),
+    /// A round video finished by its encoder thread, ready to upload.
+    RoundEncoded(Box<(ChatMessage, Result<napas_telegram::RoundVideo, String>)>),
+    #[cfg(not(target_os = "android"))]
+    Downloaded(EntityId, PathBuf, ChatResult<()>),
+    /// A message fetched again after a vote.
+    Refreshed(ChatResult<napas_telegram::TelegramMessage>),
+}
+
+pub(super) struct Worker {
+    commands: mpsc::UnboundedSender<Command>,
+    queue_slots: Arc<Semaphore>,
+    stop: oneshot::Sender<()>,
+    output: ToUISender<Response>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Worker {
+    pub(super) fn send_chat(&self, request: Request) {
+        match self.queue_slots.clone().try_acquire_owned() {
+            Ok(slot) => {
+                if let Err(mpsc::error::SendError(Command::Chat(request, _))) =
+                    self.commands.send(Command::Chat(Box::new(request), slot))
+                {
+                    reply_disconnected(*request, None, &self.output);
+                }
+            }
+            Err(_) => reply_unavailable(
+                request,
+                None,
+                &self.output,
+                "Очередь Telegram заполнена. Повторите действие.",
+            ),
+        }
+    }
+
+    pub(super) fn send(&self, command: Command) {
+        if self.commands.send(command).is_err() {
+            publish(
+                &self.output,
+                Response::TelegramLogin(LoginUpdate {
+                    step: LoginStep::Retry,
+                    text: "Воркер Telegram недоступен".into(),
+                }),
+            );
+        }
+    }
+
+    pub(super) fn shutdown(self) {
+        let _ = self.stop.send(());
+        let _ = self.thread.join();
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.commands.is_closed()
+    }
+}
+
+pub(super) fn start(profile: PathBuf, passport: Passport, output: ToUISender<Response>) -> Worker {
+    let (commands, incoming) = mpsc::unbounded_channel();
+    let (stop, stopped) = oneshot::channel();
+    let actor_output = output.clone();
+    let thread = std::thread::spawn(move || {
+        let output = actor_output;
+        match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime.block_on(Actor::new(profile, passport, output).run(incoming, stopped)),
+            Err(error) => publish(
+                &output,
+                Response::TelegramLogin(LoginUpdate {
+                    step: LoginStep::Retry,
+                    text: error.to_string(),
+                }),
+            ),
+        }
+    });
+    Worker {
+        commands,
+        queue_slots: Arc::new(Semaphore::new(32)),
+        stop,
+        output,
+        thread,
+    }
+}
+
+struct Actor {
+    profile: PathBuf,
+    /// The Persona's passport: SOCKS5 proxy for every connection, ghost mode.
+    passport: Passport,
+    output: ToUISender<Response>,
+    session: Option<TelegramSession>,
+    live: Option<Live>,
+    login: LoginUpdate,
+    retry_config: Option<TelegramConfig>,
+    active: bool,
+    refresh: Option<JoinHandle<ChatResult<TelegramDialogs>>>,
+    history: Option<HistoryTask>,
+    pinned_chat: Option<(u64, EntityId)>,
+    pinned_load: Option<JoinHandle<ChatResult<Option<ChatMessage>>>>,
+    media: JoinSet<MediaResult>,
+    previews: JoinSet<Option<(u128, Vec<u8>)>>,
+    uploads: HashMap<EntityId, EntityId>,
+    full_photo: Option<(u64, AbortHandle)>,
+    #[cfg(not(target_os = "android"))]
+    downloads: HashMap<PathBuf, EntityId>,
+    photo_slots: Arc<Semaphore>,
+    reconnect_at: Option<Instant>,
+    reconnect_delay: Duration,
+    reconnect_channel: Option<EntityId>,
+}
+
+impl Actor {
+    fn new(profile: PathBuf, passport: Passport, output: ToUISender<Response>) -> Self {
+        Self {
+            profile,
+            passport,
+            output,
+            session: None,
+            live: None,
+            active: false,
+            login: LoginUpdate {
+                step: LoginStep::Connecting,
+                text: String::new(),
+            },
+            retry_config: None,
+            refresh: None,
+            history: None,
+            pinned_chat: None,
+            pinned_load: None,
+            media: JoinSet::new(),
+            previews: JoinSet::new(),
+            uploads: HashMap::new(),
+            full_photo: None,
+            #[cfg(not(target_os = "android"))]
+            downloads: HashMap::new(),
+            photo_slots: Arc::new(Semaphore::new(6)),
+            reconnect_at: None,
+            reconnect_delay: FIRST_RETRY,
+            reconnect_channel: None,
+        }
+    }
+
+    async fn run(
+        mut self,
+        commands: mpsc::UnboundedReceiver<Command>,
+        stop: oneshot::Receiver<()>,
+    ) {
+        tokio::select! {
+            biased;
+            _ = stop => {}
+            _ = self.run_commands(commands) => {}
+        }
+        self.stop_live().await;
+        if let Some(session) = self.session.take() {
+            let _ = session.close().await;
+        }
+    }
+
+    async fn run_commands(&mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
+        let mut presence_tick = tokio::time::interval(PRESENCE_POLL);
+        presence_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = presence_tick.tick() => {
+                    if let Some(live) = &mut self.live && live.events.is_some() {
+                        live.poll_presence().await;
+                    }
+                }
+                command = commands.recv() => match command {
+                    Some(Command::WarmUp) => self.connect(None).await,
+                    Some(Command::Activate) => {
+                        self.active = true;
+                        if let Some(live) = &self.live {
+                            self.emit(Response::Ready(Box::new(live.snapshot.clone())));
+                            self.emit(live.dialog_states_response());
+                            self.emit(Response::DialogFilters(live.folders.clone(), live.bots.clone()));
+                            self.emit(live.drafts_response());
+                        } else if self.reconnect_at.is_some() {
+                            self.emit(Response::Status("Восстанавливаю соединение с Telegram…".into()));
+                        } else if self.session.is_some() || self.login.step != LoginStep::Connecting {
+                            self.emit(Response::TelegramLogin(self.login.clone()));
+                        } else {
+                            self.connect(None).await;
+                        }
+                    }
+                    Some(Command::Deactivate) => {
+                        self.active = false;
+                        self.cancel_history();
+                        self.pinned_chat = None;
+                        self.cancel_pinned_load();
+                        self.previews.abort_all();
+                        self.cancel_full_photo();
+                        if let Some(live) = &mut self.live { live.channel = None; }
+                        self.reconnect_channel = None;
+                    }
+                    Some(Command::Login(command)) => self.login(command).await,
+                    Some(Command::Chat(request, _slot)) => match *request {
+                        Request::Open(revision, channel, anchor) => {
+                            self.open_channel(revision, channel, anchor);
+                        }
+                        Request::OlderHistory(revision, channel, before) => {
+                            self.load_older(revision, channel, before);
+                        }
+                        Request::Pin { channel, message, notify } => {
+                            self.change_pin(channel, PinChange::Pin(message, notify)).await;
+                        }
+                        Request::Unpin { channel, message } => {
+                            self.change_pin(channel, PinChange::Unpin(message)).await;
+                        }
+                        Request::EditFolder(edit) => self.edit_folder(edit).await,
+                        Request::SwapFolders(first, second) => self.swap_folders(first, second).await,
+                        Request::PinDialog(channel, folder, pinned) => self.pin_dialog(channel, folder, pinned).await,
+                        Request::DeleteDialog(channel) => self.delete_dialog(channel).await,
+                        Request::ClearHistory(channel) => {
+                            let Some(live) = self.live.as_ref().filter(|live| live.events.is_some()) else {
+                                self.emit(Response::Status("Диалог недоступен".into()));
+                                continue;
+                            };
+                            let status = match rpc(live.client.clear_history(&channel)).await {
+                                Ok(()) => "История очищена".to_owned(),
+                                Err(error) => format!("Не удалось очистить историю: {error}"),
+                            };
+                            self.emit(Response::Status(status));
+                        }
+                        Request::NextPin(channel, current) => {
+                            if self.pinned_chat.as_ref().is_some_and(|(_,id)| id==&channel)
+                                && let Some(live)=self.live.as_ref().filter(|live|live.events.is_some()) {
+                                let next=live.client.next_pin(channel,current);
+                                self.cancel_pinned_load();
+                                self.pinned_load=Some(tokio::spawn(rpc(next)));
+                            }
+                        }
+                        Request::UnpinAll(channel) => {
+                            self.change_pin(channel, PinChange::UnpinAll).await;
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        request @ Request::DownloadFile(..) => self.start_media(request),
+                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..) | Request::SendRound(..) | Request::Vote(..)) => {
+                            self.start_media(request);
+                        }
+                        request => {
+                            let refresh = matches!(&request, Request::ArchiveChat(..) | Request::MuteChat(..) | Request::JoinLink(..));
+                            if let Some(live) = &mut self.live {
+                                if live.events.is_some() {
+                                    live.request(request, &self.output, &self.photo_slots, &mut self.previews).await;
+                                } else {
+                                    reply_disconnected(request, Some(live), &self.output);
+                                }
+                            } else {
+                                reply_disconnected(request, None, &self.output);
+                            }
+                            if refresh {
+                                self.start_refresh();
+                            }
+                        }
+                    },
+                    None => break,
+                },
+                history = wait_for_history(&mut self.history) => match history {
+                    Ok(result) => self.finish_history(result),
+                    Err(error) => {
+                        self.cancel_history();
+                        self.emit(Response::Status(format!("Не удалось загрузить историю: {error}")));
+                    }
+                },
+                event = next_event(&mut self.live) => self.event(event).await,
+                result = wait_for_task(&mut self.refresh) => {
+                    self.refresh = None;
+                    let drafts = self.finish_refresh(result);
+                    self.sync_drafts(drafts).await;
+                }
+                result = wait_for_task(&mut self.pinned_load) => {
+                    self.pinned_load = None;
+                    self.finish_pinned(result);
+                }
+                result = self.media.join_next(), if !self.media.is_empty() => {
+                    if let Some(Ok(result)) = result {
+                        self.finish_media(result);
+                    }
+                }
+                result = self.previews.join_next(), if !self.previews.is_empty() => {
+                    if let Some(Ok(Some((key, bytes)))) = result && let Some(live) = &mut self.live {
+                        let _ = live.store.media().put(key, &bytes);
+                    }
+                }
+                _ = wait_for_retry(self.reconnect_at) => {
+                    self.reconnect_at = None;
+                    self.reconnect().await;
+                }
+            }
+        }
+    }
+
+    fn emit(&self, response: Response) {
+        if self.active {
+            publish(&self.output, response);
+        }
+    }
+
+    fn step(&mut self, step: LoginStep, text: impl Into<String>) {
+        self.login = LoginUpdate {
+            step,
+            text: text.into(),
+        };
+        self.emit(Response::TelegramLogin(self.login.clone()));
+    }
+
+    async fn connect(&mut self, direct: Option<TelegramConfig>) {
+        if let Some(session) = self.session.take() {
+            let _ = session.close().await;
+        }
+        self.step(LoginStep::Connecting, "Подключаюсь к Telegram…");
+        let config = direct.map_or_else(TelegramConfig::from_env, Ok);
+        let can_request_code = config.is_ok();
+        let result = match config {
+            Ok(config) => rpc(TelegramSession::with_config(&self.profile, config, self.passport.proxy.as_deref())).await,
+            Err(_) if self.profile.join("telegram.session").is_file() => {
+                rpc(TelegramSession::resume(&self.profile, self.passport.proxy.as_deref())).await
+            }
+            Err(error) => {
+                self.step(
+                    LoginStep::Credentials,
+                    format!("Настройки Telegram недоступны: {error}"),
+                );
+                return;
+            }
+        };
+        match result {
+            Ok(session) if session.login_state() == LoginState::Authorized || can_request_code => {
+                self.session = Some(session);
+                self.advance_login().await;
+            }
+            Ok(session) => {
+                let _ = session.close().await;
+                self.step(
+                    LoginStep::Credentials,
+                    "Введите API ID и API hash для повторного входа",
+                );
+            }
+            Err(error)
+                if !can_request_code
+                    && error
+                        .downcast_ref::<napas_telegram::TelegramError>()
+                        .is_some_and(|error| {
+                            matches!(error, napas_telegram::TelegramError::MissingConfig(_))
+                        }) =>
+            {
+                self.step(
+                    LoginStep::Credentials,
+                    "Введите API ID и API hash с my.telegram.org",
+                );
+            }
+            Err(error) => self.step(LoginStep::Retry, error.to_string()),
+        }
+    }
+
+    async fn login(&mut self, command: LoginCommand) {
+        match command {
+            LoginCommand::Retry => self.connect(self.retry_config.clone()).await,
+            LoginCommand::Credentials(id, hash) => {
+                let config = id
+                    .trim()
+                    .parse()
+                    .ok()
+                    .and_then(|id| TelegramConfig::new(id, hash.as_str()).ok());
+                if let Some(config) = config {
+                    self.retry_config = Some(config.clone());
+                    self.connect(Some(config)).await;
+                } else {
+                    self.step(LoginStep::Credentials, "Проверьте API ID и API hash");
+                }
+            }
+            LoginCommand::Logout => self.logout().await,
+            command => {
+                let Some(session) = &mut self.session else {
+                    return;
+                };
+                let result = match command {
+                    LoginCommand::Phone(phone) => rpc(session.request_code(&phone)).await,
+                    LoginCommand::Code(code) => rpc(session.submit_code(&code)).await.map(|_| ()),
+                    LoginCommand::Password(password) => {
+                        rpc(session.submit_password(&password)).await
+                    }
+                    _ => unreachable!(),
+                };
+                match result {
+                    Ok(()) => self.advance_login().await,
+                    Err(error) => self.step(self.login.step, error.to_string()),
+                }
+            }
+        }
+    }
+
+    async fn advance_login(&mut self) {
+        let Some(session) = &self.session else { return };
+        match session.login_state() {
+            LoginState::PhoneRequired => {
+                self.step(LoginStep::Phone, "Введите номер в международном формате")
+            }
+            LoginState::CodeRequired => {
+                self.step(LoginStep::Code, "Введите код, полученный от Telegram")
+            }
+            LoginState::PasswordRequired { hint } => self.step(
+                LoginStep::Password,
+                hint.map_or_else(
+                    || "Введите облачный пароль Telegram".into(),
+                    |hint| format!("Подсказка: {hint}"),
+                ),
+            ),
+            LoginState::Authorized => {
+                self.step(LoginStep::Connecting, "Загружаю чаты Telegram…");
+                let session = self.session.take().unwrap();
+                match Live::open(&self.profile, session, self.passport.ghost).await {
+                    Ok(live) => {
+                        self.retry_config = None;
+                        self.emit(Response::Ready(Box::new(live.snapshot.clone())));
+                        self.emit(live.dialog_states_response());
+                        self.emit(live.drafts_response());
+                        if live.snapshot.channels.is_empty() {
+                            self.emit(Response::Status("Загружаю список чатов Telegram…".into()));
+                        }
+                        self.live = Some(live);
+                        self.start_refresh();
+                    }
+                    Err(error) => self.step(LoginStep::Retry, error.to_string()),
+                }
+            }
+        }
+    }
+
+    async fn logout(&mut self) {
+        self.cancel_history();
+        self.pinned_chat = None;
+        self.cancel_pinned_load();
+        self.retry_config = None;
+        self.reconnect_at = None;
+        self.reconnect_channel = None;
+        self.reconnect_delay = FIRST_RETRY;
+        self.step(LoginStep::Connecting, "Выхожу из Telegram…");
+        if let Some(live) = &self.live {
+            let _ = tokio::time::timeout(Duration::from_secs(5), live.client.sign_out()).await;
+        }
+        self.stop_live().await;
+        if let Some(session) = self.session.take() {
+            let _ = session.close().await;
+        }
+        match TelegramSession::forget(&self.profile) {
+            Ok(()) => self.step(LoginStep::Retry, "Вы вышли из Telegram"),
+            Err(error) => self.step(
+                LoginStep::Retry,
+                format!("Не удалось очистить сессию Telegram: {error}"),
+            ),
+        }
+    }
+
+    async fn stop_live(&mut self) {
+        self.previews.abort_all();
+        while let Some(result) = self.media.try_join_next() {
+            if let Ok(result) = result {
+                self.finish_media(result);
+            }
+        }
+        self.media = JoinSet::new();
+        for (id, channel) in std::mem::take(&mut self.uploads) {
+            self.emit(Response::Saved(
+                id,
+                channel,
+                Err("Передача файла прервана".into()),
+            ));
+        }
+        if let Some((revision, task)) = self.full_photo.take() {
+            task.abort();
+            self.emit(Response::FullPhoto(
+                revision,
+                Err("Загрузка прервана".into()),
+            ));
+        }
+        #[cfg(not(target_os = "android"))]
+        for (_, id) in std::mem::take(&mut self.downloads) {
+            self.emit(Response::FileSaved(id, Err("Скачивание прервано".into())));
+        }
+        self.cancel_history();
+        self.cancel_pinned_load();
+        if let Some(refresh) = self.refresh.take() {
+            refresh.abort();
+        }
+        if let Some(live) = self.live.take() {
+            let _ = live.client.shutdown().await;
+        }
+    }
+
+    fn schedule_reconnect(&mut self) {
+        self.reconnect_at = Some(Instant::now() + self.reconnect_delay);
+        self.reconnect_delay = (self.reconnect_delay * 2).min(MAX_RETRY);
+    }
+
+    async fn reconnect(&mut self) {
+        if let Some(live) = &self.live {
+            self.reconnect_channel.clone_from(&live.channel);
+        }
+        self.stop_live().await;
+        let result = match rpc(TelegramSession::resume(&self.profile, self.passport.proxy.as_deref())).await {
+            Ok(session) if session.login_state() == LoginState::Authorized => {
+                Live::open(&self.profile, session, self.passport.ghost).await
+            }
+            Ok(session) => {
+                let _ = session.close().await;
+                self.reconnect_delay = FIRST_RETRY;
+                self.connect(None).await;
+                return;
+            }
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(mut live) => {
+                live.channel = self.reconnect_channel.take();
+                self.reconnect_delay = FIRST_RETRY;
+                self.emit(Response::TelegramMediaReset);
+                self.emit(Response::Dialogs(Box::new(live.snapshot.clone())));
+                self.emit(live.dialog_states_response());
+                self.emit(Response::Status(String::new()));
+                self.live = Some(live);
+                self.start_refresh();
+                self.start_pinned_load();
+            }
+            Err(error) => {
+                self.schedule_reconnect();
+                self.emit(Response::Status(format!(
+                    "Telegram недоступен, повторю подключение: {error}"
+                )));
+            }
+        }
+    }
+
+    async fn event(&mut self, event: Result<TelegramEvent, broadcast::error::RecvError>) {
+        let Some(live) = &mut self.live else { return };
+        match event {
+            Ok(TelegramEvent::UpdateStreamFailed(error)) => {
+                live.events = None;
+                self.schedule_reconnect();
+                self.emit(Response::Status(format!("Переподключаю Telegram: {error}")));
+            }
+            Ok(TelegramEvent::DialogsChanged) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                self.start_refresh();
+                self.start_pinned_load();
+            }
+            Ok(TelegramEvent::PinnedChanged(channel)) => {
+                if self
+                    .pinned_chat
+                    .as_ref()
+                    .is_some_and(|(_, current)| *current == channel)
+                {
+                    self.start_pinned_load();
+                }
+            }
+            Ok(event) => {
+                let refresh = matches!(&event, TelegramEvent::DialogStateChanged(changes)
+                    if changes.iter().any(|(_, change)| !matches!(change, DialogChange::Outbox(_))));
+                if let Err(error) = live.apply_event(event, self.active.then_some(&self.output)) {
+                    self.emit(Response::Status(error.to_string()));
+                }
+                if refresh {
+                    self.start_refresh();
+                }
+            }
+            Err(broadcast::error::RecvError::Closed) => {
+                live.events = None;
+                self.schedule_reconnect();
+                self.emit(Response::Status("Переподключаю Telegram…".into()));
+            }
+        }
+    }
+}
+
+async fn wait_for_task<T>(task: &mut Option<JoinHandle<ChatResult<T>>>) -> ChatResult<T> {
+    match task {
+        Some(task) => task.await?,
+        None => future::pending().await,
+    }
+}
+
+async fn wait_for_retry(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => future::pending().await,
+    }
+}
+
+async fn next_event(live: &mut Option<Live>) -> Result<TelegramEvent, broadcast::error::RecvError> {
+    match live.as_mut().and_then(|live| live.events.as_mut()) {
+        Some(events) => events.recv().await,
+        None => future::pending().await,
+    }
+}
+
+struct Live {
+    client: TelegramClient,
+    /// Ghost mode: no read receipts on open, no typing status.
+    ghost: bool,
+    events: Option<broadcast::Receiver<TelegramEvent>>,
+    store: StorageEngine,
+    snapshot: StateSnapshot,
+    folders: Vec<DialogFolder>,
+    bots: HashSet<EntityId>,
+    dialog_states: HashMap<EntityId, DialogState>,
+    presence: HashMap<EntityId, UserPresence>,
+    dialog_updates_during_refresh: Option<Vec<(EntityId, DialogChange)>>,
+    presence_during_refresh: HashMap<EntityId, UserPresence>,
+    channel: Option<EntityId>,
+    reads_during_refresh: HashSet<EntityId>,
+    picker_revision: u64,
+    picker_tasks: Vec<AbortHandle>,
+    chat_slots: Arc<Semaphore>,
+    previews_during_refresh: HashSet<EntityId>,
+    /// Chats opened from links that are not dialogs (yet): kept in the list across refreshes.
+    link_chats: Vec<napas_core::model::UnifiedChannel>,
+    deleted_during_history: Option<HashSet<EntityId>>,
+    reactions_during_history: Option<HashMap<EntityId, (Vec<MessageReaction>, bool)>>,
+    /// Listed forum topics by forum: dialog refreshes only bring the forums.
+    topics: HashMap<EntityId, Vec<napas_telegram::ForumTopic>>,
+    /// Opened comment threads of channel posts, by thread chat.
+    comments: HashMap<EntityId, (napas_core::model::UnifiedChannel, ReadState)>,
+}
+
+fn publish(output: &ToUISender<Response>, response: Response) {
+    let _ = output.send(Response::Telegram(Box::new(response)));
+}
+
+fn action_error(action: &str, error: &(dyn std::error::Error + 'static)) -> Response {
+    if let Some(napas_telegram::TelegramError::Request(rpc)) =
+        error.downcast_ref::<napas_telegram::TelegramError>()
+    {
+        if rpc.is("CHAT_FORWARDS_RESTRICTED") {
+            return Response::Status("В исходном чате запрещена пересылка".into());
+        }
+        if [
+            "CHAT_ADMIN_REQUIRED",
+            "CHAT_WRITE_FORBIDDEN",
+            "CHAT_SEND_*",
+            "CHANNEL_PRIVATE",
+            "USER_BANNED_IN_CHANNEL",
+            "CHAT_RESTRICTED",
+            "PIN_RESTRICTED",
+            "RIGHT_FORBIDDEN",
+        ]
+        .iter()
+        .any(|name| rpc.is(name))
+        {
+            return Response::Status(format!("Не удалось {action}: недостаточно прав в чате"));
+        }
+    }
+    Response::Status(format!("Не удалось {action}: {error}"))
+}
+
+fn service() -> ServiceId {
+    ServiceId("telegram".into())
+}
+
+async fn rpc<T>(operation: impl Future<Output = napas_telegram::Result<T>>) -> ChatResult<T> {
+    tokio::time::timeout(RPC_TIMEOUT, operation)
+        .await
+        .map_err(|_| "Telegram не ответил вовремя")?
+        .map_err(Into::into)
+}
+
+async fn transfer<T>(operation: impl Future<Output = napas_telegram::Result<T>>) -> ChatResult<T> {
+    tokio::time::timeout(Duration::from_secs(900), operation)
+        .await
+        .map_err(|_| "Превышено время передачи файла")?
+        .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use makepad_widgets::ToUIReceiver;
+
+    #[test]
+    fn saturated_queue_reports_failed_photo_request_and_still_accepts_deactivation() {
+        let (commands, mut incoming) = mpsc::unbounded_channel();
+        let (stop, _) = oneshot::channel();
+        let output = ToUIReceiver::default();
+        let worker = Worker {
+            commands,
+            queue_slots: Arc::new(Semaphore::new(1)),
+            output: output.sender(),
+            stop,
+            thread: std::thread::spawn(|| ()),
+        };
+        let id = EntityId {
+            service: service(),
+            remote: "123".into(),
+        };
+        worker.send_chat(Request::DialogPhoto(1, id.clone()));
+        worker.send_chat(Request::FullPhoto(7, id.clone(), id, None));
+        worker.send(Command::Deactivate);
+        let Response::Telegram(reply) = output.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(matches!(*reply, Response::FullPhoto(7, Err(_))));
+        assert!(matches!(incoming.try_recv(), Ok(Command::Chat(..))));
+        assert!(matches!(incoming.try_recv(), Ok(Command::Deactivate)));
+        assert_eq!(worker.queue_slots.available_permits(), 1);
+        worker.shutdown();
+    }
+
+    #[tokio::test]
+    async fn completed_history_cannot_satisfy_a_retry_with_the_same_boundary() {
+        let output = ToUIReceiver::default();
+        let mut actor = Actor::new(PathBuf::new(), Passport::default(), output.sender());
+        let attempt = |marked| {
+            let before = EntityId {
+                service: service(),
+                remote: "42".into(),
+            };
+            HistoryTask {
+                revision: 1,
+                before: Some(before.clone()),
+                task: tokio::spawn(async move {
+                    HistoryResult::Older {
+                        revision: 1,
+                        channel: EntityId {
+                            service: service(),
+                            remote: "chat".into(),
+                        },
+                        before,
+                        result: Ok((Vec::new(), marked)),
+                    }
+                }),
+            }
+        };
+        actor.history = Some(attempt(false));
+        while !actor.history.as_ref().unwrap().task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        actor.cancel_history();
+        actor.history = Some(attempt(true));
+        assert!(matches!(
+            wait_for_history(&mut actor.history).await.unwrap(),
+            HistoryResult::Older {
+                result: Ok((_, true)),
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn sticker_cache_preserves_alpha_and_rejects_invalid_images() {
+        use crate::telegram_media::sticker_buffer;
+        use image::{ExtendedColorType, codecs::webp::WebPEncoder};
+        let mut bytes = Vec::new();
+        WebPEncoder::new_lossless(&mut bytes)
+            .encode(
+                &[255, 20, 30, 128, 0, 0, 0, 0],
+                2,
+                1,
+                ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        let slots = Arc::new(Semaphore::new(1));
+        let (image, write) = load_cached_image(
+            Some(&b"broken"[..]),
+            async { Ok(bytes.clone()) },
+            slots.clone(),
+            napas_telegram::MAX_STICKER_BYTES,
+            sticker_buffer,
+        )
+        .await
+        .unwrap();
+        assert_eq!(image.data, [0x80ff141e, 0]);
+        assert_eq!(write.as_ref(), Some(&bytes));
+        let (cached, write) = load_cached_image(
+            Some(std::io::Cursor::new(bytes)),
+            async { panic!("cache hit") },
+            slots,
+            napas_telegram::MAX_STICKER_BYTES,
+            sticker_buffer,
+        )
+        .await
+        .unwrap();
+        assert_eq!(cached.data, image.data);
+        assert!(write.is_none());
+        let mut wide = Vec::new();
+        WebPEncoder::new_lossless(&mut wide)
+            .encode(&[0; 513 * 4], 513, 1, ExtendedColorType::Rgba8)
+            .unwrap();
+        assert!(sticker_buffer(&wide).is_none());
+    }
+
+    #[tokio::test]
+    async fn corrupt_cached_photo_is_reloaded_and_valid_cache_skips_network() {
+        use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&[1, 2, 3, 255], 1, 1, ExtendedColorType::Rgba8)
+            .unwrap();
+        let slots = Arc::new(Semaphore::new(1));
+        let (image, replacement) = load_cached_image(
+            Some(&b"corrupt"[..]),
+            async { Ok(png.clone()) },
+            slots.clone(),
+            MAX_PHOTO_BYTES,
+            full_photo_buffer,
+        )
+        .await
+        .unwrap();
+        assert_eq!(image.width, 1);
+        assert_eq!(replacement.as_ref(), Some(&png));
+        let (cached, replacement) = load_cached_image(
+            Some(std::io::Cursor::new(png)),
+            async { panic!("unexpected download") },
+            slots,
+            MAX_PHOTO_BYTES,
+            full_photo_buffer,
+        )
+        .await
+        .unwrap();
+        assert_eq!(image.data, cached.data);
+        assert!(replacement.is_none());
+    }
+}

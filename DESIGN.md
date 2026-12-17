@@ -1,7 +1,7 @@
-# Prism design tokens
+# Napas design tokens
 
-The look of `crates/prism-ui` in one place. The values live at the top of the
-`script_mod!` in `crates/prism-ui/src/lib.rs`; new widgets take them from there
+The look of `crates/napas-client` in one place. The values live at the top of the
+`script_mod!` in `crates/napas-client/src/lib.rs`; new widgets take them from there
 instead of inventing their own.
 
 ## Colours
@@ -44,7 +44,7 @@ first, size second.
 | 9.5 | caption: time, badges, "ред.", rail labels |
 | 10.5 | secondary: previews, subtitles, quotes, section captions |
 | 11.5 | body: messages, chat titles in the list, sender names, menu items |
-| 13 | title: open chat, card titles, the Prism wordmark |
+| 13 | title: open chat, card titles, the Napas wordmark |
 | 17 | heading: sign-in screens |
 | 26 | hero: the home page title |
 
@@ -82,7 +82,7 @@ twice the radius they are given, so:
 
 ## Icons
 
-- UI icons: Lucide SVGs in `crates/prism-ui/resources/icons/` (ISC), drawn
+- UI icons: Lucide SVGs in `crates/napas-client/resources/icons/` (ISC), drawn
   through `draw_icon`. 14 px in round buttons, 16 px in menus and the rail.
 - Service logos: Simple Icons (CC0) `discord.svg`, `telegram.svg`.
 - No Unicode symbols as icons: glyphs outside IBM Plex fall back to whatever

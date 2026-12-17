@@ -3175,6 +3175,120 @@ dependencies = [
 ]
 
 [[package]]
+name = "napas-client"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "chrono",
+ "flate2",
+ "image",
+ "makepad-audio-decode",
+ "makepad-opus",
+ "makepad-platform-video",
+ "makepad-widgets",
+ "napas-core",
+ "napas-discord",
+ "napas-spotify",
+ "napas-telegram",
+ "rasterlottie",
+ "rfd",
+ "rusty_vp9",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "webm-iterable",
+ "windows-sys 0.101.0",
+ "zeroize",
+ "zxcvbn",
+]
+
+[[package]]
+name = "napas-core"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "blake2",
+ "chacha20poly1305",
+ "chrono",
+ "getrandom 0.3.4",
+ "pulldown-cmark 0.13.6",
+ "rkyv",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "windows-sys 0.101.0",
+ "zeroize",
+]
+
+[[package]]
+name = "napas-discord"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "brotli",
+ "bytes",
+ "chrono",
+ "dotenvy",
+ "flate2",
+ "futures-util",
+ "getrandom 0.4.4",
+ "keyring",
+ "keyring-core",
+ "linux-keyutils-keyring-store",
+ "napas-core",
+ "rpassword",
+ "serde",
+ "sonic-rs",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "url",
+ "wreq",
+ "zeroize",
+]
+
+[[package]]
+name = "napas-spotify"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "dotenvy",
+ "getrandom 0.4.4",
+ "keyring",
+ "serde",
+ "sha2",
+ "sonic-rs",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "wreq",
+ "zeroize",
+]
+
+[[package]]
+name = "napas-telegram"
+version = "0.1.0"
+dependencies = [
+ "dotenvy",
+ "grammers-client",
+ "grammers-mtsender",
+ "grammers-session",
+ "napas-core",
+ "serde",
+ "sonic-rs",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "ndk-context"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3704,120 +3818,6 @@ dependencies = [
  "ipnet",
  "num-traits",
  "smallvec 1.16.6",
-]
-
-[[package]]
-name = "prism-core"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "blake2",
- "chacha20poly1305",
- "chrono",
- "getrandom 0.3.4",
- "pulldown-cmark 0.13.6",
- "rkyv",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "windows-sys 0.101.0",
- "zeroize",
-]
-
-[[package]]
-name = "prism-discord"
-version = "0.1.0"
-dependencies = [
- "apple-native-keyring-store",
- "brotli",
- "bytes",
- "chrono",
- "dotenvy",
- "flate2",
- "futures-util",
- "getrandom 0.4.4",
- "keyring",
- "keyring-core",
- "linux-keyutils-keyring-store",
- "prism-core",
- "rpassword",
- "serde",
- "sonic-rs",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "url",
- "wreq",
- "zeroize",
-]
-
-[[package]]
-name = "prism-spotify"
-version = "0.1.0"
-dependencies = [
- "base64",
- "dotenvy",
- "getrandom 0.4.4",
- "keyring",
- "serde",
- "sha2",
- "sonic-rs",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "wreq",
- "zeroize",
-]
-
-[[package]]
-name = "prism-telegram"
-version = "0.1.0"
-dependencies = [
- "dotenvy",
- "grammers-client",
- "grammers-mtsender",
- "grammers-session",
- "prism-core",
- "serde",
- "sonic-rs",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "prism-ui"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "chrono",
- "flate2",
- "image",
- "makepad-audio-decode",
- "makepad-opus",
- "makepad-platform-video",
- "makepad-widgets",
- "prism-core",
- "prism-discord",
- "prism-spotify",
- "prism-telegram",
- "rasterlottie",
- "rfd",
- "rusty_vp9",
- "serde_json",
- "tempfile",
- "tokio",
- "webm-iterable",
- "windows-sys 0.101.0",
- "zeroize",
- "zxcvbn",
 ]
 
 [[package]]

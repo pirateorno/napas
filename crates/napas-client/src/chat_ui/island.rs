@@ -2,7 +2,7 @@
 //! window that grows into a card. It holds the playing track (`music.rs`):
 //! compact with the cover and an equalizer, a card with lyrics, time and
 //! buttons while the mouse is over it. A new message from another chat takes
-//! its place for a while. While Prism is in the background the island lives
+//! its place for a while. While Napas is in the background the island lives
 //! in a topmost window at the top of the desktop (`island_window.rs`).
 
 use napas_telegram::split_topic;
@@ -55,7 +55,7 @@ pub(super) struct Island {
     /// The chat of the message on the island.
     pub(super) chat: Option<EntityId>,
     message_timer: Timer,
-    /// Prism's own window is in the background: the island goes to the desktop.
+    /// Napas's own window is in the background: the island goes to the desktop.
     pub(super) background: bool,
     /// The island is on the desktop now, not in the window.
     notice: bool,
@@ -290,7 +290,7 @@ impl App {
         }
     }
 
-    /// Focus, timers and the mouse: the island follows Prism's window between
+    /// Focus, timers and the mouse: the island follows Napas's window between
     /// the window and the desktop.
     pub(super) fn island_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
         // Once Makepad has made the island window it hides until it is needed.

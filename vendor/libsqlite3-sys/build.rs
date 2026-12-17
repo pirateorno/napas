@@ -173,7 +173,7 @@ mod build_bundled {
                 (dir.to_owned(), dir.join(sqlcipher_src::SOURCE_FILE))
             }
             _ => {
-                // Prism: SQLite3 Multiple Ciphers instead of plain SQLite, so databases can be
+                // Napas: SQLite3 Multiple Ciphers instead of plain SQLite, so databases can be
                 // encrypted at rest without OpenSSL (`PRAGMA key`). Plain databases still open.
                 let _ = lib_name;
                 let dir = sqlite3mc_src::source_dir();

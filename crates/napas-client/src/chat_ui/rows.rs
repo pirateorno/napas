@@ -567,7 +567,7 @@ impl App {
                         || (video.is_some() && matches!(body, "[Видео]" | "[Кружок]"))
                         || (sticker.is_some() && body == "[Стикер]")))
                 // The card or the player already says what the file is.
-                // Older Prism builds sent "[Голосовое]" as a real caption, escaped by Markdown.
+                // Older Napas builds sent "[Голосовое]" as a real caption, escaped by Markdown.
                 || (document.is_some()
                     && matches!(plain.trim(), "[Файл]" | "[Голосовое]"))
                 // The poll card shows the question itself.

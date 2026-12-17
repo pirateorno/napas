@@ -47,7 +47,7 @@ pub fn render(body: &str, revealed: &HashSet<usize>, now_seconds: i64) -> String
             .then_some(range)
         })
         .collect();
-    let mut marker = String::from("\u{e000}prism-field-");
+    let mut marker = String::from("\u{e000}napas-field-");
     while body.contains(&marker) {
         marker.push('x');
     }
@@ -71,7 +71,7 @@ pub fn render(body: &str, revealed: &HashSet<usize>, now_seconds: i64) -> String
                     } else {
                         label.push_str("Спойлер ▪ показать");
                     }
-                    let link = format!("<a id=\"spoiler-{spoiler}\" href=\"prism-spoiler:{spoiler}\">{label}</a>");
+                    let link = format!("<a id=\"spoiler-{spoiler}\" href=\"napas-spoiler:{spoiler}\">{label}</a>");
                     spoiler += 1;
                     (length + 4, link)
                 })

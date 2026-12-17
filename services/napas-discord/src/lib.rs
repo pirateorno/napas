@@ -33,7 +33,7 @@ pub use session::{
 #[cfg(feature = "transport")]
 use napas_core::{
     adapter::{ActionOutcome, AdapterError, AdapterFuture, ServiceAction, ServiceAdapter},
-    events::{ConnectionState, EventBus, PrismEvent},
+    events::{ConnectionState, EventBus, NapasEvent},
     model::{EntityId, ServiceId, StateSnapshot, UnifiedUser},
 };
 
@@ -126,7 +126,7 @@ impl ServiceAdapter for DiscordAdapter {
                 avatar_url: None,
             };
             self.online = Some((events.clone(), user));
-            events.publish(PrismEvent::ConnectionChanged {
+            events.publish(NapasEvent::ConnectionChanged {
                 service,
                 state: ConnectionState::Online,
             });
@@ -137,7 +137,7 @@ impl ServiceAdapter for DiscordAdapter {
     fn disconnect(&mut self) -> AdapterFuture<'_, ()> {
         Box::pin(async move {
             if let Some((events, _)) = self.online.take() {
-                events.publish(PrismEvent::ConnectionChanged {
+                events.publish(NapasEvent::ConnectionChanged {
                     service: self.service(),
                     state: ConnectionState::Offline,
                 });

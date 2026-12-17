@@ -56,7 +56,7 @@ pub fn start(_output: ToUISender<LoginEvent>) -> Option<SyncSender<LoginCommand>
 
 #[cfg(feature = "discord-login")]
 pub fn start(output: ToUISender<LoginEvent>) -> Option<SyncSender<LoginCommand>> {
-    let path = std::env::var_os("PRISM_ENV_FILE").map_or_else(|| ".env".into(), Into::into);
+    let path = std::env::var_os("NAPAS_ENV_FILE").map_or_else(|| ".env".into(), Into::into);
     Some(network::start_at(output, path))
 }
 

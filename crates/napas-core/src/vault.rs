@@ -18,7 +18,7 @@ use chacha20poly1305::{
 use zeroize::Zeroizing;
 
 const FILE: &str = "vault.bin";
-const MAGIC: &[u8; 12] = b"PRISM-VAULT1";
+const MAGIC: &[u8; 12] = b"NAPAS-VAULT1";
 const SALT: usize = 16;
 const NONCE: usize = 24;
 const HEADER: usize = MAGIC.len() + SALT + 12;
@@ -43,8 +43,8 @@ impl Key {
     /// Makes this key encrypt the profile's files (SQLite, snapshot, media, Telegram session).
     /// One vault per process, so the at-rest key is process-wide like the files it guards.
     pub fn activate(&self) {
-        *DATA_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"prism/files"));
-        *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"prism/sqlite"));        #[cfg(windows)]
+        *DATA_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"napas/files"));
+        *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"napas/sqlite"));        #[cfg(windows)]
         for slot in [&DATA_KEY, &DATABASE_KEY] {
             // Keeps the keys' page in RAM: never written to pagefile.sys (hiberfil.sys can still hold it).
             let address = (slot as *const RwLock<_>).cast::<std::ffi::c_void>();
@@ -56,7 +56,7 @@ impl Key {
 static DATA_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
 static DATABASE_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
 /// Prefix of files sealed with the data key; anything else is a legacy plaintext file.
-const SEALED: &[u8; 10] = b"PRISM-ENC1";
+const SEALED: &[u8; 10] = b"NAPAS-ENC1";
 
 fn subkey(key: &[u8; 32], purpose: &[u8]) -> Zeroizing<[u8; 32]> {
     use blake2::{Blake2sMac256, digest::Mac};

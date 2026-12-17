@@ -41,7 +41,7 @@ const RESERVED: [&str; 20] = [
     "stars_topup",
 ];
 
-/// A link Prism opens itself instead of the browser.
+/// A link Napas opens itself instead of the browser.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TelegramLink {
     /// `t.me/name` or `t.me/name/123`.

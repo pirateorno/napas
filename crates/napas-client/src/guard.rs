@@ -1,4 +1,4 @@
-//! Windows process protection for the vault: harder to read Prism's memory or slip code into it,
+//! Windows process protection for the vault: harder to read Napas's memory or slip code into it,
 //! plus the signals that lock the vault (global hotkey, locked workstation, idle, debugger).
 //!
 //! Without admin rights other programs cannot read the process; an admin still can, these only
@@ -42,7 +42,7 @@ pub(crate) fn take_panic() -> bool {
 }
 
 /// The vault should close: the workstation is locked, nobody touched input for `idle_ms`,
-/// or (release builds) a debugger attached to Prism.
+/// or (release builds) a debugger attached to Napas.
 pub(crate) fn should_lock(idle_ms: u32) -> bool {
     // OpenInputDesktop fails while Windows shows its lock screen (the input desktop is Winlogon).
     let desktop = unsafe { OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP) };
@@ -98,7 +98,7 @@ unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) 
 /// Best effort: each step can fail on older Windows without affecting the others.
 fn harden() {
     unsafe {
-        // Same-user programs may see, wait for and end Prism (Task Manager, Stop-Process need
+        // Same-user programs may see, wait for and end Napas (Task Manager, Stop-Process need
         // TERMINATE | QUERY_INFORMATION | QUERY_LIMITED | READ_CONTROL | SYNCHRONIZE = 0x121401),
         // but get no memory reads or writes, injected threads or handle duplication.
         // SYSTEM keeps full access; elevated admins with SeDebugPrivilege still pass.
@@ -122,7 +122,7 @@ fn harden() {
         // No DLLs from network shares or low-integrity files, System32 first.
         let image_load: u32 = 0b1 | 0b10 | 0b100; // NoRemoteImages | NoLowMandatoryLabelImages | PreferSystem32Images
         SetProcessMitigationPolicy(ProcessImageLoadPolicy, (&image_load as *const u32).cast::<c_void>(), 4);
-        // No AppInit_DLLs, Winsock LSPs or other programs' global window hooks loading into Prism.
+        // No AppInit_DLLs, Winsock LSPs or other programs' global window hooks loading into Napas.
         let extension_points: u32 = 1;
         SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, (&extension_points as *const u32).cast::<c_void>(), 4);
         // A crash dump would hold the vault key: keep Windows Error Reporting from writing one.

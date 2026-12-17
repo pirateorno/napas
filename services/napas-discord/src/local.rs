@@ -4,7 +4,7 @@ use std::{
 };
 
 use napas_core::{
-    events::{EventBus, PrismEvent},
+    events::{EventBus, NapasEvent},
     model::{ChatMessage, EntityId, ReadState, StateSnapshot, UnifiedUser},
     storage::{MessageHit, StorageEngine, StorageError},
 };
@@ -145,7 +145,7 @@ impl LocalSession {
                 None => self.state.read_states.push(read.clone()),
             }
             self.refresh_cache();
-            self.bus.publish(PrismEvent::ReadStateChanged(read.clone()));
+            self.bus.publish(NapasEvent::ReadStateChanged(read.clone()));
         }
         Ok((rows, read))
     }
@@ -190,7 +190,7 @@ impl LocalSession {
         let row = self.owned_message(id)?;
         self.store.remove_message(id)?;
         self.refresh_cache();
-        self.bus.publish(PrismEvent::MessageRemoved {
+        self.bus.publish(NapasEvent::MessageRemoved {
             message: id.clone(),
             channel: row.message.channel,
         });
@@ -206,7 +206,7 @@ impl LocalSession {
     }
 
     pub fn typing(&self, channel: EntityId, active: bool) {
-        self.bus.publish(PrismEvent::Typing {
+        self.bus.publish(NapasEvent::Typing {
             channel,
             user: self.user.id.clone(),
             active,
@@ -225,7 +225,7 @@ impl LocalSession {
         self.store.save_chat_message(&row)?;
         self.refresh_cache();
         self.bus
-            .publish(PrismEvent::MessageUpserted(row.message.clone().into()));
+            .publish(NapasEvent::MessageUpserted(row.message.clone().into()));
         Ok(row)
     }
 

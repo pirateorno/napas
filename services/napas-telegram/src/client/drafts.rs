@@ -1,13 +1,13 @@
 //! Cloud drafts: the unsent text of each chat, shared by the account's devices
 //! (messages.saveDraft, messages.getAllDrafts and updateDraftMessage).
-//! Prism keeps the text; reply targets and media of drafts stay on the server.
+//! Napas keeps the text; reply targets and media of drafts stay on the server.
 
 use napas_core::storage::Draft;
 
 use super::*;
 
 /// A draft update for a chat. Forum topics and saved-message threads keep
-/// their own drafts, which Prism does not show yet.
+/// their own drafts, which Napas does not show yet.
 fn draft_model(update: tl::types::UpdateDraftMessage) -> Option<Draft> {
     if update.top_msg_id.is_some() || update.saved_peer_id.is_some() {
         return None;

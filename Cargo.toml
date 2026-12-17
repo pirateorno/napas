@@ -39,7 +39,7 @@ strip = "debuginfo"
 
 # `cargo run` builds the debug profile. Unoptimized Makepad (text layout,
 # drawing), grammers (MTProto crypto), SQLite and the image codecs make the
-# client lag and burn CPU, so dependencies are always optimized; only Prism's
+# client lag and burn CPU, so dependencies are always optimized; only Napas's
 # own crates stay quick to rebuild.
 [profile.dev.package."*"]
 opt-level = 2

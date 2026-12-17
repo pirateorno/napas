@@ -29,3 +29,7 @@ rustc-ice-*.txt
 accounts/
 *.log
 *.tmp
+
+# merge.py output
+/napas_merged.txt
+__pycache__/

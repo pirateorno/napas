@@ -232,7 +232,7 @@ impl RoundEncoder {
     pub(crate) fn start() -> Result<Self, String> {
         let (messages, inbox) = sync_channel(QUEUED_FRAMES);
         std::thread::Builder::new()
-            .name("prism-round-encoder".into())
+            .name("napas-round-encoder".into())
             .spawn(move || encode(inbox))
             .map_err(|error| error.to_string())?;
         Ok(Self {
@@ -276,7 +276,7 @@ impl RoundEncoder {
 fn encode(inbox: Receiver<Message>) {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
-        "prism-round-{}-{}.mp4",
+        "napas-round-{}-{}.mp4",
         std::process::id(),
         SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));

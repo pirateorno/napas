@@ -34,7 +34,7 @@ impl StorageEngine {
 
     /// Closes the open session of `user` at `at` (its last-seen time). Returns whether one was open.
     pub fn presence_offline(&self, user: &EntityId, at: i64) -> Result<bool, StorageError> {
-        // Last-seen can predate the moment Prism saw the account come online.
+        // Last-seen can predate the moment Napas saw the account come online.
         let closed = self.messages.execute(
             "UPDATE presence_log SET online_to = max(online_from, ?3)
              WHERE service = ?1 AND user_id = ?2 AND online_to IS NULL",
@@ -90,7 +90,7 @@ mod tests {
         assert!(engine.presence_offline(&user, 160).unwrap());
         assert!(!engine.presence_offline(&user, 170).unwrap());
         engine.presence_online(&user, 300).unwrap();
-        // Last seen before Prism noticed the session: the span never ends before it starts.
+        // Last seen before Napas noticed the session: the span never ends before it starts.
         engine.presence_offline(&user, 250).unwrap();
         engine.presence_online(&user, 400).unwrap();
         assert_eq!(

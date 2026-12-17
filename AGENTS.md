@@ -11,7 +11,7 @@
 - **Telegram** (личный клиент на базе `grammers` 0.12: вход с 2FA, диалоги, папки/фильтры, фото/документы/Lightbox, ответы, правка/удаление, анти-удаление, реакции, закреплённые сообщения, статусы прочтения и набора, Избранное/Архив).
 - **Discord** (клиент личного аккаунта: локальная модель `READY`, REST/Gateway транспорт на `wreq` + `sonic-rs`, нативный экран входа, `mock_discord`, Keyring; доработка дерева каналов, прав, медиа и голоса идёт по `DISCORD_CHECKLIST.md`).
 
-Общий мастер-план развития (включая будущие этапы: Floating Island / оверлей Windows, изолированные профили с анти-докс фильтром, `prism-audio` + Galaxy Buds 3 FE + YouTube, сырые логи + Whisper + MCP, P2P-синк на `iroh + loro`, WASM-плагины и Android) зафиксирован в `PLAN.txt`.
+Общий мастер-план развития (включая будущие этапы: Floating Island / оверлей Windows, изолированные профили с анти-докс фильтром, `napas-audio` + Galaxy Buds 3 FE + YouTube, сырые логи + Whisper + MCP, P2P-синк на `iroh + loro`, WASM-плагины и Android) зафиксирован в `PLAN.txt`.
 
 ---
 
@@ -47,23 +47,23 @@ napas/
 1. **`crates/napas-core`** (`src/lib.rs`)
    - `model.rs` — унифицированные модели с идентификаторами сервиса (`ServiceId`, `EntityId`, `UnifiedUser`, `UnifiedGuild`, `UnifiedChannel`, `ChannelKind`, `GuildFolder`, `UnifiedMessage`, `StateSnapshot`, `ReadState`, `PresenceStatus`, `RelationshipKind`, `UnifiedAudioTrack`, реакции и др.).
    - `adapter.rs` — объектобезопасный асинхронный трейт `ServiceAdapter` (`connect`, `disconnect`, `synchronize`, `execute(ServiceAction)`) и `ToolDescriptor` (задел под подтверждаемые действия через MCP).
-   - `events.rs` — `EventBus` на ограниченном `tokio::sync::broadcast` (`PrismEvent`, `ConnectionState`).
+   - `events.rs` — `EventBus` на ограниченном `tokio::sync::broadcast` (`NapasEvent`, `ConnectionState`).
    - `extensions.rs` — трейты-заглушки для будущих модулей без затягивания их зависимостей в ядро: `AudioEngine`, `McpRegistry`, `SyncEngine`, `PluginHost`.
    - `markdown.rs` — общий разбор Markdown (`pulldown-cmark`).
    - `vault.rs` — сейф мастер-пароля: Argon2id → KEK → случайный DEK в `vault.bin` профиля (XChaCha20-Poly1305, заголовок — AAD, стоимость Argon2 из файла ограничена). После `Key::activate()` подключи DEK шифруют профиль: `vault::seal`/`unseal` для `state.rkyv`, `MediaCache` и `telegram.session` (старые открытые файлы читаются как есть), ключ SQLite — в `storage::connect`. `vault/tpm.rs` (Windows) — вход по PIN: DEK дополнительно обёрнут RSA-ключом в TPM (`vault.tpm`); тест с настоящим TPM помечен `#[ignore]`, т.к. тратит попытку счётчика блокировки.
-   - **Переименование Prism → Napas Client:** крейты стали `napas-*`, папка профиля — `%LOCALAPPDATA%\Napas Client` (старая `Prism` переносится при первом запуске). Не меняй ради «единообразия» то, что уже лежит на диске или в ОС: сигнатуры `PRISM-SNAPSHOT`/`PRISM-VAULT1`/`PRISM-ENC1`, имя ключа TPM `Prism-Vault-*`, службы keyring `prism-discord-loopback` и `prism-spotify`, переменные `PRISM_*` в `.env` — иначе старые данные и входы перестанут читаться.
+   - **Бывший Prism:** всё в коде, файлах и ОС называется Napas (крейты `napas-*`, сигнатуры `NAPAS-*`, keyring `napas-*`, переменные `NAPAS_*`). Единственное исключение — перенос старой папки `%LOCALAPPDATA%\Prism` в `Napas Client` в `chat_worker::profile()`; его не трогай.
    - `personas.rs` — Группы и Персоны: `Registry` в `personas.json` (запечатан сейфом). Данные Персоны — в `personas/<id>/`, а у первой (`main`) — в корне профиля. Корень (`chat_worker::profile()`) хранит только общее: `vault.bin`, `vault.tpm`, `personas.json`.
    - `storage.rs` + `storage/` (`chat.rs`, `chat.sql`, `anti_delete.sql`, `reactions.sql`, `client_state.rs`, `client_state.sql`, `media.rs`, `schema.sql`) — `StorageEngine` и `MediaCache`.
 
 2. **`crates/napas-client`** (`src/lib.rs`, `src/main.rs`)
-   - UI на `makepad-widgets 2.0.0 (Git, rev в Cargo.toml)`, `PortalList` для виртуализированных списков. **Вся разметка `script_mod!`, GPU-шейдеры (`PrismMaterial`) и шаблоны виджетов лежат в `src/lib.rs`**, а логика экрана чата — в `chat_ui.rs`.
+   - UI на `makepad-widgets 2.0.0 (Git, rev в Cargo.toml)`, `PortalList` для виртуализированных списков. **Вся разметка `script_mod!`, GPU-шейдеры (`NapasMaterial`) и шаблоны виджетов лежат в `src/lib.rs`**, а логика экрана чата — в `chat_ui.rs`.
    - `chat_ui.rs`, `telegram_ui.rs`, `telegram_media.rs`, `login_ui.rs` — экраны и виджеты чатов, медиа/Lightbox и входа.
      - **Важно про вставку картинок на Windows (`telegram_media.rs` / `chat_ui.rs`):** в `telegram_media::windows_paste` используется Win32-хук `WH_GETMESSAGE`, который устанавливается в `run()` в потоке Win32 до запуска Makepad 2 и для вставки изображения подменяет `Ctrl+V` на `VK_F12` через защёлку `IMAGE_PASTE` (`take_image_paste()`). Не удаляй обработку `KeyCode::F12` в `chat_ui.rs` как «лишнюю».
    - `vault_ui.rs` — экран сейфа: до первого входа `start_session` (воркеры, Spotify, вход Discord) не вызывается; позже блокировка (Ctrl+Shift+L, простой, Win+L) лишь зануляет ключ и скрывает `app_body`. `guard.rs` (Windows) — защита процесса, глобальная Ctrl+Alt+Shift+L (экстренный выход) и сигналы блокировки.
    - **SQLite = SQLite3 Multiple Ciphers:** `vendor/libsqlite3-sys` (форк 0.41.0 через `[patch.crates-io]`) собирает `sqlite3mc-src` вместо обычного `sqlite3.c`. При обновлении `rusqlite` обнови и форк, иначе шифрование базы пропадёт.
    - `chat_worker.rs` + `chat_worker/{network.rs, telegram.rs}`, `login_worker.rs` — фоновые Tokio-воркеры; обновление UI идёт через `ToUISender<Response>` + `SignalToUI`.
    - Фичи в `crates/napas-client/Cargo.toml`:
-     - `default = ["fixture-preview", "telegram"]` — без BoringSSL на Android; на Windows BoringSSL приходит всегда через `napas-spotify` (вкладка «Музыка», `PRISM_SPOTIFY_CLIENT_ID` в `.env`).
+     - `default = ["fixture-preview", "telegram"]` — без BoringSSL на Android; на Windows BoringSSL приходит всегда через `napas-spotify` (вкладка «Музыка», `NAPAS_SPOTIFY_CLIENT_ID` в `.env`).
      - `fixture-preview` — предпросмотр на данных `services/napas-discord/tests/sample_ready.json`.
      - `telegram` — интеграция с `napas-telegram`, декодирование картинок (`image`), буфер обмена (`arboard`) и диалог файлов (`rfd`) на десктопе.
      - `discord-login` — включает нативный экран входа Discord (`napas-discord/transport` + BoringSSL) и модули `chat_worker/network.rs` и `login_worker.rs` (`network`).
@@ -84,7 +84,7 @@ napas/
 
 4. **`services/napas-telegram`**
    - Обёртка над `grammers-client` / `grammers-mtsender` / `grammers-session` (`0.12`).
-   - `config.rs` — загрузка `PRISM_TG_API_ID` / `PRISM_TG_API_HASH`.
+   - `config.rs` — загрузка `NAPAS_TG_API_ID` / `NAPAS_TG_API_HASH`.
    - `session.rs`, `file_session.rs` — `TelegramSession`, шаги авторизации (`LoginState`), файловая сессия.
      - **Инвариант `FileSession` (`telegram.session`):** этот JSON-файл хранит только `api_id`, `home_dc`, `dc_options`, `peers` (`access_hash`), `updates` (`UpdatesState`) и `dialog_states`, а сами сообщения и медиа лежат отдельно в `StorageEngine` (`accounts/<id>/messages.sqlite3`).
    - `client.rs` — `TelegramClient`, `TelegramDialogs`, `TelegramMessage`, события, работа с историей, отправкой, медиа, реакциями, закрепами.
@@ -98,9 +98,9 @@ napas/
 
 1. **Никакой сети и SQLite в UI-потоке.**
    Весь ввод-вывод, SQLite и сетевые вызовы выполняются в фоновых воркерах Tokio. UI общается через ограниченные очереди команд (backpressure).
-   - **Фактический транспорт в UI vs `EventBus`:** сейчас реальные воркеры (`chat_worker/telegram.rs` и `chat_worker/network.rs`) отправляют обновления в UI напрямую через `ToUISender<Response>` + `SignalToUI` в обход `EventBus`. Через `EventBus` пока работает только оффлайн-стенд `LocalSession` (и там `chat_worker.rs` читает лишь `PrismEvent::Typing`). При этом `EventBus` — целевой контракт для межсервисных событий, будущих модулей и `activity_log`; при подписке на него в случае `Lagged` нужно перезагружать свежую проекцию/страницу, а не падать.
+   - **Фактический транспорт в UI vs `EventBus`:** сейчас реальные воркеры (`chat_worker/telegram.rs` и `chat_worker/network.rs`) отправляют обновления в UI напрямую через `ToUISender<Response>` + `SignalToUI` в обход `EventBus`. Через `EventBus` пока работает только оффлайн-стенд `LocalSession` (и там `chat_worker.rs` читает лишь `NapasEvent::Typing`). При этом `EventBus` — целевой контракт для межсервисных событий, будущих модулей и `activity_log`; при подписке на него в случае `Lagged` нужно перезагружать свежую проекцию/страницу, а не падать.
 2. **Двухуровневое локальное хранилище (`StorageEngine`) — по одному владельцу на профиль.**
-   - **Снимок (`rkyv`)**: навигация и последние сообщения; лимит `MAX_SNAPSHOT_BYTES = 16 MiB`, версионированный заголовок (`PRISM-SNAPSHOT`), запись через временный файл с атомарной заменой, чтение без десериализации через `rkyv::access`. Секреты (токены, параметры Resume) в снимок **не** попадают.
+   - **Снимок (`rkyv`)**: навигация и последние сообщения; лимит `MAX_SNAPSHOT_BYTES = 16 MiB`, версионированный заголовок (`NAPAS-SNAPSHOT`), запись через временный файл с атомарной заменой, чтение без десериализации через `rkyv::access`. Секреты (токены, параметры Resume) в снимок **не** попадают.
    - **SQLite (`rusqlite/bundled`)**: WAL-режим, `FTS5` для поиска по сообщениям, триггеры, мягкое удаление (`deleted_at` / `anti_delete.sql`), история правок и реакции.
    - **Дисковый LRU (`MediaCache`)**: лимит по байтам и верхняя граница по количеству записей (4096).
 3. **Строго BoringSSL, никакого `openssl-sys`.**
@@ -108,7 +108,7 @@ napas/
 4. **Безопасность и границы транспорта.**
    - JSON на сетевой границе разбирается через `sonic-rs`.
    - Пароли, токены, MFA-коды и тикеты в памяти оборачиваются/зануляются через `zeroize`, в ОС хранятся через `keyring`.
-   - По умолчанию транспорт Discord настроен на loopback (см. `.env.example`); удалённый Discord включается явно через `PRISM_ALLOW_DISCORD_REMOTE=1`.
+   - По умолчанию транспорт Discord настроен на loopback (см. `.env.example`); удалённый Discord включается явно через `NAPAS_ALLOW_DISCORD_REMOTE=1`.
    - Не обходить анти-бот/CAPTCHA механизмы и не подменять TLS-отпечатки без явной задачи от пользователя.
 
 ---
@@ -219,5 +219,5 @@ cargo rustc --locked -p napas-client --lib --target aarch64-linux-android --crat
 
 1. Перед крупной доработкой сверься с `PLAN.txt` и `DISCORD_CHECKLIST.md`, чтобы не нарушать текущий этап и архитектурные границы.
 2. Если задача касается протокола Discord/Telegram, неочевидной обработки событий или воспроизведения поведения официального/нативного клиента — сначала найди аналогичный узел в `sources/` (`Serein-main`, `td-master`, `tdesktop-dev`) и проверь детали реализации там.
-3. Пиши компактные, неблокирующие изменения: сетевую логику и парсинг держи в `services/prism-*`, общие модели/БД — в `crates/napas-core`, отображение и взаимодействие с Makepad — в `crates/napas-client`.
+3. Пиши компактные, неблокирующие изменения: сетевую логику и парсинг держи в `services/napas-*`, общие модели/БД — в `crates/napas-core`, отображение и взаимодействие с Makepad — в `crates/napas-client`.
 4. После изменений прогоняй `cargo test --locked --workspace` (или таргетированные тесты + проверку UI-сборки) и `./scripts/check-tls-deps.ps1`, если менялись зависимости или `Cargo.lock`.

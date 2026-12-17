@@ -59,7 +59,7 @@ pub fn entities_to_markdown(text: &str, entities: &[MessageEntity]) -> String {
             spoilers.push(span.range.clone());
         }
     }
-    // Prism looks for spoilers outside of links and code. Crossing ranges cannot be nested.
+    // Napas looks for spoilers outside of links and code. Crossing ranges cannot be nested.
     spans.retain(|span| {
         if span.style == Style::Spoiler {
             return false;
@@ -117,7 +117,7 @@ pub fn entities_to_markdown(text: &str, entities: &[MessageEntity]) -> String {
             Style::Url(_) | Style::Mention => {
                 let url = match style {
                     Style::Mention => format!("https://t.me/{}", content.trim_start_matches('@')),
-                    // tg:// links become their t.me form, which Prism opens itself.
+                    // tg:// links become their t.me form, which Napas opens itself.
                     Style::Url(Some(target)) if target.starts_with("tg:") => {
                         crate::client::web_link(target).unwrap_or_default()
                     }
@@ -198,7 +198,7 @@ fn span<'a>(
 fn escape(result: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
-            // Entity references keep these out of Prism's delimiter scan.
+            // Entity references keep these out of Napas's delimiter scan.
             '\\' => result.push_str("&#92;"),
             '|' => result.push_str("&#124;"),
             ch if ch.is_ascii_punctuation() => {
@@ -317,7 +317,7 @@ mod tests {
             hidden.contains("href=\"https://example.org/a(b)\">ссылка</a>"),
             "{hidden}"
         );
-        assert!(hidden.contains("prism-spoiler:0"));
+        assert!(hidden.contains("napas-spoiler:0"));
         assert!(!hidden.contains("тайна"));
         assert!(render(&markdown, &HashSet::from([0]), 0).contains("тайна"));
     }
@@ -448,8 +448,8 @@ mod tests {
             .into(),
         ];
         let html = render(&entities_to_markdown(text, &entities), &HashSet::new(), 0);
-        assert!(html.contains("prism-spoiler:0"));
-        assert!(html.contains("prism-spoiler:1"));
+        assert!(html.contains("napas-spoiler:0"));
+        assert!(html.contains("napas-spoiler:1"));
         assert!(
             !html.contains("secret") && !html.contains("second") && !html.contains("javascript")
         );

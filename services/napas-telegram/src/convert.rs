@@ -138,7 +138,7 @@ pub(crate) fn reply_thread(message: &Message) -> Option<i32> {
     header.reply_to_top_id.or(header.reply_to_msg_id)
 }
 
-// Telegram allocates channel message IDs per channel and other message IDs per account.// Ordinary delete updates only carry IDs, so their Prism IDs must be usable without a peer.
+// Telegram allocates channel message IDs per channel and other message IDs per account.// Ordinary delete updates only carry IDs, so their Napas IDs must be usable without a peer.
 pub(crate) fn message_id(peer: Option<PeerId>, id: i32) -> EntityId {
     match peer.filter(|peer| peer.kind() == PeerKind::Channel) {
         Some(peer) => entity_id(format!(

@@ -260,7 +260,7 @@ impl MfaOptions {
     }
 }
 
-/// An hCaptcha challenge requested by a sign-in answer. The user solves it; Prism never does.
+/// An hCaptcha challenge requested by a sign-in answer. The user solves it; Napas never does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CaptchaChallenge {
     pub service: String,

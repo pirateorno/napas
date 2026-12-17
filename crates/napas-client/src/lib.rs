@@ -77,7 +77,7 @@ script_mod! {
         draw_text +: { color: (C_TEXT), text_style: theme.font_bold { font_size: 13 } }
     }
 
-    let PrismMaterial = {
+    let NapasMaterial = {
         glow: fn(p, center, spread, frost) {
             let q = (p - center) / (spread + vec2(frost, frost));
             return exp(-dot(q, q));
@@ -90,9 +90,9 @@ script_mod! {
 
         backdrop: fn(p, frost) {
             let graphite = mix(#101421, #090c14, smoothstep(10.0, 940.0, p.y));
-            let sapphire = PrismMaterial.glow(p, vec2(1010.0, 340.0), vec2(365.0, 270.0), frost);
-            let violet = PrismMaterial.glow(p, vec2(1110.0, 560.0), vec2(290.0, 225.0), frost);
-            let teal = PrismMaterial.glow(p, vec2(566.0, 654.0), vec2(308.0, 282.0), frost);
+            let sapphire = NapasMaterial.glow(p, vec2(1010.0, 340.0), vec2(365.0, 270.0), frost);
+            let violet = NapasMaterial.glow(p, vec2(1110.0, 560.0), vec2(290.0, 225.0), frost);
+            let teal = NapasMaterial.glow(p, vec2(566.0, 654.0), vec2(308.0, 282.0), frost);
 
             // A soft curved band runs behind the conversation. Frost widens the light
             // and reduces its intensity when the same backdrop is seen through glass.
@@ -111,7 +111,7 @@ script_mod! {
         show_bg: true
         draw_bg +: {
             pixel: fn() {
-                return PrismMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0);
+                return NapasMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0);
             }
         }
     }
@@ -145,7 +145,7 @@ script_mod! {
                 let bevel = clamp(curve * 0.45, 1.5, 6.0);
                 let lens = 1.0 - smoothstep(0.0, bevel, depth);
                 let sample_pos = p - normal * (lens * lens * self.lens_strength);
-                let sample = PrismMaterial.backdrop(self.rect_pos + sample_pos, self.frost);
+                let sample = NapasMaterial.backdrop(self.rect_pos + sample_pos, self.frost);
                 let glass = mix(self.tint.rgb, sample.rgb, self.transmission);
 
                 let diagonal = dot(self.pos, vec2(0.55, 0.45));
@@ -156,7 +156,7 @@ script_mod! {
                 let rim_light = top_left + bottom_right * 0.83;
                 let sheen = self.edge_light * (rim_light * lens * 0.25 + exp(-p.y * 0.12) * 0.08);
                 let reflection = #c8e5ff;
-                let lit = mix(glass, reflection.rgb, sheen) + PrismMaterial.grain(self.rect_pos + p);
+                let lit = mix(glass, reflection.rgb, sheen) + NapasMaterial.grain(self.rect_pos + p);
                 // Sdf2d takes straight color here, then premultiplies it with the coverage.
                 sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
                 sdf.stroke(vec4(0.79, 0.90, 1.0, 0.11 + self.edge_light * rim_light), 0.7);
@@ -205,13 +205,13 @@ script_mod! {
                 );
                 let edge = 1.0 - smoothstep(0.0, 10.0, -sdf.shape);
                 let sample_pos = self.rect_pos + p + vec2(12.0, -8.0) * edge;
-                let sample = PrismMaterial.backdrop(sample_pos, self.frost);
+                let sample = NapasMaterial.backdrop(sample_pos, self.frost);
                 let tint = mix(self.top_color.rgb, self.bottom_color.rgb, self.pos.y);
                 let glass = mix(tint, sample.rgb, self.transmission);
                 let highlight = exp(-p.y * 0.19) * (0.44 + 0.56 * (1.0 - self.pos.x));
                 let bounce = exp(-(self.rect_size.y - p.y) * 0.35) * self.pos.x;
                 let reflection = #c5e0f6;
-                let lit = mix(glass, reflection.rgb, highlight * 0.055) + PrismMaterial.grain(self.rect_pos + p);
+                let lit = mix(glass, reflection.rgb, highlight * 0.055) + NapasMaterial.grain(self.rect_pos + p);
                 sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
                 sdf.stroke(vec4(0.77, 0.87, 0.98, 0.09 + highlight * 0.16 + bounce * 0.20), 0.7);
                 return sdf.result;
@@ -232,7 +232,7 @@ script_mod! {
         draw_bg +: { color: #ffffff0c }
     }
 
-    let PrismMark = View{
+    let NapasMark = View{
         width: 40, height: 40
         show_bg: true
         draw_bg +: {
@@ -941,7 +941,7 @@ script_mod! {
                         width: Fill, height: 56, flow: Right
                         padding: Inset{ left: 20, right: 12, top: 4, bottom: 4 }
                         spacing: 4, align: Align{ y: 0.5 }
-                        PrismMark{ width: 30, height: 30 }
+                        NapasMark{ width: 30, height: 30 }
                         StrongLabel{ text: "Napas", margin: Inset{ left: 8, right: 16 }, draw_text +: { text_style +: { font_size: 13 } } }
                         persona_dot := View{
                             width: 10, height: 10, margin: Inset{ right: 6 }, show_bg: true
@@ -1150,7 +1150,7 @@ script_mod! {
                                             chat_title_block := View{
                                                 width: Fill, height: Fit, flow: Down, spacing: 2
                                                 channel_title := StrongLabel{ width: Fill, text: "general", draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
-                                                channel_context := SmallLabel{ width: Fill, text: "Discord / Prism Studio", draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 9.5 } } }
+                                                channel_context := SmallLabel{ width: Fill, text: "Discord / Napas Studio", draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 9.5 } } }
                                             }
                                         }
                                         open_profile := ChatAction{ width: Fill, height: Fill, text: "" }
@@ -1650,7 +1650,7 @@ script_mod! {
                             padding: 24, spacing: 8
                             View{
                                 width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                PrismMark{}
+                                NapasMark{}
                                 View{
                                     width: Fill, height: Fit, flow: Down, spacing: 4
                                     StrongLabel{ text: "Вход в Discord", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
@@ -1907,7 +1907,7 @@ script_mod! {
                             padding: 24, spacing: 8
                             View{
                                 width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                PrismMark{}
+                                NapasMark{}
                                 View{
                                     width: Fill, height: Fit, flow: Down, spacing: 4
                                     vault_title := StrongLabel{ text: "Сейф Napas", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
@@ -2221,7 +2221,7 @@ script_mod! {
                     }
                 }
             }
-            // Island over every window of the desktop while Prism is in the background.
+            // Island over every window of the desktop while Napas is in the background.
             // Made off screen; `island_window.rs` turns it into a topmost tool window.
             island_window := Window{
                 show_caption_bar: false
@@ -3888,7 +3888,7 @@ mod tests {
             "<del>зачёркнутый</del>",
             "00:01 UTC",
             "https://example.test",
-            "prism-spoiler:0",
+            "napas-spoiler:0",
             "<blockquote>",
             "<pre>",
         ] {

@@ -99,7 +99,7 @@ impl IslandWindow {
     }
 }
 
-/// Brings Prism's main window back from the tray or from behind others.
+/// Brings Napas's main window back from the tray or from behind others.
 pub(crate) fn raise_main() {
     if let Some(hwnd) = own_window(MAIN_TITLE) {
         unsafe {

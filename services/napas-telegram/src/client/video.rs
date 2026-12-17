@@ -2,7 +2,7 @@ use grammers_client::media::Document;
 
 use super::*;
 
-/// Videos played inside Prism are held in memory; larger ones are saved as files.
+/// Videos played inside Napas are held in memory; larger ones are saved as files.
 pub const MAX_VIDEO_BYTES: usize = 64 * 1024 * 1024;
 
 fn video_attribute(document: &Document) -> Option<&tl::types::DocumentAttributeVideo> {

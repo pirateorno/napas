@@ -97,7 +97,7 @@ impl App {
     }
 
     pub(crate) fn draft_changed(&mut self, cx: &mut Cx, text: &str) {
-        // Typing pauses save the draft, so closing Prism keeps it.
+        // Typing pauses save the draft, so closing Napas keeps it.
         #[cfg(feature = "telegram")]
         if self.chat.is_telegram() {
             cx.stop_timer(self.chat.draft_timer);

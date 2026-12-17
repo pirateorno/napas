@@ -41,11 +41,11 @@ impl SessionKeyring {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
         {
-            return Err(SessionConfigError::Invalid("PRISM_SESSION_PROFILE"));
+            return Err(SessionConfigError::Invalid("NAPAS_SESSION_PROFILE"));
         }
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
         {
-            const SERVICE: &str = "prism-discord-loopback";
+            const SERVICE: &str = "napas-discord-loopback";
             #[cfg(any(windows, target_os = "macos"))]
             let entry = keyring::Entry::new(SERVICE, profile).map_err(keyring_error)?;
             // keyring 3 used keyring-rs:{user}@{service}, not the new keyring: prefix.
@@ -229,7 +229,7 @@ impl TransportConfig {
     }
 
     /// Settings for the sign-in screen: the transport without any Authorization, and the
-    /// keyring profile (`PRISM_SESSION_PROFILE`, or `discord`). The keyring is not read.
+    /// keyring profile (`NAPAS_SESSION_PROFILE`, or `discord`). The keyring is not read.
     pub fn login_settings(
         path: impl AsRef<Path>,
     ) -> Result<(ConfiguredTransport, SessionKeyring), SessionConfigError> {
@@ -245,24 +245,24 @@ impl TransportConfig {
             .and_then(Iterator::collect)
             .map_err(|_| SessionConfigError::Environment)?;
         let get = |name| settings.get(name).ok_or(SessionConfigError::Missing(name));
-        let rest_url = Url::parse(get("PRISM_REST_URL")?)
-            .map_err(|_| SessionConfigError::Invalid("PRISM_REST_URL"))?;
-        let gateway_url = Url::parse(get("PRISM_GATEWAY_URL")?)
-            .map_err(|_| SessionConfigError::Invalid("PRISM_GATEWAY_URL"))?;
-        let identify = sonic_rs::from_str(get("PRISM_IDENTIFY_JSON")?)
-            .map_err(|_| SessionConfigError::Invalid("PRISM_IDENTIFY_JSON"))?;
+        let rest_url = Url::parse(get("NAPAS_REST_URL")?)
+            .map_err(|_| SessionConfigError::Invalid("NAPAS_REST_URL"))?;
+        let gateway_url = Url::parse(get("NAPAS_GATEWAY_URL")?)
+            .map_err(|_| SessionConfigError::Invalid("NAPAS_GATEWAY_URL"))?;
+        let identify = sonic_rs::from_str(get("NAPAS_IDENTIFY_JSON")?)
+            .map_err(|_| SessionConfigError::Invalid("NAPAS_IDENTIFY_JSON"))?;
         let mut headers = HeaderMap::new();
-        if let Some(raw) = settings.get("PRISM_HEADERS_JSON") {
+        if let Some(raw) = settings.get("NAPAS_HEADERS_JSON") {
             let values: HashMap<String, String> = sonic_rs::from_str(raw)
-                .map_err(|_| SessionConfigError::Invalid("PRISM_HEADERS_JSON"))?;
+                .map_err(|_| SessionConfigError::Invalid("NAPAS_HEADERS_JSON"))?;
             for (name, value) in values {
                 let name = HeaderName::try_from(name)
-                    .map_err(|_| SessionConfigError::Invalid("PRISM_HEADERS_JSON"))?;
+                    .map_err(|_| SessionConfigError::Invalid("NAPAS_HEADERS_JSON"))?;
                 if [AUTHORIZATION, PROXY_AUTHORIZATION, HOST].contains(&name) {
-                    return Err(SessionConfigError::Invalid("PRISM_HEADERS_JSON"));
+                    return Err(SessionConfigError::Invalid("NAPAS_HEADERS_JSON"));
                 }
                 let value = HeaderValue::try_from(value)
-                    .map_err(|_| SessionConfigError::Invalid("PRISM_HEADERS_JSON"))?;
+                    .map_err(|_| SessionConfigError::Invalid("NAPAS_HEADERS_JSON"))?;
                 headers.insert(name, value);
             }
         }
@@ -274,7 +274,7 @@ impl TransportConfig {
             identify,
         };
         let allow_discord_remote = settings
-            .get("PRISM_ALLOW_DISCORD_REMOTE")
+            .get("NAPAS_ALLOW_DISCORD_REMOTE")
             .is_some_and(|value| value == "1");
         config
             .validate(allow_discord_remote)
@@ -283,7 +283,7 @@ impl TransportConfig {
             config,
             allow_discord_remote,
         };
-        Ok((config, settings.get("PRISM_SESSION_PROFILE").cloned()))
+        Ok((config, settings.get("NAPAS_SESSION_PROFILE").cloned()))
     }
 
     fn validate(&mut self, allow_discord_remote: bool) -> Result<(), DiscordError> {

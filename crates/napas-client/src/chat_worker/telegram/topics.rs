@@ -7,7 +7,7 @@ use napas_telegram::{ForumTopic, split_topic};
 use super::{live::upsert_user, *};
 
 /// Whether a stored message's chat belongs to the chat an update names:
-/// Telegram names a forum where Prism files the message under one of its topics.
+/// Telegram names a forum where Napas files the message under one of its topics.
 pub(super) fn same_dialog(update: &EntityId, stored: &EntityId) -> bool {
     update == stored || split_topic(stored).is_some_and(|(forum, _)| &forum == update)
 }

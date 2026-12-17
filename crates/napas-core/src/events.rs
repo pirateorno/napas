@@ -12,7 +12,7 @@ pub enum ConnectionState {
 }
 
 #[derive(Clone, Debug)]
-pub enum PrismEvent {
+pub enum NapasEvent {
     ReadStateChanged(ReadState),
     Typing {
         channel: EntityId,
@@ -36,7 +36,7 @@ pub enum PrismEvent {
 /// Lossy notifications. After `Lagged`, subscribers reload their current projection.
 #[derive(Clone)]
 pub struct EventBus {
-    sender: broadcast::Sender<PrismEvent>,
+    sender: broadcast::Sender<NapasEvent>,
 }
 
 impl EventBus {
@@ -45,11 +45,11 @@ impl EventBus {
         Self { sender }
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<PrismEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<NapasEvent> {
         self.sender.subscribe()
     }
 
-    pub fn publish(&self, event: PrismEvent) {
+    pub fn publish(&self, event: NapasEvent) {
         let _ = self.sender.send(event);
     }
 }

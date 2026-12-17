@@ -1,4 +1,4 @@
-//! t.me links and @usernames opened inside Prism: chats the account is in
+//! t.me links and @usernames opened inside Napas: chats the account is in
 //! open directly, public chats open for reading with a join bar, invites ask
 //! before joining. The worker resolves and joins; other links go to the browser.
 
@@ -35,7 +35,7 @@ fn members(count: i32) -> String {
 }
 
 impl App {
-    /// Opens a t.me link inside Prism. Returns false for links that belong in the browser.
+    /// Opens a t.me link inside Napas. Returns false for links that belong in the browser.
     pub(super) fn follow_link(&mut self, cx: &mut Cx, url: &str) -> bool {
         if !self.chat.is_telegram() || TelegramLink::parse(url).is_none() {
             return false;

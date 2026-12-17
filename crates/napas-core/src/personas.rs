@@ -27,7 +27,7 @@ pub struct Persona {
     pub passport: Passport,
 }
 
-/// The Persona's legend. Only fields that Prism already enforces live here.
+/// The Persona's legend. Only fields that Napas already enforces live here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Passport {
     /// `socks5://[user:pass@]host:port`. When set, Telegram connects only through it: if the

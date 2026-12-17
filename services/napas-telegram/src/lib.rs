@@ -1,4 +1,4 @@
-//! A Telegram client for Prism.
+//! A Telegram client for Napas.
 //!
 //! Open a profile with [`TelegramSession::from_env`] or [`TelegramSession::connect`].
 //! Drive authorization with [`TelegramSession::login_state`] and the corresponding sign-in

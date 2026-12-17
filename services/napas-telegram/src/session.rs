@@ -106,7 +106,7 @@ impl TelegramSession {
             (
                 session
                     .api_id()?
-                    .ok_or(TelegramError::MissingConfig("PRISM_TG_API_ID"))?,
+                    .ok_or(TelegramError::MissingConfig("NAPAS_TG_API_ID"))?,
                 None,
             )
         };
@@ -166,7 +166,7 @@ impl TelegramSession {
                 phone.trim(),
                 self.api_hash
                     .as_deref()
-                    .ok_or(TelegramError::MissingConfig("PRISM_TG_API_HASH"))?,
+                    .ok_or(TelegramError::MissingConfig("NAPAS_TG_API_HASH"))?,
             )
             .await?;
         self.login = Login::Code(token);

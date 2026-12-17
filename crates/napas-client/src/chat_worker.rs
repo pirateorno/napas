@@ -13,7 +13,7 @@ use napas_core::model::MessageReaction;
 #[cfg(any(feature = "discord-login", feature = "telegram"))]
 use napas_core::model::UnifiedUser;
 use napas_core::{
-    events::{EventBus, PrismEvent},
+    events::{EventBus, NapasEvent},
     model::{ChatMessage, EntityId, ReadState, StateSnapshot},
     storage::{MessageHit, StorageEngine},
 };
@@ -139,7 +139,7 @@ pub enum Request {
     /// Finish and send a round video: local row, its encoder, microphone samples, their rate.
     #[cfg(feature = "telegram")]
     SendRound(ChatMessage, Box<crate::round::RoundEncoder>, Vec<f32>, f64),
-    /// Resolve a t.me link or username inside Prism.
+    /// Resolve a t.me link or username inside Napas.
     #[cfg(feature = "telegram")]
     OpenLink(String),
     /// Join the chat of a t.me link.
@@ -744,7 +744,7 @@ fn start_worker(
                 break;
             }
             while let Ok(event) = events.try_recv() {
-                if let PrismEvent::Typing {
+                if let NapasEvent::Typing {
                     channel,
                     user,
                     active,
@@ -770,7 +770,7 @@ fn start_worker(
 /// The profile root: vault, Persona list and app-wide settings. Each Persona's data lives in
 /// `napas_core::personas::Registry::directory(root, id)`.
 pub(crate) fn profile() -> PathBuf {
-    if let Some(directory) = std::env::var_os("PRISM_PROFILE_DIR") {
+    if let Some(directory) = std::env::var_os("NAPAS_PROFILE_DIR") {
         return directory.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_DATA_HOME"));
@@ -951,7 +951,7 @@ mod tests {
             .send(Request::EditText(channel.clone(), channel))
             .unwrap();
         requests
-            .send(Request::Search(7, "Prism".into(), None))
+            .send(Request::Search(7, "Napas".into(), None))
             .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {

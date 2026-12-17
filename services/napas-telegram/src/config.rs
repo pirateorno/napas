@@ -6,8 +6,8 @@ use std::{
 
 use crate::{Result, TelegramError};
 
-const API_ID: &str = "PRISM_TG_API_ID";
-const API_HASH: &str = "PRISM_TG_API_HASH";
+const API_ID: &str = "NAPAS_TG_API_ID";
+const API_HASH: &str = "NAPAS_TG_API_HASH";
 
 #[derive(Clone)]
 pub struct TelegramConfig {
@@ -40,7 +40,7 @@ impl TelegramConfig {
             return Self::from_values(api_id.as_deref(), api_hash.as_deref());
         }
 
-        let explicit = env::var_os("PRISM_ENV_FILE").map(PathBuf::from);
+        let explicit = env::var_os("NAPAS_ENV_FILE").map(PathBuf::from);
         let executable = env::current_exe().ok();
         let values = match explicit {
             Some(path) => read_file(&path, false)?,

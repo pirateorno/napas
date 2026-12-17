@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 use super::{Key, VaultError};
 
 const FILE: &str = "vault.tpm";
-const MAGIC: &[u8; 10] = b"PRISM-TPM1";
+const MAGIC: &[u8; 10] = b"NAPAS-TPM1";
 const ID: usize = 16;
 /// Wrong PIN: the Platform Crypto Provider reports NTE_PERM; raw TPM_E_AUTHFAIL forms too.
 const AUTH_FAIL: [i32; 3] = [0x8009_0010_u32 as i32, 0x8028_008E_u32 as i32, 0x8028_098E_u32 as i32];
@@ -120,7 +120,7 @@ pub fn disable_pin(profile: &Path) -> Result<(), VaultError> {
 
 fn key_name(id: &[u8]) -> Vec<u16> {
     let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("Prism-Vault-{hex}").encode_utf16().chain([0]).collect()
+    format!("Napas-Vault-{hex}").encode_utf16().chain([0]).collect()
 }
 
 fn oaep() -> BCRYPT_OAEP_PADDING_INFO {

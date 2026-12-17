@@ -568,7 +568,7 @@ impl App {
             }
             if let HtmlLinkAction::Clicked { url, .. } = action.cast::<HtmlLinkAction>() {
                 if let Some(index) = url
-                    .strip_prefix("prism-spoiler:")
+                    .strip_prefix("napas-spoiler:")
                     .and_then(|value| value.parse().ok())
                 {
                     let revealed = self.chat.revealed.entry(id.clone()).or_default();

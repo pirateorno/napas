@@ -19,7 +19,7 @@ use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::model::{ArchivedStateSnapshot, EntityId, ServiceId, StateSnapshot, UnifiedMessage};
 
-const SNAPSHOT_HEADER: &[u8; 16] = b"PRISM-SNAPSHOT\0\x02";
+const SNAPSHOT_HEADER: &[u8; 16] = b"NAPAS-SNAPSHOT\0\x02";
 const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]

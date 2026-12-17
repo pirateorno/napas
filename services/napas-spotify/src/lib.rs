@@ -19,7 +19,7 @@ use tokio::{
 use wreq::{Client, Method, StatusCode};
 use zeroize::Zeroizing;
 
-const CLIENT_ID: &str = "PRISM_SPOTIFY_CLIENT_ID";
+const CLIENT_ID: &str = "NAPAS_SPOTIFY_CLIENT_ID";
 /// Must be listed in the app's Redirect URIs on developer.spotify.com.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8898/callback";
 const LISTEN: &str = "127.0.0.1:8898";
@@ -28,7 +28,7 @@ const TOKEN: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
 const LRCLIB: &str = "https://lrclib.net/api/get";
 const SCOPES: &str = "user-read-currently-playing user-read-playback-state user-modify-playback-state";
-const KEYRING_SERVICE: &str = "prism-spotify";
+const KEYRING_SERVICE: &str = "napas-spotify";
 const KEYRING_USER: &str = "refresh-token";
 /// How long the browser sign-in may take.
 const LOGIN_WAIT: Duration = Duration::from_secs(300);
@@ -101,7 +101,7 @@ pub struct Spotify {
 
 impl Spotify {
     /// Reads the client ID like the Telegram keys: the process environment,
-    /// then `PRISM_ENV_FILE`, `.env` in the working directory or near the binary.
+    /// then `NAPAS_ENV_FILE`, `.env` in the working directory or near the binary.
     pub fn from_env() -> Result<Self> {
         let client_id = env::var(CLIENT_ID)
             .ok()
@@ -287,10 +287,10 @@ async fn callback(listener: &TcpListener, state: &str) -> Result<String> {
         let result = parse_callback(target, state);
         let (status, text) = match &result {
             None => ("404 Not Found", "Не найдено"),
-            Some(Ok(_)) => ("200 OK", "Вход в Spotify выполнен. Вернитесь в Prism, эту вкладку можно закрыть."),
-            Some(Err(_)) => ("400 Bad Request", "Вход в Spotify не выполнен. Попробуйте ещё раз в Prism."),
+            Some(Ok(_)) => ("200 OK", "Вход в Spotify выполнен. Вернитесь в Napas, эту вкладку можно закрыть."),
+            Some(Err(_)) => ("400 Bad Request", "Вход в Spotify не выполнен. Попробуйте ещё раз в Napas."),
         };
-        let page = format!("<!doctype html><meta charset=utf-8><title>Prism</title><p style=\"font:16px sans-serif\">{text}");
+        let page = format!("<!doctype html><meta charset=utf-8><title>Napas</title><p style=\"font:16px sans-serif\">{text}");
         let reply = format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
         let _ = socket.write_all(reply.as_bytes()).await;
         if let Some(result) = result {
@@ -343,7 +343,7 @@ fn keyring_entry() -> Result<keyring::Entry> {
 }
 
 fn dotenv_value(key: &str) -> Option<String> {
-    let files: Vec<PathBuf> = match env::var_os("PRISM_ENV_FILE") {
+    let files: Vec<PathBuf> = match env::var_os("NAPAS_ENV_FILE") {
         Some(path) => vec![path.into()],
         None => {
             let near_binary = env::current_exe().ok().and_then(|exe| {

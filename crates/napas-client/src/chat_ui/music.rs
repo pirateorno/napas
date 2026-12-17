@@ -1,6 +1,6 @@
 //! The «Музыка» tab: Spotify sign-in, the playing track with its cover and
 //! the controls. While something plays the island holds the track in the
-//! window; with Prism in the background a new track shows on the desktop.
+//! window; with Napas in the background a new track shows on the desktop.
 
 use std::sync::mpsc::SyncSender;
 

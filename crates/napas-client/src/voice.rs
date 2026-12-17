@@ -105,7 +105,7 @@ pub(crate) fn encode_ogg_opus(samples: &[f32]) -> Vec<u8> {
     ogg.page(&[&head], 0, 0x02);
     let mut tags = Vec::new();
     tags.extend_from_slice(b"OpusTags");
-    let vendor = b"Prism";
+    let vendor = b"Napas";
     tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
     tags.extend_from_slice(vendor);
     tags.extend_from_slice(&0u32.to_le_bytes());

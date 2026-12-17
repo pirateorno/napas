@@ -168,7 +168,7 @@ impl App {
                         Phase::Mfa { sms_sent: true, .. } => "Код отправлен по SMS".to_owned(),
                         Phase::Mfa { .. } => "Введите код двухфакторной аутентификации".to_owned(),
                         Phase::Captcha(_) => {
-                            // Prism has no CAPTCHA view yet; the attempt ends here and the
+                            // Napas has no CAPTCHA view yet; the attempt ends here and the
                             // password is wiped with it.
                             let _ = self.login.flow.cancel();
                             AuthError::CaptchaUnavailable.to_string()

@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn rejects_common_short_and_patterned_passwords() {
-        for weak in ["password123", "qwertyuiop12", "Prism2026!", "aaaaaaaaaaaaaaaa", "Иван1990"] {
+        for weak in ["password123", "qwertyuiop12", "Napas2026!", "aaaaaaaaaaaaaaaa", "Иван1990"] {
             assert!(!strength(weak).0, "{weak} should be rejected");
         }
         assert!(strength("капуста трамвай облако 47 вилка").0);

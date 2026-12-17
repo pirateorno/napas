@@ -8,7 +8,7 @@
     "resume_gateway_url": "ws://127.0.0.1:19090/gateway",
     "user": {"id":"100","username":"mira","global_name":"Мира"},
     "guilds": [
-      {"id":"101","name":"Prism Studio","channels":[{"id":"301","type":0,"name":"general","position":0}]},
+      {"id":"101","name":"Napas Studio","channels":[{"id":"301","type":0,"name":"general","position":0}]},
       {"id":"102","name":"Field Notes","channels":[{"id":"302","type":15,"name":"ideas","position":0}]}
     ],
     "guild_folders": [{"id":"1","name":"Проекты","color":6588669,"guild_ids":["101","102"]}],
@@ -20,7 +20,7 @@
       {"type":1,"user":{"id":"110","username":"ilya","global_name":"Илья"}},
       {"type":1,"user":{"id":"120","username":"ania","global_name":"Аня"}}
     ],
-    "presences": [{"user_id":"110","status":"online","custom_status":"Работаю над Prism"},{"user_id":"120","status":"idle"}],
+    "presences": [{"user_id":"110","status":"online","custom_status":"Работаю над Napas"},{"user_id":"120","status":"idle"}],
     "read_state": {"entries":[{"id":"201","last_message_id":"401","unread_count":1,"mention_count":1}]},
     "messages": [
       {"id":"401","channel_id":"201","author":{"id":"110","username":"ilya"},"content":"Привет! Давай обсудим фиолетовый спектр.","timestamp_ms":1780000000000},

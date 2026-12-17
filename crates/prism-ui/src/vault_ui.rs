@@ -6,7 +6,9 @@ use zeroize::Zeroizing;
 
 use crate::{App, chat_worker};
 
-const MIN_PASSWORD: usize = 8;
+/// The vault key guards every account, so the bar is high: at least 12 characters and
+/// zxcvbn's top score (more than 10^10 guesses even for an attacker who knows common patterns).
+const MIN_PASSWORD: usize = 12;
 
 impl App {
     /// Shows the lock screen while the vault is closed; returns whether the session may start.
@@ -55,9 +57,13 @@ impl App {
                     || confirm.returned(actions).is_some()
                 {
                     let (first, second) = (Zeroizing::new(password.text()), Zeroizing::new(confirm.text()));
-                    password.set_text(cx, "");
-                    confirm.set_text(cx, "");
-                    match open_vault(&first, &second) {
+                    let result = open_vault(&first, &second);
+                    // A weak new password stays in the field so it can be extended.
+                    if result.is_ok() || vault::exists(&chat_worker::profile()) {
+                        password.set_text(cx, "");
+                        confirm.set_text(cx, "");
+                    }
+                    match result {
                         Ok(key) => {
                             self.vault = Some(key);
                             self.ui.label(cx, ids!(vault_status)).set_text(cx, "");
@@ -66,6 +72,12 @@ impl App {
                         }
                         Err(error) => self.ui.label(cx, ids!(vault_status)).set_text(cx, &error),
                     }
+                } else if let Some(text) = password.changed(actions)
+                    && !vault::exists(&chat_worker::profile())
+                {
+                    let text = Zeroizing::new(text);
+                    let hint = if text.is_empty() { String::new() } else { strength(&text).1 };
+                    self.ui.label(cx, ids!(vault_status)).set_text(cx, &hint);
                 }
                 false
             }
@@ -81,11 +93,63 @@ fn open_vault(password: &str, confirm: &str) -> Result<vault::Key, String> {
         // shortcut: Argon2id (~0.3 s) runs on the UI thread once per unlock; move to a thread if it stutters.
         return vault::unlock(&profile, password.as_bytes()).map_err(|error| error.to_string());
     }
-    if password.chars().count() < MIN_PASSWORD {
-        return Err(format!("Минимум {MIN_PASSWORD} символов"));
+    let (strong, hint) = strength(password);
+    if !strong {
+        return Err(hint);
     }
     if password != confirm {
         return Err("Пароли не совпадают".into());
     }
     vault::create(&profile, password.as_bytes()).map_err(|error: VaultError| error.to_string())
+}
+
+/// Whether a new master password is acceptable, and a Russian hint for the user.
+fn strength(password: &str) -> (bool, String) {
+    use zxcvbn::{Score, feedback::Warning};
+    let estimate = zxcvbn::zxcvbn(password, &["prism", "призм", "призма"]);
+    let level = match estimate.score() {
+        Score::Zero | Score::One => "очень слабый",
+        Score::Two => "слабый",
+        Score::Three => "средний",
+        _ => "сильный",
+    };
+    let warning = estimate.feedback().and_then(|feedback| feedback.warning()).map(|warning| match warning {
+        Warning::StraightRowsOfKeysAreEasyToGuess | Warning::ShortKeyboardPatternsAreEasyToGuess => {
+            "клавиатурные ряды легко угадать"
+        }
+        Warning::RepeatsLikeAaaAreEasyToGuess | Warning::RepeatsLikeAbcAbcAreOnlySlightlyHarderToGuess => {
+            "повторы легко угадать"
+        }
+        Warning::SequencesLikeAbcAreEasyToGuess => "последовательности вроде abc или 123 легко угадать",
+        Warning::RecentYearsAreEasyToGuess | Warning::DatesAreOftenEasyToGuess => "годы и даты легко угадать",
+        Warning::NamesAndSurnamesByThemselvesAreEasyToGuess | Warning::CommonNamesAndSurnamesAreEasyToGuess => {
+            "имена и фамилии легко угадать"
+        }
+        Warning::AWordByItselfIsEasyToGuess => "одно слово легко угадать",
+        _ => "это распространённый пароль",
+    });
+    let long = password.chars().count() >= MIN_PASSWORD;
+    let strong = long && u8::from(estimate.score()) >= 4;
+    let mut hint = format!("Надёжность: {level}");
+    if let Some(warning) = warning {
+        hint += &format!(" — {warning}");
+    }
+    if !strong {
+        hint += &format!(". Нужно от {MIN_PASSWORD} символов и «сильный»: например, 4–5 случайных слов");
+    }
+    (strong, hint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strength;
+
+    #[test]
+    fn rejects_common_short_and_patterned_passwords() {
+        for weak in ["password123", "qwertyuiop12", "Prism2026!", "aaaaaaaaaaaaaaaa", "Иван1990"] {
+            assert!(!strength(weak).0, "{weak} should be rejected");
+        }
+        assert!(strength("капуста трамвай облако 47 вилка").0);
+        assert!(strength("correct-horse-battery-staple-91").0);
+    }
 }

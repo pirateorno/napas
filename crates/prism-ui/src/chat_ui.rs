@@ -32,6 +32,7 @@ use crate::{
 
 #[cfg(feature = "telegram")]
 mod folders;
+mod personas;
 #[cfg(feature = "telegram")]
 mod inline_bots;
 #[cfg(feature = "telegram")]
@@ -1134,18 +1135,23 @@ impl App {
 
     /// Starts workers once the vault is open.
     pub(super) fn start_session(&mut self, cx: &mut Cx) {
-        let profile = chat_worker::profile();
+        let profile = self.persona_directory();
         let enabled = chat_worker::modules(&profile);
         self.chat.disabled = enabled.map(|value| !value);
-        self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), enabled));
+        self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), profile.clone(), enabled));
         self.ui
             .label(cx, ids!(profile_path))
             .set_text(cx, &profile.display().to_string());
         #[cfg(all(windows, feature = "telegram"))]
-        self.start_music(cx);
-        if enabled[Service::Discord.index()] {
+        if self.chat.music.outgoing.is_none() {
+            self.start_music(cx);
+        }
+        // shortcut: the Discord session in the OS keyring is shared, so only the original Persona
+        // signs in to Discord until keyring entries are per Persona.
+        if enabled[Service::Discord.index()] && self.personas.active == "main" {
             self.start_login(cx);
         }
+        self.show_personas(cx);
         self.show_home(cx, true);
     }
 

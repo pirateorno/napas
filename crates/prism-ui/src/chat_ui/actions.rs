@@ -153,6 +153,9 @@ impl App {
     }
 
     pub(crate) fn chat_actions(&mut self, cx: &mut Cx, actions: &Actions) {
+        if self.persona_actions(cx, actions) {
+            return;
+        }
         #[cfg(feature = "telegram")]
         if self.chat.lightbox.is_some() {
             self.lightbox_actions(cx, actions);

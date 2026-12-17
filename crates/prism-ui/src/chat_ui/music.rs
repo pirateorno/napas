@@ -15,7 +15,7 @@ use super::*;
 pub(super) struct Music {
     /// The tab is open (it is part of the home page: `chat.home` is set too).
     pub(super) open: bool,
-    outgoing: Option<SyncSender<SpotifyRequest>>,
+    pub(super) outgoing: Option<SyncSender<SpotifyRequest>>,
     incoming: ToUIReceiver<SpotifyUpdate>,
     /// None until the worker has looked for a saved sign-in.
     signed_in: Option<bool>,

@@ -942,7 +942,20 @@ script_mod! {
                         padding: Inset{ left: 20, right: 12, top: 4, bottom: 4 }
                         spacing: 4, align: Align{ y: 0.5 }
                         PrismMark{ width: 30, height: 30 }
-                        StrongLabel{ text: "Prism", margin: Inset{ left: 8, right: 24 }, draw_text +: { text_style +: { font_size: 13 } } }
+                        StrongLabel{ text: "Prism", margin: Inset{ left: 8, right: 16 }, draw_text +: { text_style +: { font_size: 13 } } }
+                        persona_dot := View{
+                            width: 10, height: 10, margin: Inset{ right: 6 }, show_bg: true
+                            draw_bg +: {
+                                color: #5b8cff
+                                pixel: fn() {
+                                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                    sdf.circle(5.0, 5.0, 5.0);
+                                    sdf.fill(self.color);
+                                    return sdf.result;
+                                }
+                            }
+                        }
+                        persona_pick := DropDown{ width: 190, margin: Inset{ right: 16 } }
                         home_service := ServiceButton{ text: "Главная" }
                         discord_service := ServiceButton{ text: "Discord" }
                         telegram_service := ServiceButton{ text: "Telegram", visible: false }
@@ -1801,6 +1814,24 @@ script_mod! {
                                     profile_path := SmallLabel{ width: Fill }
                                 }
                             }
+                            SmallLabel{ text: "ГРУППЫ И ПЕРСОНЫ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                flow: Down, align: Align{ y: 0.0 }, spacing: 8
+                                SmallLabel{ width: Fill, text: "У каждой персоны свои аккаунты, сообщения, медиа и сессия Telegram в отдельной папке. Работает только выбранная в шапке; остальные не занимают память и сеть." }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    persona_group := PillInput{ width: 180, height: 36, empty_text: "Группа" }
+                                    persona_name := PillInput{ width: 180, height: 36, empty_text: "Персона" }
+                                    persona_add := SegmentButton{ width: 110, text: "Создать", height: 34 }
+                                    persona_rename := SegmentButton{ width: 190, text: "Переименовать текущую", height: 34 }
+                                }
+                                persona_remove_row := View{
+                                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    persona_remove_pick := DropDown{ width: 240 }
+                                    persona_remove := SegmentButton{ width: 110, text: "Удалить", height: 34 }
+                                }
+                                persona_status := SmallLabel{ width: Fill }
+                            }
                             SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
                                 flow: Down, align: Align{ y: 0.0 }, spacing: 8
@@ -2312,6 +2343,15 @@ pub struct App {
     session: bool,
     #[rust]
     guard_timer: Timer,
+    #[rust]
+    personas: prism_core::personas::Registry,
+    #[rust]
+    personas_loaded: bool,
+    #[rust]
+    persona_error: Option<String>,
+    /// The Persona the next click on «Удалить» erases.
+    #[rust]
+    persona_confirm: Option<String>,
     #[cfg(windows)]
     #[rust]
     pin_job: Option<std::thread::JoinHandle<Result<(), prism_core::vault::VaultError>>>,

@@ -98,9 +98,11 @@ unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) 
 /// Best effort: each step can fail on older Windows without affecting the others.
 fn harden() {
     unsafe {
-        // Same-user programs get only "is it running / end task": no memory reads, no injected
-        // threads. SYSTEM keeps full access; elevated admins with SeDebugPrivilege still pass.
-        let sddl: Vec<u16> = "D:P(A;;0x00101001;;;WD)(A;;GA;;;SY)\0".encode_utf16().collect();
+        // Same-user programs may see, wait for and end Prism (Task Manager, Stop-Process need
+        // TERMINATE | QUERY_INFORMATION | QUERY_LIMITED | READ_CONTROL | SYNCHRONIZE = 0x121401),
+        // but get no memory reads or writes, injected threads or handle duplication.
+        // SYSTEM keeps full access; elevated admins with SeDebugPrivilege still pass.
+        let sddl: Vec<u16> = "D:P(A;;0x00121401;;;WD)(A;;GA;;;SY)\0".encode_utf16().collect();
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, null_mut()) != 0 {
             let (mut present, mut defaulted, mut dacl) = (0, 0, null_mut());

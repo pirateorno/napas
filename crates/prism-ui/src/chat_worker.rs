@@ -369,8 +369,9 @@ pub(super) fn modules(profile: &Path) -> [bool; 2] {
     ["discord", "telegram"].map(|name| !disabled.lines().any(|line| line == name))
 }
 
-pub fn start(output: ToUISender<Response>, enabled: [bool; 2]) -> SyncSender<Request> {
-    start_worker(output, profile(), enabled).0
+/// Starts the worker for one Persona's folder.
+pub fn start(output: ToUISender<Response>, profile: PathBuf, enabled: [bool; 2]) -> SyncSender<Request> {
+    start_worker(output, profile, enabled).0
 }
 
 #[cfg(all(test, windows, feature = "fixture-preview"))]
@@ -749,6 +750,8 @@ fn start_worker(
     (send, worker)
 }
 
+/// The profile root: vault, Persona list and app-wide settings. Each Persona's data lives in
+/// `prism_core::personas::Registry::directory(root, id)`.
 pub(crate) fn profile() -> PathBuf {
     if let Some(directory) = std::env::var_os("PRISM_PROFILE_DIR") {
         return directory.into();

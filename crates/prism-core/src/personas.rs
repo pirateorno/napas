@@ -1,0 +1,195 @@
+//! Groups and Personas: one person's identity across services, fully isolated on disk.
+//!
+//! Group → Persona → accounts. Each Persona has its own folder with its own `StorageEngine`,
+//! Telegram session and module settings; only the active one runs, the rest use no RAM or sockets.
+//! Folder names are random IDs and the names live in `personas.json`, sealed with the vault key.
+
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "personas.json";
+/// The Persona that owns the data that predates Personas, stored in the profile root itself.
+const MAIN: &str = "main";
+const MAX_NAME: usize = 40;
+/// Marker colors, one per group in creation order (DESIGN.md accents).
+pub const GROUP_COLORS: [u32; 6] = [0x5b8cff, 0x3ecf8e, 0xf5a524, 0xf06292, 0xa78bfa, 0x22d3ee];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Persona {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub color: u32,
+    pub personas: Vec<Persona>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Registry {
+    pub groups: Vec<Group>,
+    pub active: String,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            groups: vec![Group {
+                id: MAIN.into(),
+                name: "Основа".into(),
+                color: GROUP_COLORS[0],
+                personas: vec![Persona { id: MAIN.into(), name: "Основной".into() }],
+            }],
+            active: MAIN.into(),
+        }
+    }
+}
+
+impl Registry {
+    pub fn load(root: &Path) -> io::Result<Self> {
+        let bytes = match std::fs::read(root.join(FILE)) {
+            Ok(bytes) => crate::vault::unseal(bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error),
+        };
+        let registry: Self = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        // IDs become folder names: refuse anything but our own (a file could be swapped on disk).
+        let valid = registry.groups.iter().flat_map(|group| &group.personas).all(|persona| valid_id(&persona.id))
+            && registry.persona(&registry.active).is_some();
+        if !valid {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "повреждён список персон"));
+        }
+        Ok(registry)
+    }
+
+    pub fn save(&self, root: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(root)?;
+        let json = serde_json::to_vec(self).map_err(io::Error::other)?;
+        crate::storage::persist(&root.join(FILE), &[&crate::vault::seal(&json)?])
+    }
+
+    /// The Persona's own folder: the root for the original Persona, `personas/<id>` otherwise.
+    pub fn directory(root: &Path, persona: &str) -> PathBuf {
+        if persona == MAIN { root.to_path_buf() } else { root.join("personas").join(persona) }
+    }
+
+    pub fn persona(&self, id: &str) -> Option<(&Group, &Persona)> {
+        self.groups
+            .iter()
+            .find_map(|group| group.personas.iter().find(|persona| persona.id == id).map(|persona| (group, persona)))
+    }
+
+    /// Every Persona in display order as (group, persona).
+    pub fn all(&self) -> impl Iterator<Item = (&Group, &Persona)> {
+        self.groups.iter().flat_map(|group| group.personas.iter().map(move |persona| (group, persona)))
+    }
+
+    /// Adds a Persona to the group with this name, creating the group if needed. Returns its ID.
+    pub fn add(&mut self, group: &str, persona: &str) -> Result<String, &'static str> {
+        let (group, persona) = (clean(group)?, clean(persona)?);
+        let index = match self.groups.iter().position(|existing| existing.name == group) {
+            Some(index) => index,
+            None => {
+                let color = GROUP_COLORS[self.groups.len() % GROUP_COLORS.len()];
+                self.groups.push(Group { id: random_id()?, name: group, color, personas: Vec::new() });
+                self.groups.len() - 1
+            }
+        };
+        if self.groups[index].personas.iter().any(|existing| existing.name == persona) {
+            return Err("Такая персона в группе уже есть");
+        }
+        let id = random_id()?;
+        self.groups[index].personas.push(Persona { id: id.clone(), name: persona });
+        Ok(id)
+    }
+
+    pub fn rename(&mut self, id: &str, name: &str) -> Result<(), &'static str> {
+        let name = clean(name)?;
+        let persona = self
+            .groups
+            .iter_mut()
+            .flat_map(|group| group.personas.iter_mut())
+            .find(|persona| persona.id == id)
+            .ok_or("Персона не найдена")?;
+        persona.name = name;
+        Ok(())
+    }
+
+    /// Forgets a Persona (not the active or original one); empty groups go too. The caller
+    /// deletes its folder.
+    pub fn remove(&mut self, id: &str) -> Result<(), &'static str> {
+        if id == self.active || id == MAIN {
+            return Err("Нельзя удалить активную или основную персону");
+        }
+        for group in &mut self.groups {
+            group.personas.retain(|persona| persona.id != id);
+        }
+        self.groups.retain(|group| !group.personas.is_empty());
+        Ok(())
+    }
+}
+
+fn clean(name: &str) -> Result<String, &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Введите название");
+    }
+    if name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+        return Err("Название до 40 символов, без служебных знаков");
+    }
+    Ok(name.to_owned())
+}
+
+fn valid_id(id: &str) -> bool {
+    id == MAIN || (id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()))
+}
+
+fn random_id() -> Result<String, &'static str> {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).map_err(|_| "Нет случайных чисел")?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_personas_and_folders() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut registry = Registry::load(root).unwrap();
+        assert_eq!(Registry::directory(root, &registry.active), root);
+        let vanya = registry.add("Бананы", "Ваня").unwrap();
+        let biba = registry.add("Бананы", "Биба").unwrap();
+        assert_eq!(registry.add("бананы ", "").unwrap_err(), "Введите название");
+        assert!(registry.add("Бананы", "Ваня").is_err());
+        assert_eq!(registry.groups.len(), 2);
+        assert_ne!(registry.groups[0].color, registry.groups[1].color);
+        assert_eq!(Registry::directory(root, &vanya), root.join("personas").join(&vanya));
+        registry.active = biba.clone();
+        assert!(registry.remove(&biba).is_err());
+        registry.remove(&vanya).unwrap();
+        registry.save(root).unwrap();
+        let loaded = Registry::load(root).unwrap();
+        assert_eq!(loaded, registry);
+        assert_eq!(loaded.persona(&biba).unwrap().0.name, "Бананы");
+        assert_eq!(loaded.all().count(), 2);
+    }
+
+    #[test]
+    fn rejects_ids_that_would_escape_the_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Registry::default();
+        registry.groups[0].personas.push(Persona { id: "..\\..\\Windows".into(), name: "x".into() });
+        registry.save(directory.path()).unwrap();
+        assert!(Registry::load(directory.path()).is_err());
+    }
+}

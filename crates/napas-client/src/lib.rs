@@ -6,6 +6,7 @@ mod island_window;
 mod spotify_worker;
 #[cfg(all(windows, feature = "telegram"))]
 mod link_worker;
+mod skin;
 mod login_ui;
 mod login_worker;
 #[cfg(feature = "telegram")]
@@ -46,29 +47,35 @@ script_mod! {
     // see DESIGN.md for how each parameter maps to the drawn radius.
     // Palette. Every colour of a control or label comes from here; only the
     // shader art (background glow, glass, drawn glyphs) keeps its own values.
-    let C_BG = #10131f
-    let C_PANEL = #0e1722
-    let C_SURFACE = #1f2c3c
-    let C_SURFACE_RAISED = #263c51
-    let C_SURFACE_HIGH = #33475c
-    let C_LINE = #263444
-    let C_CONTROL = #24364a
-    let C_CONTROL_HOVER = #2d4258
-    let C_CONTROL_DOWN = #1b2938
-    let C_SELECTED_TOP = #2f4e70
-    let C_SELECTED_BOTTOM = #263f5c
-    let C_TEXT = #e8eff8
-    let C_TEXT_BRIGHT = #ffffff
-    let C_TEXT_2 = #9caac2
-    let C_TEXT_3 = #6f7f94
-    let C_ICON = #b8c6d8
-    let C_ACCENT = #85c7ff
-    let C_ACCENT_TEXT = #a6d6ff
-    let C_PRIMARY = #358ad5
-    let C_PRIMARY_HOVER = #489aec
-    let C_PRIMARY_DOWN = #277ab9
-    let C_DANGER = #ffb0aa
-    let C_DANGER_HOVER = #ffd5d1
+    let RETRO = #(skin::flag())
+    let C_BG = #(skin::color(0x10131f, 0xc0c0c0))
+    let C_PANEL = #(skin::color(0x0e1722, 0xc0c0c0))
+    let C_SURFACE = #(skin::color(0x1f2c3c, 0xffffff))
+    let C_SURFACE_RAISED = #(skin::color(0x263c51, 0xffffff))
+    let C_SURFACE_HIGH = #(skin::color(0x33475c, 0xc0c0c0))
+    let C_LINE = #(skin::color(0x263444, 0x808080))
+    let C_CONTROL = #(skin::color(0x24364a, 0xc0c0c0))
+    let C_CONTROL_HOVER = #(skin::color(0x2d4258, 0xd4d4d4))
+    let C_CONTROL_DOWN = #(skin::color(0x1b2938, 0xc0c0c0))
+    let C_SELECTED_TOP = #(skin::color(0x2f4e70, 0xd4d4d4))
+    let C_SELECTED_BOTTOM = #(skin::color(0x263f5c, 0xd4d4d4))
+    let C_TEXT = #(skin::color(0xe8eff8, 0x000000))
+    let C_TEXT_BRIGHT = #(skin::color(0xffffff, 0x000000))
+    let C_TEXT_2 = #(skin::color(0x9caac2, 0x404040))
+    let C_TEXT_3 = #(skin::color(0x6f7f94, 0x808080))
+    let C_ICON = #(skin::color(0xb8c6d8, 0x000000))
+    let C_ACCENT = #(skin::color(0x85c7ff, 0x000080))
+    let C_ACCENT_TEXT = #(skin::color(0xa6d6ff, 0x0000ff))
+    let C_PRIMARY = #(skin::color(0x358ad5, 0x000080))
+    let C_PRIMARY_HOVER = #(skin::color(0x489aec, 0x1084d0))
+    let C_PRIMARY_DOWN = #(skin::color(0x277ab9, 0x000060))
+    let C_DANGER = #(skin::color(0xffb0aa, 0xc00000))
+    let C_DANGER_HOVER = #(skin::color(0xffd5d1, 0xff0000))
+    // Text on the primary color (badges) and the chat area: white in both skins / dark glass vs white field.
+    let C_ON_PRIMARY = #(skin::color(0xe8eff8, 0xffffff))
+    let C_CHAT = #(skin::color(0x0e1722, 0xffffff))
+    let C_FIELD = #(skin::color(0x10131f, 0xffffff))
+    let C_FIELD_HOVER = #(skin::color(0x0e1722, 0xffffff))
     let SmallLabel = Label{
         padding: 0
         draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } }
@@ -109,10 +116,37 @@ script_mod! {
         }
     }
 
+    // The 90s skin: Windows 95 three-dimensional edges, square corners, no glass.
+    let Retro = {
+        // Two pixel rings: light top-left and dark bottom-right; `sunk` flips them (fields, pressed).
+        bevel: fn(p, size, face, sunk) {
+            let br_out = max(step(size.x - 1.0, p.x), step(size.y - 1.0, p.y));
+            let tl_out = max(step(p.x, 1.0), step(p.y, 1.0));
+            let br_in = max(step(size.x - 2.0, p.x), step(size.y - 2.0, p.y));
+            let tl_in = max(step(p.x, 2.0), step(p.y, 2.0));
+            let light = mix(#ffffff, #808080, sunk);
+            let light_in = mix(#dfdfdf, #000000, sunk);
+            let dark = mix(#000000, #ffffff, sunk);
+            let dark_in = mix(#808080, #dfdfdf, sunk);
+            if br_out > 0.5 { return dark; }
+            if tl_out > 0.5 { return light; }
+            if br_in > 0.5 { return dark_in; }
+            if tl_in > 0.5 { return light_in; }
+            return face;
+        }
+        // A one-pixel black frame, like a tooltip.
+        frame: fn(p, size, face) {
+            let edge = max(max(step(size.x - 1.0, p.x), step(size.y - 1.0, p.y)), max(step(p.x, 1.0), step(p.y, 1.0)));
+            return mix(face, #000000, edge);
+        }
+    }
+
     let Surface = View{
         show_bg: true
         draw_bg +: {
+            retro: uniform(RETRO)
             pixel: fn() {
+                if self.retro > 0.5 { return #c0c0c0; }
                 return NapasMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0);
             }
         }
@@ -121,15 +155,19 @@ script_mod! {
     let GlassIsland = View{
         show_bg: true
         draw_bg +: {
+            retro: uniform(RETRO)
+            // 90s skin: 1 draws the island as a sunken field instead of a raised panel.
+            sunk: uniform(0.0)
             corner: uniform(33.0)
             transmission: uniform(0.68)
             surface_alpha: uniform(0.85)
-            tint: uniform(#1c2532)
+            tint: uniform(#(skin::color(0x1c2532, 0xc0c0c0)))
             edge_light: uniform(0.34)
             lens_strength: uniform(8.0)
             frost: uniform(50.0)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
+                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, vec4(self.tint.rgb, 1.0), self.sunk); }
                 let half_size = max(vec2(0.5, 0.5), (self.rect_size - vec2(1.0, 1.0)) * 0.5);
                 let curve = max(0.0, (min(self.corner, min(self.rect_size.x, self.rect_size.y)) - 1.0) * 0.5);
                 let sdf = Sdf2d.viewport(p);
@@ -195,8 +233,15 @@ script_mod! {
             frost: uniform(80.0)
             left_corner: uniform(3.0)
             right_corner: uniform(7.0)
+            retro: uniform(RETRO)
+            // 90s skin: own messages are raised grey buttons, others yellow tooltips.
+            own: uniform(0.0)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
+                if self.retro > 0.5 {
+                    if self.own > 0.5 { return Retro.bevel(p, self.rect_size, #c0c0c0, 0.0); }
+                    return Retro.frame(p, self.rect_size, #ffffe1);
+                }
                 let sdf = Sdf2d.viewport(p);
                 sdf.box_all(
                     0.5,
@@ -225,7 +270,7 @@ script_mod! {
         draw_bg +: {
             top_color: #34628b, bottom_color: #295477
             transmission: 0.09, surface_alpha: 0.98, frost: 34.0
-            left_corner: 7.0, right_corner: 3.0
+            left_corner: 7.0, right_corner: 3.0, own: 1.0
         }
     }
 
@@ -269,7 +314,9 @@ script_mod! {
         flow: Overlay
         show_bg: true
         draw_bg +: {
+            retro: uniform(RETRO)
             pixel: fn() {
+                if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, #008080); }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let center = self.rect_size * 0.5;
                 sdf.circle(center.x, center.y, min(center.x, center.y) - 0.5);
@@ -284,7 +331,9 @@ script_mod! {
         avatar_photo := Image{
             width: Fill, height: Fill, fit: Stretch, visible: false
             draw_bg +: {
+                retro: uniform(RETRO)
                 pixel: fn() {
+                    if self.retro > 0.5 { return self.get_color(); }
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                     let center = self.rect_size * 0.5;
                     sdf.circle(center.x, center.y, min(center.x, center.y) - 0.5);
@@ -310,7 +359,9 @@ script_mod! {
         label_walk: Walk{ width: 0, height: 0 }
         icon_walk: Walk{ width: 14, height: 14 }
         draw_bg +: {
+            retro: uniform(RETRO)
             pixel: fn() {
+                if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, #c0c0c0, self.down); }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 8.0);
                 let fill = mix(#b4c7df1c, #b4c7df3a, max(self.hover, self.focus));
@@ -328,6 +379,10 @@ script_mod! {
         width: 30, height: 30
         draw_bg +: {
             pixel: fn() {
+                if self.retro > 0.5 {
+                    if max(self.hover, self.down) > 0.01 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, #c0c0c0, self.down); }
+                    return #00000000;
+                }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(1.0, 1.0, self.rect_size.x - 2.0, self.rect_size.y - 2.0, 5.0);
                 sdf.fill(mix(mix(#ffffff00, #b4c7df26, max(self.hover, self.focus)), #0d182b77, self.down));
@@ -342,13 +397,13 @@ script_mod! {
     let FrostedSurface = LensedRoundedView{
         width: Fill, height: Fill
         draw_bg +: {
-            corner_radius: 16.0
-            blur_level: 4.0
+            corner_radius: #(skin::pick(16.0, 0.0))
+            blur_level: #(skin::pick(4.0, 0.0))
             edge_blur_level: 0.0
             lensing_strength: 0.0
             tint_color: (C_SURFACE)
-            tint_alpha: 0.62
-            rim_alpha: 0.18
+            tint_alpha: #(skin::pick(0.62, 1.0))
+            rim_alpha: #(skin::pick(0.18, 0.0))
             fallback_color: (C_SURFACE)
             // A tight, faint shadow: the stock 18 px halo read as a dark smear.
             shadow_radius: 8.0
@@ -361,7 +416,7 @@ script_mod! {
     let ModuleCard = GlassIsland{
         width: Fill, height: Fit, flow: Right
         align: Align{ y: 0.5 }, padding: 20, spacing: 16
-        draw_bg +: { corner: 33.0, tint: (C_SURFACE), transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
+        draw_bg +: { corner: 33.0, tint: #(skin::color(0x1f2c3c, 0xc0c0c0)), transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
     }
 
     let SegmentButton = Button{
@@ -370,6 +425,15 @@ script_mod! {
         draw_bg +: {
             border_radius: 10.0, border_size: 0.0, color_dither: 0.0
             color: (C_CONTROL), color_hover: (C_CONTROL_HOVER), color_down: (C_CONTROL_DOWN), color_focus: (C_CONTROL_HOVER)
+            retro: uniform(RETRO)
+            pixel: fn() {
+                let p = self.pos * self.rect_size;
+                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, #c0c0c0, self.down); }
+                let sdf = Sdf2d.viewport(p);
+                sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, self.border_radius);
+                sdf.fill(self.face_fill());
+                return sdf.result;
+            }
         }
         draw_text +: {
             color: (C_TEXT_2), color_hover: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT), color_focus: (C_TEXT_BRIGHT)
@@ -383,7 +447,17 @@ script_mod! {
             selected_top: uniform(C_SELECTED_TOP)
             selected_bottom: uniform(C_SELECTED_BOTTOM)
             corner: uniform(21.0)
+            // 90s skin: list rows have no button face until chosen.
+            flat: uniform(0.0)
             pixel: fn() {
+                if self.retro > 0.5 {
+                    let p = self.pos * self.rect_size;
+                    if self.flat > 0.5 {
+                        if self.selected > 0.5 { return Retro.bevel(p, self.rect_size, #d4d4d4, 1.0); }
+                        return mix(#00000000, #0000ff18, self.hover);
+                    }
+                    return Retro.bevel(p, self.rect_size, mix(#c0c0c0, #d4d4d4, self.selected), max(self.selected, self.down));
+                }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let radius = max(0.0, (min(self.corner, min(self.rect_size.x, self.rect_size.y)) - 1.0) * 0.25);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
@@ -427,6 +501,7 @@ script_mod! {
 
     let NavItemButton = SelectorButton{
         height: 36
+        draw_bg +: { flat: 1.0 }
         padding: Inset{ left: 12, right: 12 }
         align: Align{ x: 0.0, y: 0.5 }
         draw_bg +: { corner: 21.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
@@ -694,9 +769,9 @@ script_mod! {
     let PillInput = TextInput{
         margin: 0
         draw_bg +: {
-            color: (C_BG), color_hover: (C_PANEL), color_empty: (C_BG)
-            color_focus: (C_PANEL), color_down: (C_PANEL)
-            border_radius: 8.0, border_size: 1.0, color_dither: 0.0
+            color: (C_FIELD), color_hover: (C_FIELD_HOVER), color_empty: (C_FIELD)
+            color_focus: (C_FIELD_HOVER), color_down: (C_FIELD_HOVER)
+            border_radius: #(skin::pick(8.0, 0.0)), border_size: #(skin::pick(1.0, 2.0)), color_dither: 0.0
             border_color_1: (C_LINE), border_color_2: (C_LINE)
             border_color_1_empty: (C_LINE), border_color_2_empty: (C_LINE)
             border_color_1_focus: (C_ACCENT), border_color_2_focus: (C_ACCENT)
@@ -713,8 +788,10 @@ script_mod! {
         padding: Inset{ left: 12, right: 12, top: 8, bottom: 8 }
         empty_text: "Поиск"
         draw_bg +: {
+            retro: uniform(RETRO)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
+                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, #ffffff, 1.0); }
                 let sdf = Sdf2d.viewport(p);
                 let radius = max(0.0, (min(self.rect_size.x, self.rect_size.y) - 1.0) * 0.25);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
@@ -730,10 +807,12 @@ script_mod! {
         text: ""
         align: Align{ x: 0.5, y: 0.5 }
         icon_walk: Walk{ width: 18, height: 18 }
-        draw_icon +: { color: #ffffff, svg: crate_resource("self:resources/icons/send-horizontal.svg") }
+        draw_icon +: { color: #(skin::color(0xffffff, 0x000000)), svg: crate_resource("self:resources/icons/send-horizontal.svg") }
         draw_bg +: {
             color: (C_PRIMARY), color_hover: (C_PRIMARY_HOVER), color_down: (C_PRIMARY_DOWN), color_focus: (C_PRIMARY_HOVER)
+            retro: uniform(RETRO)
             pixel: fn() {
+                if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, #c0c0c0, self.down); }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let center = self.rect_size * 0.5;
                 sdf.circle(center.x, center.y, min(center.x, center.y) - 0.75 - self.down * 0.75);
@@ -859,7 +938,9 @@ script_mod! {
         width: Fill, height: Fill, flow: Overlay, show_bg: true
         draw_bg +: {
             radius: uniform(19.0)
+            retro: uniform(RETRO)
             pixel: fn() {
+                if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, #ffffe1); }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let radius = min(self.radius, min(self.rect_size.x, self.rect_size.y) * 0.5);
                 sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, radius);
@@ -891,7 +972,7 @@ script_mod! {
                 }
                 island_bars := IslandBars{ width: 26, height: 20 }
             }
-            island_lyric := Label{ width: Fill, draw_text +: { color: #ffffff, text_style: theme.font_bold { font_size: 12 } } }
+            island_lyric := Label{ width: Fill, draw_text +: { color: (C_TEXT_BRIGHT), text_style: theme.font_bold { font_size: 12 } } }
             View{
                 width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
                 island_elapsed := SmallLabel{ width: 38 }
@@ -931,8 +1012,8 @@ script_mod! {
                 window +: { inner_size: vec2(1140, 760), title: "Napas Client" }
                 pass +: { clear_color: (C_BG) }
                 caption_bar +: {
-                    draw_bg +: { color: (C_BG) }
-                    caption_label +: { label +: { text: "Napas Client" } }
+                    draw_bg +: { color: #(skin::color(0x10131f, 0x000080)) }
+                    caption_label +: { label +: { text: "Napas Client", draw_text +: { color: #(skin::color(0xe8eff8, 0xffffff)) } } }
                 }
                 body +: {
                     workspace := View{
@@ -973,7 +1054,7 @@ script_mod! {
 
                         navigation := GlassIsland{
                             width: Fit, height: Fill, flow: Right
-                            draw_bg +: { corner: 2.0, tint: (C_SURFACE), transmission: 0.07, surface_alpha: 1.0, edge_light: 0.02 }
+                            draw_bg +: { corner: 2.0, tint: (C_SURFACE), transmission: 0.07, surface_alpha: 1.0, edge_light: 0.02, sunk: 1.0 }
 
                             telegram_rail := SolidView{
                                 visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: (C_PANEL) }
@@ -1014,7 +1095,7 @@ script_mod! {
                                                 width: Fit, height: 17, padding: Inset{ left: 4, right: 4 }
                                                 align: Align{ x: 0.5, y: 0.5 }
                                                 draw_bg +: { color: (C_PRIMARY), border_radius: 99.0, border_size: 1.0, border_color: (C_PANEL) }
-                                                folder_count := StrongLabel{ draw_text +: { color: (C_TEXT_BRIGHT), text_style +: { font_size: 10.5 } } }
+                                                folder_count := StrongLabel{ draw_text +: { color: #ffffff, text_style +: { font_size: 10.5 } } }
                                             }
                                         }
                                     }
@@ -1106,7 +1187,7 @@ script_mod! {
                                                     width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
                                                     padding: Inset{ left: 8, right: 8 }
                                                     draw_bg +: { color: (C_PRIMARY), border_radius: 99.0 }
-                                                    nav_count := StrongLabel{ draw_text +: { color: (C_TEXT), text_style +: { font_size: 10.5 } } }
+                                                    nav_count := StrongLabel{ draw_text +: { color: (C_ON_PRIMARY), text_style +: { font_size: 10.5 } } }
                                                 }
                                                 nav_muted_badge := RoundedView{
                                                     width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }, visible: false
@@ -1130,7 +1211,7 @@ script_mod! {
 
                         conversation := GlassIsland{
                             width: Fill, height: Fill, flow: Down, event_order: EventOrder.Up, new_batch: true
-                            draw_bg +: { corner: 1.0, transmission: 0.87, surface_alpha: 0.76, tint: (C_PANEL), edge_light: 0.02, frost: 38.0 }
+                            draw_bg +: { corner: 1.0, transmission: 0.87, surface_alpha: 0.76, tint: (C_CHAT), edge_light: 0.02, frost: 38.0, sunk: 1.0 }
 
                             chat_top := View{
                                 width: Fill, height: Fit, flow: Down, spacing: 4
@@ -1860,6 +1941,16 @@ script_mod! {
                                 }
                                 persona_status := SmallLabel{ width: Fill }
                             }
+                            SmallLabel{ text: "ОФОРМЛЕНИЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                flow: Down, align: Align{ y: 0.0 }, spacing: 8
+                                SmallLabel{ width: Fill, text: "Меняется весь вид: цвета, рамки, кнопки, сообщения и остров. Выбор сохраняется." }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 8
+                                    skin_glass := SegmentButton{ width: 200, height: 34, text: "Тёмное стекло" }
+                                    skin_retro := SegmentButton{ width: 200, height: 34, text: "90-е" }
+                                }
+                            }
                             SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
                                 flow: Down, align: Align{ y: 0.0 }, spacing: 8
@@ -2439,6 +2530,7 @@ fn initial_window(cx: &mut Cx, ui: &WidgetRef) {
 
 impl AppMain for App {
     fn script_mod(vm: &mut ScriptVm) -> ScriptValue {
+        skin::load(vm.cx_mut());
         makepad_widgets::script_mod(vm);
         self::script_mod(vm)
     }

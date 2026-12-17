@@ -131,6 +131,12 @@ impl App {
                 true
             }
             Event::Actions(actions) if self.vault.is_some() => {
+                for (id, retro) in [(ids!(skin_glass), false), (ids!(skin_retro), true)] {
+                    if self.ui.button(cx, id).clicked(actions) {
+                        crate::skin::switch(cx, retro);
+                        return true;
+                    }
+                }
                 if self.ui.button(cx, ids!(vault_lock)).clicked(actions) {
                     self.lock_vault(cx);
                     return true;

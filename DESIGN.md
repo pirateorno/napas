@@ -4,6 +4,17 @@ The look of `crates/napas-client` in one place. The values live at the top of th
 `script_mod!` in `crates/napas-client/src/lib.rs`; new widgets take them from there
 instead of inventing their own.
 
+## Skins
+
+Two skins, switched in Главная → Оформление and saved in `skin` next to `vault.bin`:
+dark glass (default) and the 90s (Windows 95: grey `#c0c0c0`, navy title, bevelled
+square buttons, white sunken fields, yellow tooltip bubbles). `skin.rs` holds the
+choice; the script reads it through `#(skin::color(glass, retro))` / `#(skin::pick(..))`,
+and shaders branch on `retro: uniform(RETRO)` with `Retro.bevel` / `Retro.frame`.
+Switching re-runs the script (`request_style_reload`), so the UI restyles in place.
+A new widget with its own colour or `pixel: fn` gives the 90s value too; runtime
+colours in Rust use `crate::skin::color`.
+
 ## Colours
 
 Named constants (`let C_* = #...`) in `lib.rs`. Controls and labels use only

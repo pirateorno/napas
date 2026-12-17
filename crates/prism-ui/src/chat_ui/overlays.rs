@@ -154,6 +154,7 @@ impl App {
             (ids!(pin_dialog), main && !topic && pin.is_some()),
             (ids!(archive_dialog), main && !topic && !menu.header && !chat.owned(id)),
             (ids!(mute_dialog), main && !topic),
+            (ids!(mark_read), main && chat.is_telegram() && chat.has_unread(id)),
             (ids!(clear_mentions), main && !topic && chat.has_mentions(id)),
             (ids!(unpin_all), main && !topic && open && chat.pinned.is_some()),
             (ids!(dialog_folders), main && !topic && !menu.header && !folders.is_empty()),
@@ -344,6 +345,8 @@ impl App {
             Request::PinDialog(channel, folder, !pinned)
         } else if clicked(self, cx, ids!(archive_dialog)) {
             Request::ArchiveChat(channel, !state.archived())
+        } else if clicked(self, cx, ids!(mark_read)) && self.chat.has_unread(&channel) {
+            Request::MarkRead(channel)
         } else if clicked(self, cx, ids!(clear_mentions)) && self.chat.has_mentions(&channel) {
             Request::ClearMentions(channel)
         } else if clicked(self, cx, ids!(unpin_all)) && self.chat.pinned.is_some() {

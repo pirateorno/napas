@@ -90,6 +90,7 @@ pub(super) fn reply_unavailable(
         | Request::Unpin { .. }
         | Request::MuteChat(..)
         | Request::ClearMentions(..)
+        | Request::MarkRead(..)
         | Request::ArchiveChat(..) => Response::Status(reason.into()),
         Request::FullPhoto(revision, ..) => Response::FullPhoto(revision, Err(reason.into())),
         Request::Video(revision, ..) => Response::Video(revision, Err(reason.into())),

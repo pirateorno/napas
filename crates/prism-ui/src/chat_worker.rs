@@ -1,3 +1,4 @@
+use prism_core::personas::Passport;
 use std::{
     fs,
     num::NonZeroUsize,
@@ -231,6 +232,8 @@ pub enum Request {
     UnpinAll(EntityId),
     #[cfg(feature = "telegram")]
     ClearMentions(EntityId),
+    /// Ghost mode's manual read receipt.
+    MarkRead(EntityId),
     #[cfg(feature = "telegram")]
     /// Mutes until a unix time: 0 unmutes, `i32::MAX` is forever.
     MuteChat(EntityId, i32),
@@ -373,10 +376,10 @@ pub(super) fn modules(profile: &Path) -> [bool; 2] {
 pub fn start(
     output: ToUISender<Response>,
     profile: PathBuf,
-    proxy: Option<String>,
+    passport: Passport,
     enabled: [bool; 2],
 ) -> SyncSender<Request> {
-    start_worker(output, profile, proxy, enabled).0
+    start_worker(output, profile, passport, enabled).0
 }
 
 #[cfg(all(test, windows, feature = "fixture-preview"))]
@@ -384,13 +387,13 @@ pub(super) fn start_at(
     output: ToUISender<Response>,
     profile: PathBuf,
 ) -> (SyncSender<Request>, JoinHandle<()>) {
-    start_worker(output, profile, None, [true; 2])
+    start_worker(output, profile, Passport::default(), [true; 2])
 }
 
 fn start_worker(
     output: ToUISender<Response>,
     profile: PathBuf,
-    proxy: Option<String>,
+    passport: Passport,
     mut enabled: [bool; 2],
 ) -> (SyncSender<Request>, JoinHandle<()>) {
     let (send, recv) = mpsc::sync_channel(32);
@@ -416,7 +419,7 @@ fn start_worker(
         #[cfg(feature = "telegram")]
         let mut tg =
             (enabled[1] && profile.join("telegram/telegram.session").is_file()).then(|| {
-                let worker = telegram::start(profile.join("telegram"), proxy.clone(), output.clone());
+                let worker = telegram::start(profile.join("telegram"), passport.clone(), output.clone());
                 worker.send(telegram::Command::WarmUp);
                 worker
             });
@@ -496,7 +499,7 @@ fn start_worker(
                         tg = None;
                     }
                     tg.get_or_insert_with(|| {
-                        telegram::start(profile.join("telegram"), proxy.clone(), output.clone())
+                        telegram::start(profile.join("telegram"), passport.clone(), output.clone())
                     })
                     .send(telegram::Command::Activate);
                     continue;
@@ -524,7 +527,7 @@ fn start_worker(
                 Request::Select(_) => continue,
                 Request::Telegram(command) if active == Service::Telegram && enabled[1] => {
                     if tg.as_ref().is_some_and(telegram::Worker::is_closed) {
-                        tg = Some(telegram::start(profile.join("telegram"), proxy.clone(), output.clone()));
+                        tg = Some(telegram::start(profile.join("telegram"), passport.clone(), output.clone()));
                     }
                     if let Some(worker) = &tg {
                         worker.send(telegram::Command::Login(command));
@@ -575,6 +578,7 @@ fn start_worker(
                 | Request::Video(..)
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
+                | Request::MarkRead(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
                 | Request::ClearHistory(..)
@@ -683,6 +687,7 @@ fn start_worker(
                 | Request::Video(..)
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
+                | Request::MarkRead(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
                 | Request::ClearHistory(..)
@@ -929,7 +934,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let incoming = makepad_widgets::ToUIReceiver::<Response>::default();
         let (requests, worker) =
-            start_worker(incoming.sender(), directory.path().into(), None, [true, false]);
+            start_worker(incoming.sender(), directory.path().into(), Passport::default(), [true, false]);
         let channel = seed().channels[0].id.clone();
         requests
             .send(Request::EditText(channel.clone(), channel))

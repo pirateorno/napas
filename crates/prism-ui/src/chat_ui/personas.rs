@@ -24,9 +24,9 @@ impl App {
         Registry::directory(&root, &self.personas.active)
     }
 
-    /// The active Persona's proxy from its passport.
-    pub(crate) fn persona_proxy(&self) -> Option<String> {
-        self.personas.persona(&self.personas.active).and_then(|(_, persona)| persona.passport.proxy.clone())
+    /// The active Persona's passport (proxy, ghost mode) for its worker.
+    pub(crate) fn persona_passport(&self) -> prism_core::personas::Passport {
+        self.personas.persona(&self.personas.active).map(|(_, persona)| persona.passport.clone()).unwrap_or_default()
     }
 
     pub(crate) fn show_personas(&mut self, cx: &mut Cx) {
@@ -38,6 +38,8 @@ impl App {
             _ => "Прокси нет: Telegram подключается напрямую".into(),
         };
         self.ui.label(cx, ids!(persona_proxy_state)).set_text(cx, &proxy);
+        let ghost = self.persona_passport().ghost;
+        self.ui.check_box(cx, ids!(persona_ghost)).set_active(cx, ghost, Animate::No);
         let labels: Vec<String> = self.personas.all().map(|(group, persona)| format!("{} / {}", group.name, persona.name)).collect();
         let active = self.personas.all().position(|(_, persona)| persona.id == self.personas.active).unwrap_or(0);
         let pick = self.ui.drop_down(cx, ids!(persona_pick));
@@ -111,6 +113,23 @@ impl App {
                     self.ui.text_input(cx, ids!(persona_proxy)).set_text(cx, "");
                     self.restart_persona_session(cx);
                     self.ui.label(cx, ids!(persona_status)).set_text(cx, "Прокси сохранён, Telegram переподключается");
+                }
+                Err(error) => self.ui.label(cx, ids!(persona_status)).set_text(cx, &error),
+            }
+            self.show_personas(cx);
+            return true;
+        }
+        if let Some(ghost) = self.ui.check_box(cx, ids!(persona_ghost)).changed(actions) {
+            let mut next = self.personas.clone();
+            let result = next.set_ghost(&self.personas.active.clone(), ghost).map_err(str::to_owned).and_then(|()| {
+                next.save(&chat_worker::profile()).map_err(|error| format!("Не удалось сохранить: {error}"))
+            });
+            match result {
+                Ok(()) => {
+                    self.personas = next;
+                    self.restart_persona_session(cx);
+                    let status = if ghost { "Режим призрака включён" } else { "Режим призрака выключен" };
+                    self.ui.label(cx, ids!(persona_status)).set_text(cx, status);
                 }
                 Err(error) => self.ui.label(cx, ids!(persona_status)).set_text(cx, &error),
             }

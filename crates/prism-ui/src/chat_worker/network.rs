@@ -163,6 +163,7 @@ impl Live {
             | Request::DeleteDialog(..)
             | Request::UnpinAll(..)
             | Request::ClearMentions(..)
+            | Request::MarkRead(..)
             | Request::MuteChat(..)
             | Request::ArchiveChat(..) => unreachable!(),
         };

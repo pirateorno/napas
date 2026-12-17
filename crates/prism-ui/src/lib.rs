@@ -1834,6 +1834,15 @@ script_mod! {
                                     persona_proxy_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
                                 }
                                 SmallLabel{ width: Fill, text: "Весь Telegram этой персоны (и медиа) идёт только через прокси: если он не отвечает, персона остаётся офлайн, без прямого подключения." }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 4
+                                        StrongLabel{ text: "Режим призрака" }
+                                        SmallLabel{ width: Fill, text: "Чаты открываются без отметки «прочитано» и без статуса «печатает». Отметить вручную — «⋯ → Отметить прочитанным»." }
+                                    }
+                                    persona_ghost := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                }
                                 persona_remove_row := View{
                                     visible: false, width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
                                     persona_remove_pick := DropDown{ width: 240 }
@@ -1966,6 +1975,7 @@ script_mod! {
                                     pin_dialog := MessageMenuItem{ text: "Закрепить", draw_icon +: { svg: crate_resource("self:resources/icons/pin.svg") } }
                                     archive_dialog := MessageMenuItem{ text: "В архив", draw_icon +: { svg: crate_resource("self:resources/icons/archive.svg") } }
                                     mute_dialog := MessageMenuItem{ text: "Выключить уведомления", draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
+                                    mark_read := MessageMenuItem{ text: "Отметить прочитанным", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
                                     clear_mentions := MessageMenuItem{ text: "Прочитать упоминания", draw_icon +: { svg: crate_resource("self:resources/icons/at-sign.svg") } }
                                     unpin_all := MessageMenuItem{ text: "Открепить все", draw_icon +: { svg: crate_resource("self:resources/icons/pin-off.svg") } }
                                     dialog_folders := MessageMenuItem{ text: "Добавить в папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }
@@ -2834,6 +2844,12 @@ mod tests {
         open_menu(&mut app, &mut cx);
         assert!(!mentions.visible());
         assert_eq!(app.chat.snapshot.read_states[0].unread_count, Some(5));
+        // Ghost mode's manual read receipt: offered only while the chat has unread messages.
+        let mark_read = app.ui.widget(&cx, ids!(mark_read));
+        assert!(mark_read.visible());
+        click(&mut app, &mut cx, mark_read, None);
+        assert!(matches!(requests.try_recv(), Ok(Request::MarkRead(id)) if id == channel_id));
+        open_menu(&mut app, &mut cx);
         let mute = app.ui.widget(&cx, ids!(mute_dialog));
         click(&mut app, &mut cx, mute.clone(), None);
         // Muting first asks for how long.

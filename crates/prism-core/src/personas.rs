@@ -34,6 +34,9 @@ pub struct Passport {
     /// proxy is down the Persona stays offline, there is no direct fallback.
     #[serde(default)]
     pub proxy: Option<String>,
+    /// Ghost mode: chats are read without read receipts or typing status.
+    #[serde(default)]
+    pub ghost: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -136,6 +139,17 @@ impl Registry {
         Ok(())
     }
 
+    pub fn set_ghost(&mut self, id: &str, ghost: bool) -> Result<(), &'static str> {
+        self.groups
+            .iter_mut()
+            .flat_map(|group| group.personas.iter_mut())
+            .find(|persona| persona.id == id)
+            .ok_or("Персона не найдена")?
+            .passport
+            .ghost = ghost;
+        Ok(())
+    }
+
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), &'static str> {
         let name = clean(name)?;
         let persona = self
@@ -209,6 +223,15 @@ fn check_proxy(text: &str) -> Result<String, &'static str> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn lists_from_before_passports_still_load() {
+        let old = r#"{"groups":[{"id":"main","name":"Основа","color":1,"personas":[{"id":"main","name":"Основной"}]}],"active":"main"}"#;
+        let mut registry: Registry = serde_json::from_str(old).unwrap();
+        assert_eq!(registry.persona("main").unwrap().1.passport, Passport::default());
+        registry.set_ghost("main", true).unwrap();
+        assert!(registry.persona("main").unwrap().1.passport.ghost);
+    }
 
     #[test]
     fn proxies_are_checked() {

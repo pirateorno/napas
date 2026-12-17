@@ -3,7 +3,7 @@
 use super::*;
 
 impl Live {
-    pub(super) async fn open(profile: &Path, session: TelegramSession) -> ChatResult<Self> {
+    pub(super) async fn open(profile: &Path, session: TelegramSession, ghost: bool) -> ChatResult<Self> {
         let (client, events) = rpc(session.start()).await?;
         let account = client.account();
         let store = StorageEngine::open(
@@ -25,6 +25,7 @@ impl Live {
         snapshot.users.retain(|user| user.id != account.id);
         snapshot.users.insert(0, account);
         Ok(Self {
+            ghost,
             client,
             events: Some(events),
             store,
@@ -216,6 +217,7 @@ impl Live {
             }
         }
         let response = match request {
+            Request::Typing(_, _) if self.ghost => return,
             Request::Typing(channel, active) => {
                 let _ = tokio::time::timeout(
                     Duration::from_secs(2),
@@ -246,6 +248,18 @@ impl Live {
             }
             Request::OpenLink(link) => self.open_link(link, false, output).await,
             Request::JoinLink(link) => self.open_link(link, true, output).await,
+            Request::MarkRead(channel) => match rpc(self.client.mark_as_read(&channel)).await {
+                Ok(()) => {
+                    let mut read = self.read_state(&channel);
+                    read.unread_count = Some(0);
+                    read.mention_count = 0;
+                    match self.record_read(read.clone()) {
+                        Ok(()) => Response::Read(read),
+                        Err(error) => Response::Status(format!("Прочитано. Ошибка кэша: {error}")),
+                    }
+                }
+                Err(error) => action_error("отметить прочитанным", error.as_ref()),
+            },
             Request::ClearMentions(channel) => {
                 match rpc(self.client.clear_mentions(&channel)).await {
                     Ok(()) => {

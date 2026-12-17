@@ -1,3 +1,4 @@
+use prism_core::personas::Passport;
 use std::{
     collections::{HashMap, HashSet},
     future,
@@ -192,7 +193,7 @@ impl Worker {
     }
 }
 
-pub(super) fn start(profile: PathBuf, proxy: Option<String>, output: ToUISender<Response>) -> Worker {
+pub(super) fn start(profile: PathBuf, passport: Passport, output: ToUISender<Response>) -> Worker {
     let (commands, incoming) = mpsc::unbounded_channel();
     let (stop, stopped) = oneshot::channel();
     let actor_output = output.clone();
@@ -202,7 +203,7 @@ pub(super) fn start(profile: PathBuf, proxy: Option<String>, output: ToUISender<
             .enable_all()
             .build()
         {
-            Ok(runtime) => runtime.block_on(Actor::new(profile, proxy, output).run(incoming, stopped)),
+            Ok(runtime) => runtime.block_on(Actor::new(profile, passport, output).run(incoming, stopped)),
             Err(error) => publish(
                 &output,
                 Response::TelegramLogin(LoginUpdate {
@@ -223,8 +224,8 @@ pub(super) fn start(profile: PathBuf, proxy: Option<String>, output: ToUISender<
 
 struct Actor {
     profile: PathBuf,
-    /// The Persona's SOCKS5 proxy; every Telegram connection of this worker uses it.
-    proxy: Option<String>,
+    /// The Persona's passport: SOCKS5 proxy for every connection, ghost mode.
+    passport: Passport,
     output: ToUISender<Response>,
     session: Option<TelegramSession>,
     live: Option<Live>,
@@ -248,10 +249,10 @@ struct Actor {
 }
 
 impl Actor {
-    fn new(profile: PathBuf, proxy: Option<String>, output: ToUISender<Response>) -> Self {
+    fn new(profile: PathBuf, passport: Passport, output: ToUISender<Response>) -> Self {
         Self {
             profile,
-            proxy,
+            passport,
             output,
             session: None,
             live: None,
@@ -444,9 +445,9 @@ impl Actor {
         let config = direct.map_or_else(TelegramConfig::from_env, Ok);
         let can_request_code = config.is_ok();
         let result = match config {
-            Ok(config) => rpc(TelegramSession::with_config(&self.profile, config, self.proxy.as_deref())).await,
+            Ok(config) => rpc(TelegramSession::with_config(&self.profile, config, self.passport.proxy.as_deref())).await,
             Err(_) if self.profile.join("telegram.session").is_file() => {
-                rpc(TelegramSession::resume(&self.profile, self.proxy.as_deref())).await
+                rpc(TelegramSession::resume(&self.profile, self.passport.proxy.as_deref())).await
             }
             Err(error) => {
                 self.step(
@@ -541,7 +542,7 @@ impl Actor {
             LoginState::Authorized => {
                 self.step(LoginStep::Connecting, "Загружаю чаты Telegram…");
                 let session = self.session.take().unwrap();
-                match Live::open(&self.profile, session).await {
+                match Live::open(&self.profile, session, self.passport.ghost).await {
                     Ok(live) => {
                         self.retry_config = None;
                         self.emit(Response::Ready(Box::new(live.snapshot.clone())));
@@ -630,9 +631,9 @@ impl Actor {
             self.reconnect_channel.clone_from(&live.channel);
         }
         self.stop_live().await;
-        let result = match rpc(TelegramSession::resume(&self.profile, self.proxy.as_deref())).await {
+        let result = match rpc(TelegramSession::resume(&self.profile, self.passport.proxy.as_deref())).await {
             Ok(session) if session.login_state() == LoginState::Authorized => {
-                Live::open(&self.profile, session).await
+                Live::open(&self.profile, session, self.passport.ghost).await
             }
             Ok(session) => {
                 let _ = session.close().await;
@@ -726,6 +727,8 @@ async fn next_event(live: &mut Option<Live>) -> Result<TelegramEvent, broadcast:
 
 struct Live {
     client: TelegramClient,
+    /// Ghost mode: no read receipts on open, no typing status.
+    ghost: bool,
     events: Option<broadcast::Receiver<TelegramEvent>>,
     store: StorageEngine,
     snapshot: StateSnapshot,
@@ -836,7 +839,7 @@ mod tests {
     #[tokio::test]
     async fn completed_history_cannot_satisfy_a_retry_with_the_same_boundary() {
         let output = ToUIReceiver::default();
-        let mut actor = Actor::new(PathBuf::new(), None, output.sender());
+        let mut actor = Actor::new(PathBuf::new(), Passport::default(), output.sender());
         let attempt = |marked| {
             let before = EntityId {
                 service: service(),

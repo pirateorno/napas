@@ -697,6 +697,13 @@ impl ChatUi {
     }
 
     #[cfg(feature = "telegram")]
+    fn has_unread(&self, channel: &EntityId) -> bool {
+        self.snapshot
+            .read_states
+            .iter()
+            .any(|read| &read.channel == channel && read.unread_count.is_some_and(|count| count > 0))
+    }
+
     fn has_mentions(&self, channel: &EntityId) -> bool {
         self.snapshot
             .read_states
@@ -1136,10 +1143,10 @@ impl App {
     /// Starts workers once the vault is open.
     pub(super) fn start_session(&mut self, cx: &mut Cx) {
         let profile = self.persona_directory();
-        let proxy = self.persona_proxy();
+        let passport = self.persona_passport();
         let enabled = chat_worker::modules(&profile);
         self.chat.disabled = enabled.map(|value| !value);
-        self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), profile.clone(), proxy, enabled));
+        self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), profile.clone(), passport, enabled));
         self.ui
             .label(cx, ids!(profile_path))
             .set_text(cx, &profile.display().to_string());

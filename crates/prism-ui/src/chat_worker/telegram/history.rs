@@ -84,7 +84,7 @@ impl Actor {
                     })
             })
             .map(|id| live.client.message(&channel, id));
-        let mark_read = (anchor.is_none() && read.unread_count != Some(0))
+        let mark_read = (anchor.is_none() && read.unread_count != Some(0) && !live.ghost)
             .then(|| live.client.mark_as_read(&channel));
         live.deleted_during_history = Some(HashSet::new());
         live.reactions_during_history = Some(HashMap::new());

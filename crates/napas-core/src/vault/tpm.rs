@@ -18,8 +18,8 @@ use super::{Key, VaultError};
 const FILE: &str = "vault.tpm";
 const MAGIC: &[u8; 10] = b"NAPAS-TPM1";
 const ID: usize = 16;
-/// Wrong PIN: the Platform Crypto Provider reports NTE_PERM; raw TPM_E_AUTHFAIL forms too.
-const AUTH_FAIL: [i32; 3] = [0x8009_0010_u32 as i32, 0x8028_008E_u32 as i32, 0x8028_098E_u32 as i32];
+/// Wrong PIN: the Platform Crypto Provider reports NTE_PERM or NTE_AUTHENTICATION_IGNORED; raw TPM_E_AUTHFAIL forms too.
+const AUTH_FAIL: [i32; 4] = [0x8009_0010_u32 as i32, 0x8009_0031_u32 as i32, 0x8028_008E_u32 as i32, 0x8028_098E_u32 as i32];
 /// TPM 2.0 dictionary-attack lockout.
 const LOCKOUT: i32 = 0x8028_0921_u32 as i32;
 

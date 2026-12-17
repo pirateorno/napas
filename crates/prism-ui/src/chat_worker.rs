@@ -370,8 +370,13 @@ pub(super) fn modules(profile: &Path) -> [bool; 2] {
 }
 
 /// Starts the worker for one Persona's folder.
-pub fn start(output: ToUISender<Response>, profile: PathBuf, enabled: [bool; 2]) -> SyncSender<Request> {
-    start_worker(output, profile, enabled).0
+pub fn start(
+    output: ToUISender<Response>,
+    profile: PathBuf,
+    proxy: Option<String>,
+    enabled: [bool; 2],
+) -> SyncSender<Request> {
+    start_worker(output, profile, proxy, enabled).0
 }
 
 #[cfg(all(test, windows, feature = "fixture-preview"))]
@@ -379,12 +384,13 @@ pub(super) fn start_at(
     output: ToUISender<Response>,
     profile: PathBuf,
 ) -> (SyncSender<Request>, JoinHandle<()>) {
-    start_worker(output, profile, [true; 2])
+    start_worker(output, profile, None, [true; 2])
 }
 
 fn start_worker(
     output: ToUISender<Response>,
     profile: PathBuf,
+    proxy: Option<String>,
     mut enabled: [bool; 2],
 ) -> (SyncSender<Request>, JoinHandle<()>) {
     let (send, recv) = mpsc::sync_channel(32);
@@ -410,7 +416,7 @@ fn start_worker(
         #[cfg(feature = "telegram")]
         let mut tg =
             (enabled[1] && profile.join("telegram/telegram.session").is_file()).then(|| {
-                let worker = telegram::start(profile.join("telegram"), output.clone());
+                let worker = telegram::start(profile.join("telegram"), proxy.clone(), output.clone());
                 worker.send(telegram::Command::WarmUp);
                 worker
             });
@@ -490,7 +496,7 @@ fn start_worker(
                         tg = None;
                     }
                     tg.get_or_insert_with(|| {
-                        telegram::start(profile.join("telegram"), output.clone())
+                        telegram::start(profile.join("telegram"), proxy.clone(), output.clone())
                     })
                     .send(telegram::Command::Activate);
                     continue;
@@ -518,7 +524,7 @@ fn start_worker(
                 Request::Select(_) => continue,
                 Request::Telegram(command) if active == Service::Telegram && enabled[1] => {
                     if tg.as_ref().is_some_and(telegram::Worker::is_closed) {
-                        tg = Some(telegram::start(profile.join("telegram"), output.clone()));
+                        tg = Some(telegram::start(profile.join("telegram"), proxy.clone(), output.clone()));
                     }
                     if let Some(worker) = &tg {
                         worker.send(telegram::Command::Login(command));
@@ -923,7 +929,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let incoming = makepad_widgets::ToUIReceiver::<Response>::default();
         let (requests, worker) =
-            start_worker(incoming.sender(), directory.path().into(), [true, false]);
+            start_worker(incoming.sender(), directory.path().into(), None, [true, false]);
         let channel = seed().channels[0].id.clone();
         requests
             .send(Request::EditText(channel.clone(), channel))

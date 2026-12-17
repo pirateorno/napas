@@ -22,6 +22,18 @@ pub const GROUP_COLORS: [u32; 6] = [0x5b8cff, 0x3ecf8e, 0xf5a524, 0xf06292, 0xa7
 pub struct Persona {
     pub id: String,
     pub name: String,
+    /// Passport: everything this Persona's network traffic must go through.
+    #[serde(default)]
+    pub passport: Passport,
+}
+
+/// The Persona's legend. Only fields that Prism already enforces live here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Passport {
+    /// `socks5://[user:pass@]host:port`. When set, Telegram connects only through it: if the
+    /// proxy is down the Persona stays offline, there is no direct fallback.
+    #[serde(default)]
+    pub proxy: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,7 +57,7 @@ impl Default for Registry {
                 id: MAIN.into(),
                 name: "Основа".into(),
                 color: GROUP_COLORS[0],
-                personas: vec![Persona { id: MAIN.into(), name: "Основной".into() }],
+                personas: vec![Persona { id: MAIN.into(), name: "Основной".into(), passport: Passport::default() }],
             }],
             active: MAIN.into(),
         }
@@ -106,8 +118,22 @@ impl Registry {
             return Err("Такая персона в группе уже есть");
         }
         let id = random_id()?;
-        self.groups[index].personas.push(Persona { id: id.clone(), name: persona });
+        self.groups[index].personas.push(Persona { id: id.clone(), name: persona, passport: Passport::default() });
         Ok(id)
+    }
+
+    /// Sets or clears (empty text) the Persona's proxy after checking it.
+    pub fn set_proxy(&mut self, id: &str, proxy: &str) -> Result<(), &'static str> {
+        let proxy = proxy.trim();
+        let proxy = if proxy.is_empty() { None } else { Some(check_proxy(proxy)?) };
+        let persona = self
+            .groups
+            .iter_mut()
+            .flat_map(|group| group.personas.iter_mut())
+            .find(|persona| persona.id == id)
+            .ok_or("Персона не найдена")?;
+        persona.passport.proxy = proxy;
+        Ok(())
     }
 
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), &'static str> {
@@ -157,8 +183,44 @@ fn random_id() -> Result<String, &'static str> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+impl Passport {
+    /// `host:port` of the proxy, without the login and password.
+    pub fn proxy_host(&self) -> Option<String> {
+        let url = url::Url::parse(self.proxy.as_deref()?).ok()?;
+        Some(format!("{}:{}", url.host_str()?, url.port()?))
+    }
+}
+
+/// Accepts only what grammers can dial: SOCKS5 with a host and port, optional login.
+fn check_proxy(text: &str) -> Result<String, &'static str> {
+    const BAD: &str = "Прокси: socks5://[логин:пароль@]хост:порт";
+    let url = url::Url::parse(text).map_err(|_| BAD)?;
+    if url.scheme() != "socks5" {
+        return Err("Telegram поддерживает только SOCKS5-прокси (socks5://…)");
+    }
+    if url.host_str().is_none_or(str::is_empty) || url.port().is_none() {
+        return Err(BAD);
+    }
+    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
+        return Err(BAD);
+    }
+    Ok(text.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn proxies_are_checked() {
+        let mut registry = Registry::default();
+        for bad in ["http://1.2.3.4:8080", "socks5://host", "socks5://:1080", "1.2.3.4:1080", "socks5://h:1/x"] {
+            assert!(registry.set_proxy("main", bad).is_err(), "{bad}");
+        }
+        registry.set_proxy("main", " socks5://u:p@127.0.0.1:1080 ").unwrap();
+        assert_eq!(registry.persona("main").unwrap().1.passport.proxy.as_deref(), Some("socks5://u:p@127.0.0.1:1080"));
+        registry.set_proxy("main", "").unwrap();
+        assert_eq!(registry.persona("main").unwrap().1.passport.proxy, None);
+    }
     use super::*;
 
     #[test]
@@ -188,7 +250,7 @@ mod tests {
     fn rejects_ids_that_would_escape_the_profile() {
         let directory = tempfile::tempdir().unwrap();
         let mut registry = Registry::default();
-        registry.groups[0].personas.push(Persona { id: "..\\..\\Windows".into(), name: "x".into() });
+        registry.groups[0].personas.push(Persona { id: "..\\..\\Windows".into(), name: "x".into(), passport: Passport::default() });
         registry.save(directory.path()).unwrap();
         assert!(Registry::load(directory.path()).is_err());
     }

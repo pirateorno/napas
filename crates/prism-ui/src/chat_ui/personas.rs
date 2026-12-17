@@ -24,7 +24,20 @@ impl App {
         Registry::directory(&root, &self.personas.active)
     }
 
+    /// The active Persona's proxy from its passport.
+    pub(crate) fn persona_proxy(&self) -> Option<String> {
+        self.personas.persona(&self.personas.active).and_then(|(_, persona)| persona.passport.proxy.clone())
+    }
+
     pub(crate) fn show_personas(&mut self, cx: &mut Cx) {
+        // The password is not shown back; the host tells which proxy it is.
+        let proxy = match self.personas.persona(&self.personas.active).map(|(_, persona)| &persona.passport) {
+            Some(passport) if passport.proxy.is_some() => {
+                format!("Прокси: {}", passport.proxy_host().unwrap_or_else(|| "задан".into()))
+            }
+            _ => "Прокси нет: Telegram подключается напрямую".into(),
+        };
+        self.ui.label(cx, ids!(persona_proxy_state)).set_text(cx, &proxy);
         let labels: Vec<String> = self.personas.all().map(|(group, persona)| format!("{} / {}", group.name, persona.name)).collect();
         let active = self.personas.all().position(|(_, persona)| persona.id == self.personas.active).unwrap_or(0);
         let pick = self.ui.drop_down(cx, ids!(persona_pick));
@@ -81,6 +94,26 @@ impl App {
                 Err(error) => error.to_owned(),
             };
             self.ui.label(cx, ids!(persona_status)).set_text(cx, &status);
+            self.show_personas(cx);
+            return true;
+        }
+        if self.ui.button(cx, ids!(persona_proxy_save)).clicked(actions)
+            || self.ui.text_input(cx, ids!(persona_proxy)).returned(actions).is_some()
+        {
+            let text = zeroize::Zeroizing::new(self.ui.text_input(cx, ids!(persona_proxy)).text());
+            let mut next = self.personas.clone();
+            let result = next.set_proxy(&self.personas.active.clone(), &text).map_err(str::to_owned).and_then(|()| {
+                next.save(&chat_worker::profile()).map_err(|error| format!("Не удалось сохранить: {error}"))
+            });
+            match result {
+                Ok(()) => {
+                    self.personas = next;
+                    self.ui.text_input(cx, ids!(persona_proxy)).set_text(cx, "");
+                    self.restart_persona_session(cx);
+                    self.ui.label(cx, ids!(persona_status)).set_text(cx, "Прокси сохранён, Telegram переподключается");
+                }
+                Err(error) => self.ui.label(cx, ids!(persona_status)).set_text(cx, &error),
+            }
             self.show_personas(cx);
             return true;
         }
@@ -160,6 +193,11 @@ impl App {
             self.show_personas(cx);
             return;
         }
+        self.restart_persona_session(cx);
+    }
+
+    /// Stops the active Persona's worker and starts it again with the current settings.
+    fn restart_persona_session(&mut self, cx: &mut Cx) {
         // Dropping the old state drops its worker queue: the worker and its Telegram connection stop.
         let fresh = ChatUi::default();
         let old = std::mem::replace(&mut self.chat, fresh);

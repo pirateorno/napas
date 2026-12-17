@@ -1825,6 +1825,15 @@ script_mod! {
                                     persona_add := SegmentButton{ width: 110, text: "Создать", height: 34 }
                                     persona_rename := SegmentButton{ width: 190, text: "Переименовать текущую", height: 34 }
                                 }
+                                Line{}
+                                StrongLabel{ text: "Паспорт текущей персоны" }
+                                persona_proxy_state := SmallLabel{ width: Fill }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    persona_proxy := PillInput{ width: Fill, height: 36, empty_text: "socks5://логин:пароль@хост:порт — пусто, чтобы убрать", is_password: true }
+                                    persona_proxy_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
+                                }
+                                SmallLabel{ width: Fill, text: "Весь Telegram этой персоны (и медиа) идёт только через прокси: если он не отвечает, персона остаётся офлайн, без прямого подключения." }
                                 persona_remove_row := View{
                                     visible: false, width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
                                     persona_remove_pick := DropDown{ width: 240 }

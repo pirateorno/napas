@@ -192,7 +192,7 @@ impl Worker {
     }
 }
 
-pub(super) fn start(profile: PathBuf, output: ToUISender<Response>) -> Worker {
+pub(super) fn start(profile: PathBuf, proxy: Option<String>, output: ToUISender<Response>) -> Worker {
     let (commands, incoming) = mpsc::unbounded_channel();
     let (stop, stopped) = oneshot::channel();
     let actor_output = output.clone();
@@ -202,7 +202,7 @@ pub(super) fn start(profile: PathBuf, output: ToUISender<Response>) -> Worker {
             .enable_all()
             .build()
         {
-            Ok(runtime) => runtime.block_on(Actor::new(profile, output).run(incoming, stopped)),
+            Ok(runtime) => runtime.block_on(Actor::new(profile, proxy, output).run(incoming, stopped)),
             Err(error) => publish(
                 &output,
                 Response::TelegramLogin(LoginUpdate {
@@ -223,6 +223,8 @@ pub(super) fn start(profile: PathBuf, output: ToUISender<Response>) -> Worker {
 
 struct Actor {
     profile: PathBuf,
+    /// The Persona's SOCKS5 proxy; every Telegram connection of this worker uses it.
+    proxy: Option<String>,
     output: ToUISender<Response>,
     session: Option<TelegramSession>,
     live: Option<Live>,
@@ -246,9 +248,10 @@ struct Actor {
 }
 
 impl Actor {
-    fn new(profile: PathBuf, output: ToUISender<Response>) -> Self {
+    fn new(profile: PathBuf, proxy: Option<String>, output: ToUISender<Response>) -> Self {
         Self {
             profile,
+            proxy,
             output,
             session: None,
             live: None,
@@ -441,9 +444,9 @@ impl Actor {
         let config = direct.map_or_else(TelegramConfig::from_env, Ok);
         let can_request_code = config.is_ok();
         let result = match config {
-            Ok(config) => rpc(TelegramSession::with_config(&self.profile, config)).await,
+            Ok(config) => rpc(TelegramSession::with_config(&self.profile, config, self.proxy.as_deref())).await,
             Err(_) if self.profile.join("telegram.session").is_file() => {
-                rpc(TelegramSession::resume(&self.profile)).await
+                rpc(TelegramSession::resume(&self.profile, self.proxy.as_deref())).await
             }
             Err(error) => {
                 self.step(
@@ -627,7 +630,7 @@ impl Actor {
             self.reconnect_channel.clone_from(&live.channel);
         }
         self.stop_live().await;
-        let result = match rpc(TelegramSession::resume(&self.profile)).await {
+        let result = match rpc(TelegramSession::resume(&self.profile, self.proxy.as_deref())).await {
             Ok(session) if session.login_state() == LoginState::Authorized => {
                 Live::open(&self.profile, session).await
             }
@@ -833,7 +836,7 @@ mod tests {
     #[tokio::test]
     async fn completed_history_cannot_satisfy_a_retry_with_the_same_boundary() {
         let output = ToUIReceiver::default();
-        let mut actor = Actor::new(PathBuf::new(), output.sender());
+        let mut actor = Actor::new(PathBuf::new(), None, output.sender());
         let attempt = |marked| {
             let before = EntityId {
                 service: service(),

@@ -1136,9 +1136,10 @@ impl App {
     /// Starts workers once the vault is open.
     pub(super) fn start_session(&mut self, cx: &mut Cx) {
         let profile = self.persona_directory();
+        let proxy = self.persona_proxy();
         let enabled = chat_worker::modules(&profile);
         self.chat.disabled = enabled.map(|value| !value);
-        self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), profile.clone(), enabled));
+        self.chat.outgoing = Some(chat_worker::start(self.chat.incoming.sender(), profile.clone(), proxy, enabled));
         self.ui
             .label(cx, ids!(profile_path))
             .set_text(cx, &profile.display().to_string());

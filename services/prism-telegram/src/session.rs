@@ -11,7 +11,7 @@ use grammers_client::{
     peer::User,
     tl,
 };
-use grammers_mtsender::{SenderPool, UpdatesConfiguration};
+use grammers_mtsender::{ConnectionParams, SenderPool, UpdatesConfiguration};
 use grammers_session::updates::UpdatesLike;
 use tokio::{
     sync::{broadcast, mpsc},
@@ -51,7 +51,7 @@ pub struct TelegramSession {
 
 impl TelegramSession {
     pub async fn from_env(profile_dir: impl AsRef<Path>) -> Result<Self> {
-        Self::with_config(profile_dir, TelegramConfig::from_env()?).await
+        Self::with_config(profile_dir, TelegramConfig::from_env()?, None).await
     }
 
     pub async fn connect(
@@ -59,19 +59,22 @@ impl TelegramSession {
         api_id: i32,
         api_hash: impl Into<String>,
     ) -> Result<Self> {
-        Self::with_config(profile_dir, TelegramConfig::new(api_id, api_hash)?).await
+        Self::with_config(profile_dir, TelegramConfig::new(api_id, api_hash)?, None).await
     }
 
+    /// `proxy` (`socks5://…`) carries every connection, media DCs included; without it
+    /// nothing connects, there is no direct fallback.
     pub async fn with_config(
         profile_dir: impl AsRef<Path>,
         config: TelegramConfig,
+        proxy: Option<&str>,
     ) -> Result<Self> {
-        Self::open(profile_dir.as_ref(), Some(config)).await
+        Self::open(profile_dir.as_ref(), Some(config), proxy).await
     }
 
     /// Opens a saved session using its public application ID. A fresh login needs an API hash.
-    pub async fn resume(profile_dir: impl AsRef<Path>) -> Result<Self> {
-        Self::open(profile_dir.as_ref(), None).await
+    pub async fn resume(profile_dir: impl AsRef<Path>, proxy: Option<&str>) -> Result<Self> {
+        Self::open(profile_dir.as_ref(), None, proxy).await
     }
 
     pub async fn close(self) -> Result<()> {
@@ -89,7 +92,7 @@ impl TelegramSession {
         }
     }
 
-    async fn open(profile_dir: &Path, config: Option<TelegramConfig>) -> Result<Self> {
+    async fn open(profile_dir: &Path, config: Option<TelegramConfig>, proxy: Option<&str>) -> Result<Self> {
         std::fs::create_dir_all(profile_dir)?;
         let profile_lock = lock_profile(profile_dir)?;
         let session = Arc::new(
@@ -111,7 +114,11 @@ impl TelegramSession {
             runner,
             handle,
             updates,
-        } = SenderPool::new(Arc::clone(&session), api_id);
+        } = SenderPool::with_configuration(
+            Arc::clone(&session),
+            api_id,
+            ConnectionParams { proxy_url: proxy.map(str::to_owned), ..Default::default() },
+        );
         let connection = Connection {
             client: Client::new(handle),
             task: tokio::spawn(async move {

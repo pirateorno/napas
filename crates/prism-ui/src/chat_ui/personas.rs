@@ -38,7 +38,10 @@ impl App {
             _ => "Прокси нет: Telegram подключается напрямую".into(),
         };
         self.ui.label(cx, ids!(persona_proxy_state)).set_text(cx, &proxy);
-        let ghost = self.persona_passport().ghost;
+        let passport = self.persona_passport();
+        self.ui.text_input(cx, ids!(persona_zone)).set_text(cx, &passport.zone_text());
+        self.ui.text_input(cx, ids!(persona_sleep)).set_text(cx, &passport.sleep_text());
+        let ghost = passport.ghost;
         self.ui.check_box(cx, ids!(persona_ghost)).set_active(cx, ghost, Animate::No);
         let labels: Vec<String> = self.personas.all().map(|(group, persona)| format!("{} / {}", group.name, persona.name)).collect();
         let active = self.personas.all().position(|(_, persona)| persona.id == self.personas.active).unwrap_or(0);
@@ -116,6 +119,24 @@ impl App {
                 }
                 Err(error) => self.ui.label(cx, ids!(persona_status)).set_text(cx, &error),
             }
+            self.show_personas(cx);
+            return true;
+        }
+        if self.ui.button(cx, ids!(persona_schedule_save)).clicked(actions) {
+            let zone = self.ui.text_input(cx, ids!(persona_zone)).text();
+            let sleep = self.ui.text_input(cx, ids!(persona_sleep)).text();
+            let mut next = self.personas.clone();
+            let status = match next.set_schedule(&self.personas.active.clone(), &zone, &sleep).map_err(str::to_owned).and_then(|()| {
+                next.save(&chat_worker::profile()).map_err(|error| format!("Не удалось сохранить: {error}"))
+            }) {
+                Ok(()) => {
+                    self.personas = next;
+                    self.chat.sleep_confirmed = None;
+                    "Часовой пояс и сон сохранены".to_owned()
+                }
+                Err(error) => error,
+            };
+            self.ui.label(cx, ids!(persona_status)).set_text(cx, &status);
             self.show_personas(cx);
             return true;
         }

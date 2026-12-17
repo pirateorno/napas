@@ -403,6 +403,10 @@ pub struct ChatUi {
     /// The message whose author the next click on «Исключить» removes.
     #[cfg(feature = "telegram")]
     confirm_kick: Option<EntityId>,
+    /// The chat where sending while the legend sleeps was already confirmed once.
+    sleep_confirmed: Option<EntityId>,
+    /// When the legend wakes up (unix seconds): the default time for scheduled sending.
+    pub(crate) sleep_wake: Option<i64>,
     /// Forums whose topic list was asked for and has not failed since.
     #[cfg(feature = "telegram")]
     topics_requested: HashSet<EntityId>,

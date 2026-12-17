@@ -1834,6 +1834,14 @@ script_mod! {
                                     persona_proxy_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
                                 }
                                 SmallLabel{ width: Fill, text: "Весь Telegram этой персоны (и медиа) идёт только через прокси: если он не отвечает, персона остаётся офлайн, без прямого подключения." }
+                                StrongLabel{ text: "Режим сна" }
+                                SmallLabel{ width: Fill, text: "Если по легенде персона спит, отправка сначала предупредит и предложит отложить сообщение до её пробуждения." }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    persona_zone := PillInput{ width: 170, height: 36, empty_text: "UTC+3 (пусто — как на ПК)" }
+                                    persona_sleep := PillInput{ width: 170, height: 36, empty_text: "Сон: 23:00-07:00" }
+                                    persona_schedule_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
+                                }
                                 View{
                                     width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
                                     View{
@@ -3209,7 +3217,17 @@ mod tests {
         app.ui
             .text_input(&cx, ids!(draft))
             .set_text(&mut cx, "Ответ");
+        // The legend sleeps now (UTC zone, a window around the current minute): the first
+        // press only warns, the second sends anyway.
+        let minute = (prism_discord::local::unix_millis() / 1000).rem_euclid(86_400) / 60;
+        let at = |minute: i64| format!("{:02}:{:02}", minute.rem_euclid(1440) / 60, minute.rem_euclid(1440) % 60);
+        let active = app.personas.active.clone();
+        app.personas.set_schedule(&active, "UTC+0", &format!("{}-{}", at(minute - 60), at(minute + 60))).unwrap();
+        click(&mut app, &mut cx, send_button.clone(), None);
+        assert!(requests.try_recv().is_err(), "sending waits while the legend sleeps");
+        assert!(app.chat.sleep_wake.is_some());
         click(&mut app, &mut cx, send_button, None);
+        app.personas.set_schedule(&active, "", "").unwrap();
         let Ok(Request::Send(mut server)) = requests.try_recv() else {
             panic!("sends a Telegram draft")
         };

@@ -37,6 +37,13 @@ pub struct Passport {
     /// Ghost mode: chats are read without read receipts or typing status.
     #[serde(default)]
     pub ghost: bool,
+    /// The legend's time zone as an offset from UTC in minutes; None means this PC's zone.
+    #[serde(default)]
+    pub utc_offset_minutes: Option<i32>,
+    /// When the legend sleeps, minutes after midnight in the legend's zone: `[from, to)`,
+    /// wrapping past midnight when `from > to`.
+    #[serde(default)]
+    pub sleep: Option<[u16; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -139,6 +146,22 @@ impl Registry {
         Ok(())
     }
 
+    /// Sets the legend's zone (`UTC+3`, `-5:30`, empty = this PC) and sleep (`23:00-07:00`, empty = none).
+    pub fn set_schedule(&mut self, id: &str, zone: &str, sleep: &str) -> Result<(), &'static str> {
+        let zone = parse_zone(zone)?;
+        let sleep = parse_sleep(sleep)?;
+        let passport = &mut self
+            .groups
+            .iter_mut()
+            .flat_map(|group| group.personas.iter_mut())
+            .find(|persona| persona.id == id)
+            .ok_or("Персона не найдена")?
+            .passport;
+        passport.utc_offset_minutes = zone;
+        passport.sleep = sleep;
+        Ok(())
+    }
+
     pub fn set_ghost(&mut self, id: &str, ghost: bool) -> Result<(), &'static str> {
         self.groups
             .iter_mut()
@@ -198,11 +221,90 @@ fn random_id() -> Result<String, &'static str> {
 }
 
 impl Passport {
+    /// If the legend is asleep at `now` (unix seconds; `local_offset` is this PC's UTC offset
+    /// in seconds, used when the legend has no zone), the unix time it wakes up.
+    pub fn asleep_until(&self, now: i64, local_offset: i32) -> Option<i64> {
+        let [from, to] = self.sleep?;
+        let offset = self.utc_offset_minutes.map_or(i64::from(local_offset), |minutes| i64::from(minutes) * 60);
+        let minute = (now + offset).rem_euclid(86_400) / 60;
+        let (from, to) = (i64::from(from), i64::from(to));
+        let asleep = if from < to { (from..to).contains(&minute) } else { minute >= from || minute < to };
+        if !asleep {
+            return None;
+        }
+        let until_wake = (to - minute).rem_euclid(24 * 60);
+        // Wake at the start of the `to` minute.
+        Some(now - (now + offset).rem_euclid(60) + until_wake * 60)
+    }
+
+    /// The legend's time zone as text: `UTC+3`, `UTC-5:30`, or empty for this PC's zone.
+    pub fn zone_text(&self) -> String {
+        self.utc_offset_minutes.map_or_else(String::new, |minutes| {
+            let sign = if minutes < 0 { '-' } else { '+' };
+            let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
+            if rest == 0 { format!("UTC{sign}{hours}") } else { format!("UTC{sign}{hours}:{rest:02}") }
+        })
+    }
+
+    /// The sleep window as text: `23:00-07:00`, or empty.
+    pub fn sleep_text(&self) -> String {
+        self.sleep.map_or_else(String::new, |[from, to]| {
+            format!("{:02}:{:02}-{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
+        })
+    }
+
     /// `host:port` of the proxy, without the login and password.
     pub fn proxy_host(&self) -> Option<String> {
         let url = url::Url::parse(self.proxy.as_deref()?).ok()?;
         Some(format!("{}:{}", url.host_str()?, url.port()?))
     }
+}
+
+fn parse_zone(text: &str) -> Result<Option<i32>, &'static str> {
+    const BAD: &str = "Часовой пояс: например UTC+3, UTC-5:30 или пусто";
+    let text = text.trim();
+    let text = text.strip_prefix("UTC").or_else(|| text.strip_prefix("utc")).unwrap_or(text).trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let (sign, rest) = match text.as_bytes()[0] {
+        b'+' => (1, &text[1..]),
+        b'-' => (-1, &text[1..]),
+        _ => (1, text),
+    };
+    let (hours, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
+    let hours: i32 = hours.parse().map_err(|_| BAD)?;
+    let minutes: i32 = minutes.parse().map_err(|_| BAD)?;
+    if hours > 14 || !(0..60).contains(&minutes) {
+        return Err(BAD);
+    }
+    let total = sign * (hours * 60 + minutes);
+    if !(-12 * 60..=14 * 60).contains(&total) {
+        return Err(BAD);
+    }
+    Ok(Some(total))
+}
+
+fn parse_sleep(text: &str) -> Result<Option<[u16; 2]>, &'static str> {
+    const BAD: &str = "Сон: например 23:00-07:00 или пусто";
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let minute = |part: &str| -> Result<u16, &'static str> {
+        let (hours, minutes) = part.trim().split_once(':').ok_or(BAD)?;
+        let (hours, minutes): (u16, u16) = (hours.parse().map_err(|_| BAD)?, minutes.parse().map_err(|_| BAD)?);
+        if hours > 23 || minutes > 59 {
+            return Err(BAD);
+        }
+        Ok(hours * 60 + minutes)
+    };
+    let (from, to) = text.split_once(['-', '–']).ok_or(BAD)?;
+    let (from, to) = (minute(from)?, minute(to)?);
+    if from == to {
+        return Err(BAD);
+    }
+    Ok(Some([from, to]))
 }
 
 /// Accepts only what grammers can dial: SOCKS5 with a host and port, optional login.
@@ -223,6 +325,29 @@ fn check_proxy(text: &str) -> Result<String, &'static str> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn sleep_window_in_the_legends_zone() {
+        let mut registry = Registry::default();
+        for (zone, sleep) in [("UTC+15", ""), ("+3:75", ""), ("abc", ""), ("", "23:00"), ("", "25:00-07:00"), ("", "07:00-07:00")] {
+            assert!(registry.set_schedule("main", zone, sleep).is_err(), "{zone} {sleep}");
+        }
+        registry.set_schedule("main", "UTC+3", "23:00-07:00").unwrap();
+        let passport = registry.persona("main").unwrap().1.passport.clone();
+        assert_eq!((passport.zone_text(), passport.sleep_text()), ("UTC+3".into(), "23:00-07:00".into()));
+        // 2030-01-01 00:00 UTC is 03:00 for the legend: asleep until 07:00 legend = 04:00 UTC.
+        let midnight_utc = 1_893_456_000;
+        assert_eq!(passport.asleep_until(midnight_utc, 0), Some(midnight_utc + 4 * 3600));
+        // 12:00 UTC = 15:00 legend: awake. 20:30 UTC = 23:30 legend: asleep until 04:00 UTC next day.
+        assert_eq!(passport.asleep_until(midnight_utc + 12 * 3600, 0), None);
+        assert_eq!(passport.asleep_until(midnight_utc + 20 * 3600 + 1800, 0), Some(midnight_utc + 28 * 3600));
+        // A daytime window that does not wrap, in this PC's zone (+1 h).
+        registry.set_schedule("main", "", "13:00-14:00").unwrap();
+        let passport = registry.persona("main").unwrap().1.passport.clone();
+        assert_eq!(passport.asleep_until(midnight_utc + 12 * 3600 + 30, 3600), Some(midnight_utc + 13 * 3600));
+        assert_eq!(passport.asleep_until(midnight_utc + 13 * 3600, 3600), None);
+        assert_eq!(parse_zone("-5:30"), Ok(Some(-330)));
+    }
 
     #[test]
     fn lists_from_before_passports_still_load() {

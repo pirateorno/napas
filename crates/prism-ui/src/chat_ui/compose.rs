@@ -244,8 +244,8 @@ impl App {
         if self.chat.read_only() {
             return;
         }
-        let (Some(channel), Some(user)) =
-            (self.chat.channel.clone(), self.chat.snapshot.users.first())
+        let (Some(channel), Some(author)) =
+            (self.chat.channel.clone(), self.chat.snapshot.users.first().map(|user| user.id.clone()))
         else {
             return;
         };
@@ -311,12 +311,16 @@ impl App {
             self.ui.redraw(cx);
             return;
         } else {
+            #[cfg(feature = "telegram")]
+            if !self.chat.schedule_open && self.legend_asleep(cx, &channel) {
+                return;
+            }
             let time = unix_millis();
             let id = local_message_id(&channel, time);
             let mut row: ChatMessage = UnifiedMessage {
                 id: id.clone(),
                 channel,
-                author: user.id.clone(),
+                author,
                 sent_at_unix_ms: time,
                 body: body.into(),
                 attachments: Vec::new(),

@@ -39,7 +39,14 @@ impl App {
             self.chat.schedule_open = !self.chat.schedule_open;
             if self.chat.schedule_open {
                 self.close_stickers(cx);
-                let default = Local::now() + chrono::Duration::minutes(11);
+                // The legend's wake-up time when sending was stopped because it sleeps.
+                let wake = self
+                    .chat
+                    .sleep_wake
+                    .filter(|wake| *wake > unix_millis() / 1000 + 60)
+                    .and_then(|wake| chrono::DateTime::from_timestamp(wake, 0))
+                    .map(|wake| wake.with_timezone(&Local));
+                let default = wake.unwrap_or_else(|| Local::now() + chrono::Duration::minutes(11));
                 self.ui
                     .text_input(cx, ids!(schedule_date))
                     .set_text(cx, &default.format(FORMAT).to_string());
@@ -52,6 +59,33 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// Before sending while the active Persona's legend sleeps: warns once per chat and
+    /// prefills scheduled sending with the wake-up time. Returns whether sending must stop.
+    pub(super) fn legend_asleep(&mut self, cx: &mut Cx, channel: &EntityId) -> bool {
+        let now = unix_millis() / 1000;
+        let local = Local::now().offset().local_minus_utc();
+        let passport = self.persona_passport();
+        let Some(wake) = passport.asleep_until(now, local) else {
+            return false;
+        };
+        if self.chat.sleep_confirmed.as_ref() == Some(channel) {
+            return false;
+        }
+        self.chat.sleep_confirmed = Some(channel.clone());
+        self.chat.sleep_wake = Some(wake);
+        let offset = passport.utc_offset_minutes.map_or(i64::from(local), |minutes| i64::from(minutes) * 60);
+        let legend = (now + offset).rem_euclid(86_400) / 60;
+        self.status(
+            cx,
+            &format!(
+                "По легенде персона спит (у неё {:02}:{:02}). «Отправить» ещё раз — отправить сейчас; «Запланировать…» — время пробуждения уже подставлено",
+                legend / 60,
+                legend % 60
+            ),
+        );
+        true
     }
 
     pub(super) fn schedule(

@@ -6,13 +6,16 @@ instead of inventing their own.
 
 ## Skins
 
-Two skins, switched in Главная → Оформление and saved in `skin` next to `vault.bin`:
+Three skins, switched in Главная → Оформление and saved in `skin` next to `vault.bin`:
 dark glass (default) and the 90s (Windows 95: grey `#c0c0c0`, navy title, bevelled
-square buttons, white sunken fields, yellow tooltip bubbles). `skin.rs` holds the
+square buttons, white sunken fields, yellow tooltip bubbles) and Windows 7 (sky
+wallpaper under frosted Aero panels, glossy split buttons, Explorer selection, Messenger
+bubbles). The 90s and Windows 7 draw with the installed Tahoma / Segoe UI (never shipped;
+Inter when missing) via `skin::install_font`. `skin.rs` holds the
 choice; the script reads it through `#(skin::color(glass, retro))` / `#(skin::pick(..))`,
-and shaders branch on `retro: uniform(RETRO)` with `Retro.bevel` / `Retro.frame`.
+and shaders branch on `retro: uniform(RETRO)` / `aero: uniform(AERO)` with the `Retro` / `Aero` helpers.
 Switching re-runs the script (`request_style_reload`), so the UI restyles in place.
-A new widget with its own colour or `pixel: fn` gives the 90s value too; runtime
+A new widget with its own colour or `pixel: fn` gives the 90s and Windows 7 values too; runtime
 colours in Rust use `crate::skin::color`.
 
 ## Colours

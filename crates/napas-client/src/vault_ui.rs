@@ -131,9 +131,10 @@ impl App {
                 true
             }
             Event::Actions(actions) if self.vault.is_some() => {
-                for (id, retro) in [(ids!(skin_glass), false), (ids!(skin_retro), true)] {
+                use crate::skin::Skin;
+                for (id, skin) in [(ids!(skin_glass), Skin::Glass), (ids!(skin_retro), Skin::Retro), (ids!(skin_aero), Skin::Aero)] {
                     if self.ui.button(cx, id).clicked(actions) {
-                        crate::skin::switch(cx, retro);
+                        crate::skin::switch(cx, skin);
                         return true;
                     }
                 }

@@ -33,6 +33,7 @@ script_mod! {
     use mod.widgets.ImageFit.*
     // Inter (variable, full Cyrillic) at 450/600 replaces IBM Plex, whose Text
     // cut reads thin on dark glass. Fallback members (emoji, CJK) stay.
+    // The 90s and Windows 7 skins swap in Tahoma / Segoe UI first: `skin::install_font`.
     mod.theme.font_regular = theme.font_regular{
         font_family +: {latin := FontMember{res: crate_resource("makepad_widgets:resources/Inter.ttf") weight: 450.0 asc: -0.05 desc: 0.0}}
     }
@@ -47,35 +48,36 @@ script_mod! {
     // see DESIGN.md for how each parameter maps to the drawn radius.
     // Palette. Every colour of a control or label comes from here; only the
     // shader art (background glow, glass, drawn glyphs) keeps its own values.
-    let RETRO = #(skin::flag())
-    let C_BG = #(skin::color(0x10131f, 0xc0c0c0))
-    let C_PANEL = #(skin::color(0x0e1722, 0xc0c0c0))
-    let C_SURFACE = #(skin::color(0x1f2c3c, 0xffffff))
-    let C_SURFACE_RAISED = #(skin::color(0x263c51, 0xffffff))
-    let C_SURFACE_HIGH = #(skin::color(0x33475c, 0xc0c0c0))
-    let C_LINE = #(skin::color(0x263444, 0x808080))
-    let C_CONTROL = #(skin::color(0x24364a, 0xc0c0c0))
-    let C_CONTROL_HOVER = #(skin::color(0x2d4258, 0xd4d4d4))
-    let C_CONTROL_DOWN = #(skin::color(0x1b2938, 0xc0c0c0))
-    let C_SELECTED_TOP = #(skin::color(0x2f4e70, 0xd4d4d4))
-    let C_SELECTED_BOTTOM = #(skin::color(0x263f5c, 0xd4d4d4))
-    let C_TEXT = #(skin::color(0xe8eff8, 0x000000))
-    let C_TEXT_BRIGHT = #(skin::color(0xffffff, 0x000000))
-    let C_TEXT_2 = #(skin::color(0x9caac2, 0x404040))
-    let C_TEXT_3 = #(skin::color(0x6f7f94, 0x808080))
-    let C_ICON = #(skin::color(0xb8c6d8, 0x000000))
-    let C_ACCENT = #(skin::color(0x85c7ff, 0x000080))
-    let C_ACCENT_TEXT = #(skin::color(0xa6d6ff, 0x0000ff))
-    let C_PRIMARY = #(skin::color(0x358ad5, 0x000080))
-    let C_PRIMARY_HOVER = #(skin::color(0x489aec, 0x1084d0))
-    let C_PRIMARY_DOWN = #(skin::color(0x277ab9, 0x000060))
-    let C_DANGER = #(skin::color(0xffb0aa, 0xc00000))
-    let C_DANGER_HOVER = #(skin::color(0xffd5d1, 0xff0000))
+    let RETRO = #(skin::retro())
+    let AERO = #(skin::aero())
+    let C_BG = #(skin::color(0x10131f, 0xc0c0c0, 0xdce7f3))
+    let C_PANEL = #(skin::color(0x0e1722, 0xc0c0c0, 0xf1f5fb))
+    let C_SURFACE = #(skin::color(0x1f2c3c, 0xffffff, 0xffffff))
+    let C_SURFACE_RAISED = #(skin::color(0x263c51, 0xffffff, 0xffffff))
+    let C_SURFACE_HIGH = #(skin::color(0x33475c, 0xc0c0c0, 0xe3ecf7))
+    let C_LINE = #(skin::color(0x263444, 0x808080, 0xb9d1ea))
+    let C_CONTROL = #(skin::color(0x24364a, 0xc0c0c0, 0xececec))
+    let C_CONTROL_HOVER = #(skin::color(0x2d4258, 0xd4d4d4, 0xe5f1fb))
+    let C_CONTROL_DOWN = #(skin::color(0x1b2938, 0xc0c0c0, 0xcce4f7))
+    let C_SELECTED_TOP = #(skin::color(0x2f4e70, 0xd4d4d4, 0xdcebfc))
+    let C_SELECTED_BOTTOM = #(skin::color(0x263f5c, 0xd4d4d4, 0xc1dbfc))
+    let C_TEXT = #(skin::color(0xe8eff8, 0x000000, 0x1e1e1e))
+    let C_TEXT_BRIGHT = #(skin::color(0xffffff, 0x000000, 0x000000))
+    let C_TEXT_2 = #(skin::color(0x9caac2, 0x404040, 0x5a6779))
+    let C_TEXT_3 = #(skin::color(0x6f7f94, 0x808080, 0x8a96a6))
+    let C_ICON = #(skin::color(0xb8c6d8, 0x000000, 0x2b4f7f))
+    let C_ACCENT = #(skin::color(0x85c7ff, 0x000080, 0x3399ff))
+    let C_ACCENT_TEXT = #(skin::color(0xa6d6ff, 0x0000ff, 0x0066cc))
+    let C_PRIMARY = #(skin::color(0x358ad5, 0x000080, 0x3c7fb1))
+    let C_PRIMARY_HOVER = #(skin::color(0x489aec, 0x1084d0, 0x4d9ad6))
+    let C_PRIMARY_DOWN = #(skin::color(0x277ab9, 0x000060, 0x2c628b))
+    let C_DANGER = #(skin::color(0xffb0aa, 0xc00000, 0xc42b1c))
+    let C_DANGER_HOVER = #(skin::color(0xffd5d1, 0xff0000, 0xe81123))
     // Text on the primary color (badges) and the chat area: white in both skins / dark glass vs white field.
-    let C_ON_PRIMARY = #(skin::color(0xe8eff8, 0xffffff))
-    let C_CHAT = #(skin::color(0x0e1722, 0xffffff))
-    let C_FIELD = #(skin::color(0x10131f, 0xffffff))
-    let C_FIELD_HOVER = #(skin::color(0x0e1722, 0xffffff))
+    let C_ON_PRIMARY = #(skin::color(0xe8eff8, 0xffffff, 0xffffff))
+    let C_CHAT = #(skin::color(0x0e1722, 0xffffff, 0xffffff))
+    let C_FIELD = #(skin::color(0x10131f, 0xffffff, 0xffffff))
+    let C_FIELD_HOVER = #(skin::color(0x0e1722, 0xffffff, 0xffffff))
     let SmallLabel = Label{
         padding: 0
         draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } }
@@ -141,12 +143,42 @@ script_mod! {
         }
     }
 
+    // Windows 7 Aero: glossy split-face buttons, light-blue selection, sky wallpaper behind glass.
+    let Aero = {
+        // A button face: the upper half lighter, a hard seam in the middle; hover blue, down deeper.
+        face: fn(y, hover, down) {
+            let top = mix(mix(#f2f2f2, #eaf6fd, hover), #e5f4fc, down);
+            let top_2 = mix(mix(#ebebeb, #d9f0fc, hover), #c4e5f6, down);
+            let low = mix(mix(#dddddd, #bee6fd, hover), #98d1ef, down);
+            let low_2 = mix(mix(#cfcfcf, #a7d9f5, hover), #68b3db, down);
+            if y < 0.5 { return mix(top, top_2, y * 2.0); }
+            return mix(low, low_2, (y - 0.5) * 2.0);
+        }
+        edge: fn(hover, down) {
+            return mix(#707070, #3c7fb1, max(hover, down));
+        }
+        // Explorer selection: pale blue gradient, a darker blue rim.
+        selection: fn(y, strong) {
+            return mix(mix(#e5f3fb, #dcebfc, strong), mix(#d7ebf9, #c1dbfc, strong), y);
+        }
+        // The desktop behind the glass: Windows 7's deep blue with soft light from the top left.
+        wallpaper: fn(p) {
+            let t = clamp((p.x * 0.35 + p.y) / 1100.0, 0.0, 1.0);
+            let base = mix(#5d9ad6, #1a4f8f, t);
+            let beam = exp(-pow((p.x - p.y * 0.8 - 260.0) / 240.0, 2.0)) * 0.22;
+            let beam_2 = exp(-pow((p.x - p.y * 0.8 - 700.0) / 140.0, 2.0)) * 0.14;
+            return mix(base, #d8ecff, beam + beam_2);
+        }
+    }
+
     let Surface = View{
         show_bg: true
         draw_bg +: {
             retro: uniform(RETRO)
+            aero: uniform(AERO)
             pixel: fn() {
                 if self.retro > 0.5 { return #c0c0c0; }
+                if self.aero > 0.5 { return Aero.wallpaper(self.rect_pos + self.pos * self.rect_size); }
                 return NapasMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0);
             }
         }
@@ -161,13 +193,26 @@ script_mod! {
             corner: uniform(33.0)
             transmission: uniform(0.68)
             surface_alpha: uniform(0.85)
-            tint: uniform(#(skin::color(0x1c2532, 0xc0c0c0)))
+            tint: uniform(#(skin::color(0x1c2532, 0xc0c0c0, 0xf1f5fb)))
             edge_light: uniform(0.34)
             lens_strength: uniform(8.0)
             frost: uniform(50.0)
+            aero: uniform(AERO)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, vec4(self.tint.rgb, 1.0), self.sunk); }
+                if self.aero > 0.5 {
+                    let sdf = Sdf2d.viewport(p);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, mix(6.0, 1.0, self.sunk));
+                    // Panels are frosted glass over the wallpaper, fields and lists are plain white.
+                    let sky = Aero.wallpaper(self.rect_pos + p);
+                    let tint = vec4(self.tint.rgb, 1.0);
+                    let frosted = mix(mix(sky, #ffffff, 0.55), tint, 0.5);
+                    let sheen = mix(#ffffff, frosted, 0.55 + 0.45 * smoothstep(0.0, 0.45, self.pos.y));
+                    sdf.fill_keep(mix(sheen, tint, self.sunk));
+                    sdf.stroke(mix(#ffffffcc, #8e8f8f, self.sunk), 1.0);
+                    return sdf.result;
+                }
                 let half_size = max(vec2(0.5, 0.5), (self.rect_size - vec2(1.0, 1.0)) * 0.5);
                 let curve = max(0.0, (min(self.corner, min(self.rect_size.x, self.rect_size.y)) - 1.0) * 0.5);
                 let sdf = Sdf2d.viewport(p);
@@ -236,11 +281,22 @@ script_mod! {
             retro: uniform(RETRO)
             // 90s skin: own messages are raised grey buttons, others yellow tooltips.
             own: uniform(0.0)
+            aero: uniform(AERO)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 if self.retro > 0.5 {
                     if self.own > 0.5 { return Retro.bevel(p, self.rect_size, #c0c0c0, 0.0); }
                     return Retro.frame(p, self.rect_size, #ffffe1);
+                }
+                if self.aero > 0.5 {
+                    // Messenger 2009: own lines glossy blue, others white cards.
+                    let sdf = Sdf2d.viewport(p);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 4.0);
+                    let own = mix(#eef7ff, #c6e2ff, self.pos.y);
+                    let other = mix(#ffffff, #f4f7fb, self.pos.y);
+                    sdf.fill_keep(mix(other, own, self.own));
+                    sdf.stroke(mix(#c5d3e3, #7da2ce, self.own), 1.0);
+                    return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(p);
                 sdf.box_all(
@@ -315,8 +371,17 @@ script_mod! {
         show_bg: true
         draw_bg +: {
             retro: uniform(RETRO)
+            aero: uniform(AERO)
             pixel: fn() {
                 if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, #008080); }
+                if self.aero > 0.5 {
+                    // A Messenger picture frame: a glossy rounded square.
+                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 4.0);
+                    sdf.fill_keep(mix(#9cc3ea, #3d6fa8, self.pos.y));
+                    sdf.stroke(#ffffff, 1.5);
+                    return sdf.result;
+                }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let center = self.rect_size * 0.5;
                 sdf.circle(center.x, center.y, min(center.x, center.y) - 0.5);
@@ -332,8 +397,15 @@ script_mod! {
             width: Fill, height: Fill, fit: Stretch, visible: false
             draw_bg +: {
                 retro: uniform(RETRO)
+                aero: uniform(AERO)
                 pixel: fn() {
                     if self.retro > 0.5 { return self.get_color(); }
+                    if self.aero > 0.5 {
+                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                        sdf.box(1.5, 1.5, self.rect_size.x - 3.0, self.rect_size.y - 3.0, 3.0);
+                        sdf.fill(self.get_color());
+                        return sdf.result;
+                    }
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                     let center = self.rect_size * 0.5;
                     sdf.circle(center.x, center.y, min(center.x, center.y) - 0.5);
@@ -360,8 +432,16 @@ script_mod! {
         icon_walk: Walk{ width: 14, height: 14 }
         draw_bg +: {
             retro: uniform(RETRO)
+            aero: uniform(AERO)
             pixel: fn() {
                 if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, #c0c0c0, self.down); }
+                if self.aero > 0.5 {
+                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, 1.0, self.down));
+                    sdf.stroke(Aero.edge(1.0, self.down), 1.0);
+                    return sdf.result * max(max(self.hover, self.focus), self.down);
+                }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 8.0);
                 let fill = mix(#b4c7df1c, #b4c7df3a, max(self.hover, self.focus));
@@ -378,10 +458,18 @@ script_mod! {
     let IconAction = RoundAction{
         width: 30, height: 30
         draw_bg +: {
+            aero: uniform(AERO)
             pixel: fn() {
                 if self.retro > 0.5 {
                     if max(self.hover, self.down) > 0.01 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, #c0c0c0, self.down); }
                     return #00000000;
+                }
+                if self.aero > 0.5 {
+                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, 1.0, self.down));
+                    sdf.stroke(Aero.edge(1.0, self.down), 1.0);
+                    return sdf.result * max(self.hover, self.down);
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(1.0, 1.0, self.rect_size.x - 2.0, self.rect_size.y - 2.0, 5.0);
@@ -397,13 +485,13 @@ script_mod! {
     let FrostedSurface = LensedRoundedView{
         width: Fill, height: Fill
         draw_bg +: {
-            corner_radius: #(skin::pick(16.0, 0.0))
-            blur_level: #(skin::pick(4.0, 0.0))
+            corner_radius: #(skin::pick(16.0, 0.0, 0.0))
+            blur_level: #(skin::pick(4.0, 0.0, 0.0))
             edge_blur_level: 0.0
             lensing_strength: 0.0
             tint_color: (C_SURFACE)
-            tint_alpha: #(skin::pick(0.62, 1.0))
-            rim_alpha: #(skin::pick(0.18, 0.0))
+            tint_alpha: #(skin::pick(0.62, 1.0, 1.0))
+            rim_alpha: #(skin::pick(0.18, 0.0, 0.0))
             fallback_color: (C_SURFACE)
             // A tight, faint shadow: the stock 18 px halo read as a dark smear.
             shadow_radius: 8.0
@@ -416,7 +504,7 @@ script_mod! {
     let ModuleCard = GlassIsland{
         width: Fill, height: Fit, flow: Right
         align: Align{ y: 0.5 }, padding: 20, spacing: 16
-        draw_bg +: { corner: 33.0, tint: #(skin::color(0x1f2c3c, 0xc0c0c0)), transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
+        draw_bg +: { corner: 33.0, tint: #(skin::color(0x1f2c3c, 0xc0c0c0, 0xffffff)), transmission: 0.16, edge_light: 0.14, surface_alpha: 0.94 }
     }
 
     let SegmentButton = Button{
@@ -426,9 +514,17 @@ script_mod! {
             border_radius: 10.0, border_size: 0.0, color_dither: 0.0
             color: (C_CONTROL), color_hover: (C_CONTROL_HOVER), color_down: (C_CONTROL_DOWN), color_focus: (C_CONTROL_HOVER)
             retro: uniform(RETRO)
+            aero: uniform(AERO)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, #c0c0c0, self.down); }
+                if self.aero > 0.5 {
+                    let sdf = Sdf2d.viewport(p);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, max(self.hover, self.focus), self.down));
+                    sdf.stroke(Aero.edge(max(self.hover, self.focus), self.down), 1.0);
+                    return sdf.result;
+                }
                 let sdf = Sdf2d.viewport(p);
                 sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, self.border_radius);
                 sdf.fill(self.face_fill());
@@ -449,7 +545,23 @@ script_mod! {
             corner: uniform(21.0)
             // 90s skin: list rows have no button face until chosen.
             flat: uniform(0.0)
+            aero: uniform(AERO)
             pixel: fn() {
+                if self.aero > 0.5 {
+                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
+                    if self.flat > 0.5 {
+                        // Explorer rows: nothing until hovered, blue gradient when chosen.
+                        let on = max(self.selected, self.hover * 0.6);
+                        sdf.fill_keep(Aero.selection(self.pos.y, self.selected));
+                        sdf.stroke(mix(#b8d6fb, #7da2ce, self.selected), 1.0);
+                        return sdf.result * on;
+                    }
+                    let lit = max(self.selected, self.hover);
+                    sdf.fill_keep(mix(Aero.face(self.pos.y, self.hover, self.down), Aero.selection(self.pos.y, 1.0), self.selected));
+                    sdf.stroke(mix(#707070, #3c7fb1, lit), 1.0);
+                    return sdf.result;
+                }
                 if self.retro > 0.5 {
                     let p = self.pos * self.rect_size;
                     if self.flat > 0.5 {
@@ -771,7 +883,7 @@ script_mod! {
         draw_bg +: {
             color: (C_FIELD), color_hover: (C_FIELD_HOVER), color_empty: (C_FIELD)
             color_focus: (C_FIELD_HOVER), color_down: (C_FIELD_HOVER)
-            border_radius: #(skin::pick(8.0, 0.0)), border_size: #(skin::pick(1.0, 2.0)), color_dither: 0.0
+            border_radius: #(skin::pick(8.0, 0.0, 2.0)), border_size: #(skin::pick(1.0, 2.0, 1.0)), color_dither: 0.0
             border_color_1: (C_LINE), border_color_2: (C_LINE)
             border_color_1_empty: (C_LINE), border_color_2_empty: (C_LINE)
             border_color_1_focus: (C_ACCENT), border_color_2_focus: (C_ACCENT)
@@ -789,9 +901,17 @@ script_mod! {
         empty_text: "Поиск"
         draw_bg +: {
             retro: uniform(RETRO)
+            aero: uniform(AERO)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, #ffffff, 1.0); }
+                if self.aero > 0.5 {
+                    let sdf = Sdf2d.viewport(p);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 2.0);
+                    sdf.fill_keep(#ffffff);
+                    sdf.stroke(#abadb3, 1.0);
+                    return sdf.result;
+                }
                 let sdf = Sdf2d.viewport(p);
                 let radius = max(0.0, (min(self.rect_size.x, self.rect_size.y) - 1.0) * 0.25);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
@@ -807,12 +927,21 @@ script_mod! {
         text: ""
         align: Align{ x: 0.5, y: 0.5 }
         icon_walk: Walk{ width: 18, height: 18 }
-        draw_icon +: { color: #(skin::color(0xffffff, 0x000000)), svg: crate_resource("self:resources/icons/send-horizontal.svg") }
+        draw_icon +: { color: #(skin::color(0xffffff, 0x000000, 0x1e395b)), svg: crate_resource("self:resources/icons/send-horizontal.svg") }
         draw_bg +: {
             color: (C_PRIMARY), color_hover: (C_PRIMARY_HOVER), color_down: (C_PRIMARY_DOWN), color_focus: (C_PRIMARY_HOVER)
             retro: uniform(RETRO)
+            aero: uniform(AERO)
             pixel: fn() {
                 if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, #c0c0c0, self.down); }
+                if self.aero > 0.5 {
+                    // The default dialog button: a blue rim and a faint blue face.
+                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, max(self.hover, 0.35), self.down));
+                    sdf.stroke(#3c7fb1, 1.0);
+                    return sdf.result;
+                }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let center = self.rect_size * 0.5;
                 sdf.circle(center.x, center.y, min(center.x, center.y) - 0.75 - self.down * 0.75);
@@ -939,8 +1068,17 @@ script_mod! {
         draw_bg +: {
             radius: uniform(19.0)
             retro: uniform(RETRO)
+            aero: uniform(AERO)
             pixel: fn() {
                 if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, #ffffe1); }
+                if self.aero > 0.5 {
+                    // A tray balloon.
+                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 4.0);
+                    sdf.fill_keep(mix(#ffffff, #e4e5f0, self.pos.y));
+                    sdf.stroke(#767676, 1.0);
+                    return sdf.result;
+                }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let radius = min(self.radius, min(self.rect_size.x, self.rect_size.y) * 0.5);
                 sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, radius);
@@ -1012,8 +1150,8 @@ script_mod! {
                 window +: { inner_size: vec2(1140, 760), title: "Napas Client" }
                 pass +: { clear_color: (C_BG) }
                 caption_bar +: {
-                    draw_bg +: { color: #(skin::color(0x10131f, 0x000080)) }
-                    caption_label +: { label +: { text: "Napas Client", draw_text +: { color: #(skin::color(0xe8eff8, 0xffffff)) } } }
+                    draw_bg +: { color: #(skin::color(0x10131f, 0x000080, 0x9ab9de)) }
+                    caption_label +: { label +: { text: "Napas Client", draw_text +: { color: #(skin::color(0xe8eff8, 0xffffff, 0x000000)) } } }
                 }
                 body +: {
                     workspace := View{
@@ -1949,6 +2087,7 @@ script_mod! {
                                     width: Fill, height: Fit, flow: Right, spacing: 8
                                     skin_glass := SegmentButton{ width: 200, height: 34, text: "Тёмное стекло" }
                                     skin_retro := SegmentButton{ width: 200, height: 34, text: "90-е" }
+                                    skin_aero := SegmentButton{ width: 200, height: 34, text: "Windows 7" }
                                 }
                             }
                             SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
@@ -2532,6 +2671,7 @@ impl AppMain for App {
     fn script_mod(vm: &mut ScriptVm) -> ScriptValue {
         skin::load(vm.cx_mut());
         makepad_widgets::script_mod(vm);
+        skin::install_font(vm);
         self::script_mod(vm)
     }
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {

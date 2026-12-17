@@ -1013,11 +1013,11 @@ impl App {
             }
             if label.text() != details {
                 let color = if row.deleted_at_ms.is_some() {
-                    crate::skin::color(0xf7ba91, 0xc00000)
+                    crate::skin::color(0xf7ba91, 0xc00000, 0xc42b1c)
                 } else if local {
-                    crate::skin::color(0xadd4f5, 0x404040)
+                    crate::skin::color(0xadd4f5, 0x404040, 0x4d6a8f)
                 } else {
-                    crate::skin::color(0x8fabc7, 0x808080)
+                    crate::skin::color(0x8fabc7, 0x808080, 0x8a96a6)
                 };
                 {
                     let mut target = label.clone();

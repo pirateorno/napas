@@ -15,6 +15,8 @@ mod telegram_ui;
 #[cfg(feature = "telegram")]
 mod voice;
 mod vault_ui;
+#[cfg(windows)]
+mod guard;
 
 use chat_ui::ChatUi;
 use login_ui::LoginUi;
@@ -1799,6 +1801,29 @@ script_mod! {
                                     profile_path := SmallLabel{ width: Fill }
                                 }
                             }
+                            SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                flow: Down, align: Align{ y: 0.0 }, spacing: 8
+                                View{
+                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                    View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 4
+                                        StrongLabel{ text: "Шифрование профиля" }
+                                        SmallLabel{ width: Fill, text: "База, медиа и сессии зашифрованы. Блокировка: Ctrl+Shift+L, после 10 минут простоя и вместе с Windows. Ctrl+Alt+Shift+L из любого окна — экстренный выход." }
+                                    }
+                                    vault_lock := SegmentButton{ width: 130, text: "Заблокировать", height: 34 }
+                                }
+                                Line{}
+                                StrongLabel{ text: "Сменить мастер-пароль" }
+                                vault_old := PillInput{ width: Fill, height: 36, empty_text: "Текущий пароль", is_password: true }
+                                vault_new := PillInput{ width: Fill, height: 36, empty_text: "Новый пароль", is_password: true }
+                                vault_new_2 := PillInput{ width: Fill, height: 36, empty_text: "Повторите новый пароль", is_password: true }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    vault_change := SegmentButton{ width: 130, text: "Сменить", height: 34 }
+                                    vault_change_status := SmallLabel{ width: Fill }
+                                }
+                            }
                             home_status := SmallLabel{ width: Fill }
                             }
 
@@ -1830,7 +1855,7 @@ script_mod! {
                             }
                             vault_submit := SegmentButton{ text: "Открыть", height: 34 }
                             vault_status := SmallLabel{ width: Fill }
-                            SmallLabel{ width: Fill, text: "Ctrl+Shift+L — экстренная блокировка" }
+                            SmallLabel{ width: Fill, text: "Ctrl+Alt+Shift+L — экстренный выход из любого окна" }
                         }
                     }
                     // In the top bar's middle; `island.rs` moves it right of the tabs when they meet.
@@ -2258,6 +2283,8 @@ app_main!(App);
 pub fn run() {
     #[cfg(all(windows, feature = "telegram"))]
     let _paste_hook = telegram_media::windows_paste::Hook::install();
+    #[cfg(windows)]
+    let _guard = guard::Guard::install();
     main();
 }
 
@@ -2271,6 +2298,11 @@ pub struct App {
     login: LoginUi,
     #[rust]
     vault: Option<prism_core::vault::Key>,
+    /// Workers run since the first unlock; a later lock only hides the window's content.
+    #[rust]
+    session: bool,
+    #[rust]
+    guard_timer: Timer,
 }
 
 #[cfg(test)]

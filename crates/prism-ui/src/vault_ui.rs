@@ -9,6 +9,8 @@ use crate::{App, chat_worker};
 /// The vault key guards every account, so the bar is high: at least 12 characters and
 /// zxcvbn's top score (more than 10^10 guesses even for an attacker who knows common patterns).
 const MIN_PASSWORD: usize = 12;
+/// Locks after 10 minutes without any keyboard or mouse input in Windows.
+const AUTO_LOCK_MS: u32 = 10 * 60 * 1000;
 
 impl App {
     /// Shows the lock screen while the vault is closed; returns whether the session may start.
@@ -39,17 +41,77 @@ impl App {
         open
     }
 
-    /// Ctrl+Shift+L wipes the key and quits; the lock screen's input is handled here too.
+    /// Locks the window: the key is wiped and the content hidden; workers keep the chats in sync.
+    pub(super) fn lock_vault(&mut self, cx: &mut Cx) {
+        if self.vault.take().is_none() {
+            return;
+        }
+        for field in [ids!(vault_old), ids!(vault_new), ids!(vault_new_2)] {
+            self.ui.text_input(cx, field).set_text(cx, "");
+        }
+        self.vault_ready(cx);
+        self.update_island(cx);
+        self.ui.redraw(cx);
+    }
+
+    /// Locked after the first unlock: the island must not show message text either.
+    pub(super) fn vault_locked(&self) -> bool {
+        self.session && self.vault.is_none()
+    }
+
+    /// Lock triggers (Ctrl+Shift+L, idle, Windows lock, debugger, global panic key) and the
+    /// lock screen's input.
     pub(super) fn vault_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        if matches!(event, Event::Startup) && self.guard_timer.0 == 0 {
+            self.guard_timer = cx.start_interval(1.0);
+        }
+        if self.guard_timer.is_event(event).is_some() {
+            #[cfg(windows)]
+            {
+                if crate::guard::take_panic() {
+                    // Panic: dropping the key zeroizes it, exiting frees every other secret in RAM.
+                    self.vault = None;
+                    std::process::exit(0);
+                }
+                if self.vault.is_some() && crate::guard::should_lock(AUTO_LOCK_MS) {
+                    self.lock_vault(cx);
+                }
+            }
+            return false;
+        }
         match event {
             Event::KeyDown(key)
                 if key.key_code == KeyCode::KeyL && key.modifiers.control && key.modifiers.shift =>
             {
-                // Panic Lock: dropping the key zeroizes it, exiting frees every other secret in RAM.
-                self.vault = None;
-                std::process::exit(0);
+                self.lock_vault(cx);
+                true
             }
-            Event::Actions(actions) if self.vault.is_none() => {
+            Event::Actions(actions) if self.vault.is_some() => {
+                if self.ui.button(cx, ids!(vault_lock)).clicked(actions) {
+                    self.lock_vault(cx);
+                    return true;
+                }
+                if self.ui.button(cx, ids!(vault_change)).clicked(actions) {
+                    let read = |id| Zeroizing::new(self.ui.text_input(cx, id).text());
+                    let (old, new, again) = (read(ids!(vault_old)), read(ids!(vault_new)), read(ids!(vault_new_2)));
+                    let status = match change_password(&old, &new, &again) {
+                        Ok(()) => {
+                            for field in [ids!(vault_old), ids!(vault_new), ids!(vault_new_2)] {
+                                self.ui.text_input(cx, field).set_text(cx, "");
+                            }
+                            "Пароль изменён".to_owned()
+                        }
+                        Err(error) => error,
+                    };
+                    self.ui.label(cx, ids!(vault_change_status)).set_text(cx, &status);
+                } else if let Some(text) = self.ui.text_input(cx, ids!(vault_new)).changed(actions) {
+                    let text = Zeroizing::new(text);
+                    let hint = if text.is_empty() { String::new() } else { strength(&text).1 };
+                    self.ui.label(cx, ids!(vault_change_status)).set_text(cx, &hint);
+                }
+                false
+            }
+            Event::Actions(actions) => {
                 let password = self.ui.text_input(cx, ids!(vault_password));
                 let confirm = self.ui.text_input(cx, ids!(vault_password_2));
                 if self.ui.button(cx, ids!(vault_submit)).clicked(actions)
@@ -65,10 +127,14 @@ impl App {
                     }
                     match result {
                         Ok(key) => {
+                            key.activate();
                             self.vault = Some(key);
                             self.ui.label(cx, ids!(vault_status)).set_text(cx, "");
                             self.vault_ready(cx);
-                            self.start_session(cx);
+                            if !std::mem::replace(&mut self.session, true) {
+                                self.start_session(cx);
+                            }
+                            self.update_island(cx);
                         }
                         Err(error) => self.ui.label(cx, ids!(vault_status)).set_text(cx, &error),
                     }
@@ -101,6 +167,18 @@ fn open_vault(password: &str, confirm: &str) -> Result<vault::Key, String> {
         return Err("Пароли не совпадают".into());
     }
     vault::create(&profile, password.as_bytes()).map_err(|error: VaultError| error.to_string())
+}
+
+fn change_password(old: &str, new: &str, again: &str) -> Result<(), String> {
+    if new != again {
+        return Err("Новые пароли не совпадают".into());
+    }
+    let (strong, hint) = strength(new);
+    if !strong {
+        return Err(hint);
+    }
+    vault::change_password(&chat_worker::profile(), old.as_bytes(), new.as_bytes())
+        .map_err(|error: VaultError| error.to_string())
 }
 
 /// Whether a new master password is acceptable, and a Russian hint for the user.

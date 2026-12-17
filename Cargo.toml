@@ -56,3 +56,7 @@ opt-level = 3
 
 [profile.dev.package.image-webp]
 opt-level = 3
+
+# SQLite3 Multiple Ciphers in place of plain SQLite: the vault encrypts messages.sqlite3 at rest.
+[patch.crates-io]
+libsqlite3-sys = { path = "vendor/libsqlite3-sys" }

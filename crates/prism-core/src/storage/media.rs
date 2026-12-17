@@ -64,15 +64,17 @@ impl MediaCache {
             Err(error) => return Err(error),
         };
         file.set_times(FileTimes::new().set_modified(SystemTime::now()))?;
-        let bytes = match self.entries.get(&key) {
-            Some(&(_, bytes)) => bytes,
-            None => file.metadata()?.len(),
-        };
+        let mut raw = Vec::new();
+        (&file).read_to_end(&mut raw)?;
+        let bytes = raw.len() as u64;
         self.insert(key, bytes);
-        Ok(Some(file))
+        // Decrypted only in RAM: media never reaches the disk in plaintext once the vault is open.
+        Ok(Some(io::Cursor::new(crate::vault::unseal(raw)?)))
     }
 
     pub fn put(&mut self, key: u128, bytes: &[u8]) -> io::Result<bool> {
+        let sealed = crate::vault::seal(bytes)?;
+        let bytes = sealed.as_slice();
         if bytes.is_empty() || bytes.len() as u64 > self.budget {
             return Ok(false);
         }

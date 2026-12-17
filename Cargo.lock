@@ -2062,12 +2062,11 @@ dependencies = [
 [[package]]
 name = "libsqlite3-sys"
 version = "0.41.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config 0.3.34",
  "sqlite-wasm-rs",
+ "sqlite3mc-src",
  "vcpkg",
 ]
 
@@ -3484,6 +3483,7 @@ name = "prism-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "blake2",
  "chacha20poly1305",
  "chrono",
  "getrandom 0.3.4",
@@ -3496,6 +3496,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "url",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
@@ -3560,6 +3561,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -4375,6 +4377,12 @@ dependencies = [
  "cc",
  "rsqlite-vfs",
 ]
+
+[[package]]
+name = "sqlite3mc-src"
+version = "208.0.0+sqlite3mc-2.8.0-sqlite-3.54.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f66b8c77e5e072e11de15aabd96ca0569f57dd0f405cb12a63460f7e695d503d"
 
 [[package]]
 name = "stable_deref_trait"

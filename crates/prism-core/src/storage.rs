@@ -34,6 +34,8 @@ pub enum StorageError {
     InvalidSnapshot,
     #[error("unsupported database version {0}")]
     DatabaseVersion(i64),
+    #[error("база зашифрована другим ключом")]
+    ForeignKey,
 }
 
 #[derive(Clone, Debug)]
@@ -54,9 +56,10 @@ pub struct StorageEngine {
 impl StorageEngine {
     pub fn open(profile: &Path, media_budget_bytes: u64) -> Result<Self, StorageError> {
         fs::create_dir_all(profile)?;
-        let mut messages = Connection::open(profile.join("messages.sqlite3"))?;
+        let mut messages = connect(&profile.join("messages.sqlite3"), crate::vault::database_key().as_deref())?;
         messages.busy_timeout(Duration::from_secs(3))?;
-        messages.execute_batch("PRAGMA journal_mode=WAL;")?;
+        // Sorts and temp tables stay in RAM so no plaintext spills into %TEMP%.
+        messages.execute_batch("PRAGMA journal_mode=WAL; PRAGMA temp_store=MEMORY;")?;
         let migration = messages.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
@@ -117,7 +120,8 @@ impl StorageEngine {
         if bytes.len() > MAX_SNAPSHOT_BYTES {
             return Err(StorageError::InvalidSnapshot);
         }
-        persist(&self.snapshot, &[SNAPSHOT_HEADER, &bytes])?;
+        let sealed = crate::vault::seal(&[SNAPSHOT_HEADER.as_slice(), &bytes].concat())?;
+        persist(&self.snapshot, &[&sealed])?;
         Ok(())
     }
 
@@ -126,25 +130,25 @@ impl StorageEngine {
         &self,
         inspect: impl FnOnce(&ArchivedStateSnapshot) -> T,
     ) -> Result<Option<T>, StorageError> {
-        let mut file = match File::open(&self.snapshot) {
+        let file = match File::open(&self.snapshot) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        let payload_len = file
-            .metadata()?
-            .len()
-            .checked_sub(SNAPSHOT_HEADER.len() as u64)
-            .filter(|len| (1..=MAX_SNAPSHOT_BYTES as u64).contains(len))
-            .ok_or(StorageError::InvalidSnapshot)? as usize;
-        let mut header = [0; SNAPSHOT_HEADER.len()];
-        file.read_exact(&mut header)?;
-        if &header != SNAPSHOT_HEADER {
+        // Header, payload and the vault's nonce and tag: refuse anything larger before reading it.
+        let limit = (SNAPSHOT_HEADER.len() + MAX_SNAPSHOT_BYTES + 64) as u64;
+        if file.metadata()?.len() > limit {
             return Err(StorageError::InvalidSnapshot);
         }
-        let mut bytes: AlignedVec = AlignedVec::with_capacity(payload_len);
-        bytes.resize(payload_len, 0);
-        file.read_exact(&mut bytes)?;
+        let mut raw = Vec::new();
+        file.take(limit).read_to_end(&mut raw)?;
+        let plain = crate::vault::unseal(raw)?;
+        let payload = plain
+            .strip_prefix(SNAPSHOT_HEADER.as_slice())
+            .filter(|payload| (1..=MAX_SNAPSHOT_BYTES).contains(&payload.len()))
+            .ok_or(StorageError::InvalidSnapshot)?;
+        let mut bytes: AlignedVec = AlignedVec::with_capacity(payload.len());
+        bytes.extend_from_slice(payload);
         let state = rkyv::access::<ArchivedStateSnapshot, rancor::Error>(&bytes)?;
         Ok(Some(inspect(state)))
     }
@@ -280,6 +284,47 @@ impl StorageEngine {
     }
 }
 
+/// Opens a database, encrypted with SQLite3 Multiple Ciphers (ChaCha20-Poly1305 pages, WAL
+/// included) when the vault is open. A legacy plaintext database is encrypted in place once.
+fn connect(path: &Path, key: Option<&[u8; 32]>) -> Result<Connection, StorageError> {
+    let Some(key) = key else {
+        return Ok(Connection::open(path)?);
+    };
+    let keyed = |pragma: &str| -> Result<Connection, StorageError> {
+        let connection = Connection::open(path)?;
+        apply_key(&connection, pragma, key)?;
+        Ok(connection)
+    };
+    let readable = |connection: &Connection| {
+        connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())).is_ok()
+    };
+    let connection = keyed("hexkey")?;
+    if readable(&connection) {
+        return Ok(connection);
+    }
+    drop(connection);
+    let plain = Connection::open(path)?;
+    if !readable(&plain) {
+        // Neither this key nor plaintext: another vault's database, never overwrite it.
+        return Err(StorageError::ForeignKey);
+    }
+    // sqlite3mc cannot rekey in WAL mode; the checkpoint also folds the plaintext WAL in.
+    plain.execute_batch("PRAGMA journal_mode=DELETE;")?;
+    apply_key(&plain, "hexrekey", key)?;
+    drop(plain);
+    let connection = keyed("hexkey")?;
+    connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+    Ok(connection)
+}
+
+fn apply_key(connection: &Connection, pragma: &str, key: &[u8; 32]) -> rusqlite::Result<()> {
+    use std::fmt::Write as _;
+    let mut statement = zeroize::Zeroizing::new(format!("PRAGMA {pragma}='"));
+    key.iter().for_each(|byte| write!(statement, "{byte:02x}").unwrap());
+    statement.push_str("';");
+    connection.execute_batch(&statement)
+}
+
 pub(crate) fn persist(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
     let directory = destination
         .parent()
@@ -297,6 +342,28 @@ pub(crate) fn persist(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn encrypts_legacy_plaintext_databases_in_place() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("messages.sqlite3");
+        {
+            let plain = connect(&path, None).unwrap();
+            plain.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(v); INSERT INTO t VALUES('тайна');").unwrap();
+        }
+        let key = [3; 32];
+        let encrypted = connect(&path, Some(&key)).unwrap();
+        let value: String = encrypted.query_row("SELECT v FROM t", [], |row| row.get(0)).unwrap();
+        assert_eq!(value, "тайна");
+        drop(encrypted);
+        let raw = fs::read(&path).unwrap();
+        assert!(!raw.starts_with(b"SQLite format 3"));
+        assert!(!raw.windows("тайна".len()).any(|w| w == "тайна".as_bytes()));
+        assert!(connect(&path, Some(&[4; 32])).is_err());
+        let plain = connect(&path, None).unwrap();
+        assert!(plain.query_row("SELECT count(*) FROM t", [], |_| Ok(())).is_err());
+    }
+
     use super::*;
     use crate::model::{ChatMessage, MessageReaction};
 

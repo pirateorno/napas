@@ -111,7 +111,7 @@ impl App {
     }
 
     pub(super) fn show_island(&mut self, cx: &mut Cx, row: ChatMessage) {
-        if !self.chat.wants_island(&row, unix_millis()) {
+        if self.vault_locked() || !self.chat.wants_island(&row, unix_millis()) {
             return;
         }
         let (title, text) = self.chat.island_lines(&row);
@@ -143,13 +143,13 @@ impl App {
     }
 
     /// Picks what the island shows and where, and starts it growing there.
-    pub(super) fn update_island(&mut self, cx: &mut Cx) {
+    pub(crate) fn update_island(&mut self, cx: &mut Cx) {
         let island = &self.chat.island;
         #[cfg(all(windows, feature = "telegram"))]
         let (music, off) = (self.music_on_island(island.background), self.chat.music.island_off);
         #[cfg(not(all(windows, feature = "telegram")))]
         let (music, off) = (false, false);
-        let target = if off {
+        let target = if off || self.vault_locked() {
             None
         } else if island.chat.is_some() {
             Some(Shape::Message)

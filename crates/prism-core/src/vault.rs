@@ -3,7 +3,7 @@
 //! `vault.bin` = magic | salt | Argon2 m/t/p | nonce | XChaCha20-Poly1305(DEK).
 //! The header is the AEAD's associated data, so a tampered salt or cost fails like a wrong password.
 
-use std::{io, path::Path};
+use std::{io, path::Path, sync::RwLock};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -31,9 +31,81 @@ pub enum VaultError {
 }
 
 /// The data key; wiped from memory when dropped.
-// shortcut: the DEK only gates startup until files are encrypted with it (next vault step).
-#[allow(dead_code)]
 pub struct Key(Zeroizing<[u8; 32]>);
+
+impl Key {
+    /// Makes this key encrypt the profile's files (SQLite, snapshot, media, Telegram session).
+    /// One vault per process, so the at-rest key is process-wide like the files it guards.
+    pub fn activate(&self) {
+        *DATA_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"prism/files"));
+        *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"prism/sqlite"));        #[cfg(windows)]
+        for slot in [&DATA_KEY, &DATABASE_KEY] {
+            // Keeps the keys' page in RAM: never written to pagefile.sys (hiberfil.sys can still hold it).
+            let address = (slot as *const RwLock<_>).cast::<std::ffi::c_void>();
+            unsafe { windows_sys::Win32::System::Memory::VirtualLock(address, size_of_val(slot)) };
+        }
+    }
+}
+
+static DATA_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
+static DATABASE_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
+/// Prefix of files sealed with the data key; anything else is a legacy plaintext file.
+const SEALED: &[u8; 10] = b"PRISM-ENC1";
+
+fn subkey(key: &[u8; 32], purpose: &[u8]) -> Zeroizing<[u8; 32]> {
+    use blake2::{Blake2sMac256, digest::Mac};
+    let mut mac = <Blake2sMac256 as Mac>::new_from_slice(key).expect("32-byte key");
+    mac.update(purpose);
+    Zeroizing::new(mac.finalize().into_bytes().into())
+}
+
+/// SQLite3 Multiple Ciphers key of the open vault, if any.
+pub(crate) fn database_key() -> Option<Zeroizing<[u8; 32]>> {
+    DATABASE_KEY.read().unwrap_or_else(|poison| poison.into_inner()).clone()
+}
+
+/// Encrypts file contents with the open vault's key; without a vault they stay as they are.
+pub fn seal(plain: &[u8]) -> io::Result<Vec<u8>> {
+    match DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
+        Some(key) => seal_with(key, plain),
+        None => Ok(plain.to_vec()),
+    }
+}
+
+/// Decrypts what [`seal`] wrote; legacy plaintext files pass through so old profiles still open.
+pub fn unseal(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    if !bytes.starts_with(SEALED) {
+        return Ok(bytes);
+    }
+    match DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
+        Some(key) => open_with(key, &bytes),
+        None => Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")),
+    }
+}
+
+fn seal_with(key: &[u8; 32], plain: &[u8]) -> io::Result<Vec<u8>> {
+    let mut nonce = [0; NONCE];
+    getrandom::fill(&mut nonce).map_err(io::Error::other)?;
+    let sealed = XChaCha20Poly1305::new(key.into())
+        .encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad: SEALED })
+        .map_err(|_| io::Error::other("encrypt"))?;
+    let mut bytes = Vec::with_capacity(SEALED.len() + NONCE + sealed.len());
+    bytes.extend_from_slice(SEALED);
+    bytes.extend_from_slice(&nonce);
+    bytes.extend_from_slice(&sealed);
+    Ok(bytes)
+}
+
+fn open_with(key: &[u8; 32], bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let rest = &bytes[SEALED.len()..];
+    if rest.len() < NONCE + 16 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "обрезанный файл"));
+    }
+    let (nonce, sealed) = rest.split_at(NONCE);
+    XChaCha20Poly1305::new(key.into())
+        .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: SEALED })
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "файл повреждён или чужой ключ"))
+}
 
 pub fn exists(profile: &Path) -> bool {
     profile.join(FILE).is_file()
@@ -46,9 +118,21 @@ pub fn create(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
     }
     std::fs::create_dir_all(profile)?;
     let mut dek = Zeroizing::new([0; 32]);
+    getrandom::fill(&mut dek[..]).map_err(io::Error::other)?;
+    wrap(profile, password, &dek)?;
+    Ok(Key(dek))
+}
+
+/// Re-wraps the same DEK under a new password: only `vault.bin` changes, no data is re-encrypted.
+pub fn change_password(profile: &Path, old: &[u8], new: &[u8]) -> Result<(), VaultError> {
+    let key = unlock(profile, old)?;
+    wrap(profile, new, &key.0)
+}
+
+fn wrap(profile: &Path, password: &[u8], dek: &[u8; 32]) -> Result<(), VaultError> {
     let mut salt = [0; SALT];
     let mut nonce = [0; NONCE];
-    for buffer in [&mut dek[..], &mut salt, &mut nonce] {
+    for buffer in [&mut salt[..], &mut nonce] {
         getrandom::fill(buffer).map_err(io::Error::other)?;
     }
     let mut header = Vec::with_capacity(HEADER);
@@ -60,7 +144,7 @@ pub fn create(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: &dek[..], aad: &header })
         .map_err(|_| VaultError::Corrupt)?;
     crate::storage::persist(&profile.join(FILE), &[&header, &nonce, &wrapped])?;
-    Ok(Key(dek))
+    Ok(())
 }
 
 pub fn unlock(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
@@ -112,6 +196,27 @@ mod tests {
         assert_eq!(*unlock(directory.path(), b"correct horse").unwrap().0, *created.0);
         assert!(matches!(unlock(directory.path(), b"wrong"), Err(VaultError::WrongPassword)));
         assert!(create(directory.path(), b"other").is_err());
+    }
+
+    #[test]
+    fn password_change_keeps_the_data_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let created = create(directory.path(), b"first").unwrap();
+        assert!(matches!(change_password(directory.path(), b"bad", b"x"), Err(VaultError::WrongPassword)));
+        change_password(directory.path(), b"first", b"second").unwrap();
+        assert!(unlock(directory.path(), b"first").is_err());
+        assert_eq!(*unlock(directory.path(), b"second").unwrap().0, *created.0);
+    }
+
+    #[test]
+    fn sealed_files_need_the_same_key() {
+        let key = [7; 32];
+        let sealed = seal_with(&key, b"secret").unwrap();
+        assert!(sealed.starts_with(SEALED) && !sealed.windows(6).any(|w| w == b"secret"));
+        assert_eq!(open_with(&key, &sealed).unwrap(), b"secret");
+        assert!(open_with(&[8; 32], &sealed).is_err());
+        assert!(open_with(&key, &sealed[..SEALED.len() + 5]).is_err());
+        assert_ne!(*subkey(&key, b"a"), *subkey(&key, b"b"));
     }
 
     #[test]

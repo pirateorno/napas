@@ -78,7 +78,8 @@ impl FileSession {
     }
 
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
-        let state = match fs::read(&path) {
+        // Holds the MTProto auth keys: sealed with the vault key like the rest of the profile.
+        let state = match fs::read(&path).and_then(prism_core::vault::unseal) {
             Ok(bytes) => {
                 let state: State = sonic_rs::from_slice(&bytes).map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidData, "invalid Telegram session file")
@@ -148,8 +149,8 @@ impl FileSession {
                 .parent()
                 .unwrap_or_else(|| std::path::Path::new(".")),
         )?;
-        let json = sonic_rs::to_vec(&next).map_err(io::Error::other)?;
-        file.write_all(&json)?;
+        let json = zeroize::Zeroizing::new(sonic_rs::to_vec(&next).map_err(io::Error::other)?);
+        file.write_all(&prism_core::vault::seal(&json)?)?;
         file.as_file().sync_all()?;
         file.persist(&self.path).map_err(|error| error.error)?;
         *state = next;

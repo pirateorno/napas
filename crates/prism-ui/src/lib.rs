@@ -1814,6 +1814,15 @@ script_mod! {
                                     vault_lock := SegmentButton{ width: 130, text: "Заблокировать", height: 34 }
                                 }
                                 Line{}
+                                StrongLabel{ text: "Быстрый вход по PIN (TPM)" }
+                                SmallLabel{ width: Fill, text: "Ключ хранится в чипе этого ПК: PIN проверяет сам чип и блокируется после ошибок. На другом ПК PIN не сработает, мастер-пароль работает всегда." }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    vault_pin := PillInput{ width: 160, height: 36, empty_text: "PIN, 6–10 цифр", is_password: true }
+                                    vault_pin_toggle := SegmentButton{ width: 150, text: "Включить PIN", height: 34 }
+                                    vault_pin_status := SmallLabel{ width: Fill }
+                                }
+                                Line{}
                                 StrongLabel{ text: "Сменить мастер-пароль" }
                                 vault_old := PillInput{ width: Fill, height: 36, empty_text: "Текущий пароль", is_password: true }
                                 vault_new := PillInput{ width: Fill, height: 36, empty_text: "Новый пароль", is_password: true }
@@ -2303,6 +2312,9 @@ pub struct App {
     session: bool,
     #[rust]
     guard_timer: Timer,
+    #[cfg(windows)]
+    #[rust]
+    pin_job: Option<std::thread::JoinHandle<Result<(), prism_core::vault::VaultError>>>,
 }
 
 #[cfg(test)]

@@ -32,6 +32,8 @@ impl App {
                 cx,
                 if create {
                     "Придумайте мастер-пароль. Его нельзя восстановить."
+                } else if has_pin() {
+                    "Введите мастер-пароль или PIN"
                 } else {
                     "Введите мастер-пароль"
                 },
@@ -54,6 +56,39 @@ impl App {
         self.ui.redraw(cx);
     }
 
+    /// Shows whether quick PIN unlock is on in the vault settings.
+    pub(super) fn show_pin_state(&mut self, cx: &mut Cx) {
+        let on = has_pin();
+        self.ui.text_input(cx, ids!(vault_pin)).set_visible(cx, !on);
+        self.ui.button(cx, ids!(vault_pin_toggle)).set_text(cx, if on { "Отключить PIN" } else { "Включить PIN" });
+    }
+
+    /// Creating a TPM key takes a second or two, so it runs off the UI thread.
+    #[cfg(windows)]
+    fn toggle_pin(&mut self, cx: &mut Cx) {
+        let profile = chat_worker::profile();
+        let status = if vault::has_pin(&profile) {
+            match vault::disable_pin(&profile) {
+                Ok(()) => "PIN отключён".to_owned(),
+                Err(error) => error.to_string(),
+            }
+        } else {
+            let pin = Zeroizing::new(self.ui.text_input(cx, ids!(vault_pin)).text());
+            if !is_pin(&pin) {
+                "PIN — от 6 до 10 цифр".to_owned()
+            } else if let Some(key) = self.vault.clone() {
+                self.ui.text_input(cx, ids!(vault_pin)).set_text(cx, "");
+                let pin = pin.clone();
+                self.pin_job = Some(std::thread::spawn(move || vault::enable_pin(&profile, &key, &pin)));
+                "Создаём ключ в TPM…".to_owned()
+            } else {
+                return;
+            }
+        };
+        self.ui.label(cx, ids!(vault_pin_status)).set_text(cx, &status);
+        self.show_pin_state(cx);
+    }
+
     /// Locked after the first unlock: the island must not show message text either.
     pub(super) fn vault_locked(&self) -> bool {
         self.session && self.vault.is_none()
@@ -73,6 +108,15 @@ impl App {
                     self.vault = None;
                     std::process::exit(0);
                 }
+                if self.pin_job.as_ref().is_some_and(|job| job.is_finished()) {
+                    let result = self.pin_job.take().unwrap().join().unwrap_or(Err(VaultError::Corrupt));
+                    let status = match result {
+                        Ok(()) => "PIN включён: вход на этом ПК по PIN, пароль тоже работает".to_owned(),
+                        Err(error) => error.to_string(),
+                    };
+                    self.ui.label(cx, ids!(vault_pin_status)).set_text(cx, &status);
+                    self.show_pin_state(cx);
+                }
                 if self.vault.is_some() && crate::guard::should_lock(AUTO_LOCK_MS) {
                     self.lock_vault(cx);
                 }
@@ -89,6 +133,11 @@ impl App {
             Event::Actions(actions) if self.vault.is_some() => {
                 if self.ui.button(cx, ids!(vault_lock)).clicked(actions) {
                     self.lock_vault(cx);
+                    return true;
+                }
+                #[cfg(windows)]
+                if self.ui.button(cx, ids!(vault_pin_toggle)).clicked(actions) {
+                    self.toggle_pin(cx);
                     return true;
                 }
                 if self.ui.button(cx, ids!(vault_change)).clicked(actions) {
@@ -131,6 +180,7 @@ impl App {
                             self.vault = Some(key);
                             self.ui.label(cx, ids!(vault_status)).set_text(cx, "");
                             self.vault_ready(cx);
+                            self.show_pin_state(cx);
                             if !std::mem::replace(&mut self.session, true) {
                                 self.start_session(cx);
                             }
@@ -156,6 +206,10 @@ impl App {
 fn open_vault(password: &str, confirm: &str) -> Result<vault::Key, String> {
     let profile = chat_worker::profile();
     if vault::exists(&profile) {
+        #[cfg(windows)]
+        if is_pin(password) && vault::has_pin(&profile) {
+            return unlock_with_pin(&profile, password);
+        }
         // shortcut: Argon2id (~0.3 s) runs on the UI thread once per unlock; move to a thread if it stutters.
         return vault::unlock(&profile, password.as_bytes()).map_err(|error| error.to_string());
     }
@@ -167,6 +221,45 @@ fn open_vault(password: &str, confirm: &str) -> Result<vault::Key, String> {
         return Err("Пароли не совпадают".into());
     }
     vault::create(&profile, password.as_bytes()).map_err(|error: VaultError| error.to_string())
+}
+
+/// PINs are 6–10 digits; master passwords are at least 12 characters, so the two never collide.
+fn is_pin(text: &str) -> bool {
+    (6..=10).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn has_pin() -> bool {
+    #[cfg(windows)]
+    return vault::has_pin(&chat_worker::profile());
+    #[cfg(not(windows))]
+    false
+}
+
+/// Wrong PINs this run; past the limit the PIN is removed and only the password opens the vault.
+#[cfg(windows)]
+static PIN_FAILURES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(windows)]
+const PIN_ATTEMPTS: u32 = 5;
+
+#[cfg(windows)]
+fn unlock_with_pin(profile: &std::path::Path, pin: &str) -> Result<vault::Key, String> {
+    use std::sync::atomic::Ordering;
+    match vault::unlock_pin(profile, pin) {
+        Ok(key) => {
+            PIN_FAILURES.store(0, Ordering::Relaxed);
+            Ok(key)
+        }
+        Err(VaultError::WrongPassword) => {
+            let failures = PIN_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
+            if failures >= PIN_ATTEMPTS {
+                let _ = vault::disable_pin(profile);
+                Err("PIN отключён после 5 ошибок — войдите мастер-паролем".into())
+            } else {
+                Err(format!("Неверный PIN, осталось попыток: {}", PIN_ATTEMPTS - failures))
+            }
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn change_password(old: &str, new: &str, again: &str) -> Result<(), String> {

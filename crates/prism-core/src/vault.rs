@@ -5,6 +5,11 @@
 
 use std::{io, path::Path, sync::RwLock};
 
+#[cfg(windows)]
+mod tpm;
+#[cfg(windows)]
+pub use tpm::{disable_pin, enable_pin, has_pin, unlock_pin};
+
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -30,7 +35,8 @@ pub enum VaultError {
     Io(#[from] io::Error),
 }
 
-/// The data key; wiped from memory when dropped.
+/// The data key; wiped from memory when dropped (copies too).
+#[derive(Clone)]
 pub struct Key(Zeroizing<[u8; 32]>);
 
 impl Key {

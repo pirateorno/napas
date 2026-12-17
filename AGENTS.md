@@ -50,7 +50,7 @@ prism/
    - `events.rs` — `EventBus` на ограниченном `tokio::sync::broadcast` (`PrismEvent`, `ConnectionState`).
    - `extensions.rs` — трейты-заглушки для будущих модулей без затягивания их зависимостей в ядро: `AudioEngine`, `McpRegistry`, `SyncEngine`, `PluginHost`.
    - `markdown.rs` — общий разбор Markdown (`pulldown-cmark`).
-   - `vault.rs` — сейф мастер-пароля: Argon2id → KEK → случайный DEK в `vault.bin` профиля (XChaCha20-Poly1305, заголовок — AAD, стоимость Argon2 из файла ограничена). После `Key::activate()` подключи DEK шифруют профиль: `vault::seal`/`unseal` для `state.rkyv`, `MediaCache` и `telegram.session` (старые открытые файлы читаются как есть), ключ SQLite — в `storage::connect`.
+   - `vault.rs` — сейф мастер-пароля: Argon2id → KEK → случайный DEK в `vault.bin` профиля (XChaCha20-Poly1305, заголовок — AAD, стоимость Argon2 из файла ограничена). После `Key::activate()` подключи DEK шифруют профиль: `vault::seal`/`unseal` для `state.rkyv`, `MediaCache` и `telegram.session` (старые открытые файлы читаются как есть), ключ SQLite — в `storage::connect`. `vault/tpm.rs` (Windows) — вход по PIN: DEK дополнительно обёрнут RSA-ключом в TPM (`vault.tpm`); тест с настоящим TPM помечен `#[ignore]`, т.к. тратит попытку счётчика блокировки.
    - `storage.rs` + `storage/` (`chat.rs`, `chat.sql`, `anti_delete.sql`, `reactions.sql`, `client_state.rs`, `client_state.sql`, `media.rs`, `schema.sql`) — `StorageEngine` и `MediaCache`.
 
 2. **`crates/prism-ui`** (`src/lib.rs`, `src/main.rs`)

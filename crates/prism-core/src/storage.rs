@@ -2,6 +2,7 @@ mod chat;
 mod client_state;
 mod drafts;
 mod media;
+mod presence;
 
 use std::{
     fs::{self, File},
@@ -12,6 +13,7 @@ use std::{
 
 pub use drafts::Draft;
 pub use media::MediaCache;
+pub use presence::OnlineSpan;
 use rkyv::{rancor, util::AlignedVec};
 use rusqlite::{Connection, TransactionBehavior, params};
 
@@ -64,7 +66,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=11 => {}
+            1..=12 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 2 {
@@ -106,6 +108,9 @@ impl StorageEngine {
             migration.execute_batch(
                 "ALTER TABLE messages ADD COLUMN extras_json TEXT; PRAGMA user_version=11;",
             )?;
+        }
+        if version < 12 {
+            migration.execute_batch(include_str!("storage/presence.sql"))?;
         }
         migration.commit()?;
         Ok(Self {
@@ -571,7 +576,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 11);
+        assert_eq!(version, 12);
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));

@@ -407,6 +407,8 @@ pub struct ChatUi {
     sleep_confirmed: Option<EntityId>,
     /// When the legend wakes up (unix seconds): the default time for scheduled sending.
     pub(crate) sleep_wake: Option<i64>,
+    /// Whether the open profile's person is watched by the presence tracker (None: not known yet).
+    profile_watched: Option<bool>,
     /// Forums whose topic list was asked for and has not failed since.
     #[cfg(feature = "telegram")]
     topics_requested: HashSet<EntityId>,

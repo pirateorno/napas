@@ -2132,8 +2132,10 @@ script_mod! {
                                                 width: Fill, height: Fit, flow: Right, spacing: 8
                                                 profile_message := ProfileAction{ text: "Сообщение", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
                                                 profile_mute := ProfileAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                                                profile_watch := ProfileAction{ visible: false, text: "Следить", draw_icon +: { svg: crate_resource("self:resources/icons/activity.svg") } }
                                                 profile_more := ProfileAction{ text: "Ещё", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
                                             }
+                                            profile_presence := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }
                                             profile_phone_row := View{
                                                 visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
                                                 profile_phone := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }

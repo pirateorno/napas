@@ -83,6 +83,34 @@ impl ProfileCard {
 }
 
 impl TelegramClient {
+    /// Current online status of people (users.GetUsers): the presence tracker polls the
+    /// accounts it watches, since Telegram pushes statuses only for some of them.
+    pub fn presences(
+        &self,
+        users: Vec<EntityId>,
+    ) -> impl Future<Output = Result<Vec<(EntityId, UserPresence)>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        async move {
+            let mut ids = Vec::with_capacity(users.len());
+            for user in &users {
+                let peer = peer_ref(&session, user).await?;
+                if peer.id.kind() == PeerKind::User {
+                    ids.push(tl::enums::InputUser::from(peer));
+                }
+            }
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let found = client.invoke(&tl::functions::users::GetUsers { id: ids }).await?;
+            Ok(found
+                .into_iter()
+                .map(|user| User::from_raw(&client, user))
+                .map(|user| (peer_id(user.id()), UserPresence::from(user.status())))
+                .collect())
+        }
+    }
+
     /// The profile card of a chat. A forum topic or comment thread shows its
     /// forum or discussion group.
     pub fn profile(&self, channel: &EntityId) -> impl Future<Output = Result<ProfileCard>> + use<> {

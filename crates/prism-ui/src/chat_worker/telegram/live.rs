@@ -248,6 +248,20 @@ impl Live {
             }
             Request::OpenLink(link) => self.open_link(link, false, output).await,
             Request::JoinLink(link) => self.open_link(link, true, output).await,
+            Request::Presence(user, watch) => {
+                let now = prism_discord::local::unix_millis() / 1000;
+                let result = (|| {
+                    if let Some(watch) = watch {
+                        self.store.set_presence_watched(&user, watch)?;
+                    }
+                    let watched = self.store.presence_watched(&user.service)?.contains(&user);
+                    Ok::<_, prism_core::storage::StorageError>((watched, self.store.presence_log(&user, now - 86_400, now)?))
+                })();
+                match result {
+                    Ok((watched, spans)) => Response::Presence(user, watched, spans),
+                    Err(error) => Response::Status(format!("Журнал онлайна: {error}")),
+                }
+            }
             Request::MarkRead(channel) => match rpc(self.client.mark_as_read(&channel)).await {
                 Ok(()) => {
                     let mut read = self.read_state(&channel);
@@ -973,6 +987,39 @@ impl Live {
             .any(|entry| &entry.id == channel)
     }
 
+    /// Presence tracker: every status Telegram pushes (it pushes them for the accounts this
+    /// one talks to) lands in presence_log as online intervals.
+    pub(super) fn record_presence(&self, user: &EntityId, presence: UserPresence) {
+        let now = prism_discord::local::unix_millis() / 1000;
+        let result = match presence {
+            UserPresence::OnlineUntil(_) => self.store.presence_online(user, now),
+            UserPresence::OfflineSince(at) => self.store.presence_offline(user, i64::from(at).min(now)).map(drop),
+            // Hidden last seen: only "went offline" is known, and only now.
+            _ if self.presence.get(user).is_some_and(|old| matches!(old, UserPresence::OnlineUntil(_))) => {
+                self.store.presence_offline(user, now).map(drop)
+            }
+            _ => Ok(()),
+        };
+        if let Err(error) = result {
+            eprintln!("presence log: {error}");
+        }
+    }
+
+    /// Polls the watched accounts' statuses: Telegram pushes them only for some contacts.
+    pub(super) async fn poll_presence(&mut self) {
+        let Ok(watched) = self.store.presence_watched(&ServiceId("telegram".into())) else { return };
+        if watched.is_empty() {
+            return;
+        }
+        let poll = self.client.presences(watched);
+        if let Ok(Ok(statuses)) = tokio::time::timeout(Duration::from_secs(10), poll).await {
+            for (user, presence) in statuses {
+                self.record_presence(&user, presence);
+                self.presence.insert(user, presence);
+            }
+        }
+    }
+
     pub(super) fn read_state(&self, channel: &EntityId) -> ReadState {
         self.snapshot
             .read_states
@@ -1163,6 +1210,7 @@ impl Live {
                 }
             }
             TelegramEvent::UserStatus(user, presence) => {
+                self.record_presence(&user, presence);
                 self.presence.insert(user.clone(), presence);
                 if self.dialog_updates_during_refresh.is_some() {
                     self.presence_during_refresh.insert(user.clone(), presence);

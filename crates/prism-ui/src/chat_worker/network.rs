@@ -164,6 +164,7 @@ impl Live {
             | Request::UnpinAll(..)
             | Request::ClearMentions(..)
             | Request::MarkRead(..)
+            | Request::Presence(..)
             | Request::MuteChat(..)
             | Request::ArchiveChat(..) => unreachable!(),
         };

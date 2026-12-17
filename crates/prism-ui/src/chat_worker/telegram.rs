@@ -110,6 +110,9 @@ struct HistoryTask {
     task: JoinHandle<HistoryResult>,
 }
 
+/// How often the presence tracker asks Telegram about the accounts it watches.
+const PRESENCE_POLL: Duration = Duration::from_secs(60);
+
 type StickerDownload =
     std::pin::Pin<Box<dyn Future<Output = prism_telegram::Result<Vec<u8>>> + Send>>;
 type LoadedPhoto = (ImageBuffer, Option<Vec<u8>>);
@@ -296,8 +299,15 @@ impl Actor {
     }
 
     async fn run_commands(&mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
+        let mut presence_tick = tokio::time::interval(PRESENCE_POLL);
+        presence_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = presence_tick.tick() => {
+                    if let Some(live) = &mut self.live && live.events.is_some() {
+                        live.poll_presence().await;
+                    }
+                }
                 command = commands.recv() => match command {
                     Some(Command::WarmUp) => self.connect(None).await,
                     Some(Command::Activate) => {

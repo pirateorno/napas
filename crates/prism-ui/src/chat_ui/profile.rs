@@ -1,6 +1,7 @@
 //! The profile box of a Telegram chat: who or what it is, its counts and,
 //! for groups, its first members.
 
+use prism_core::storage::OnlineSpan;
 use prism_telegram::{ProfileCard, ProfileKind};
 
 use super::*;
@@ -15,6 +16,8 @@ impl App {
                 self.ui.view(cx, id).set_visible(cx, false);
             }
             self.ui.label(cx, ids!(profile_status)).set_text(cx, "");
+            self.ui.button(cx, ids!(profile_watch)).set_visible(cx, false);
+            self.ui.label(cx, ids!(profile_presence)).set_visible(cx, false);
             self.open_modal(cx, overlays::Modal::Profile(channel, None));
             self.render_profile_header(cx);
         }
@@ -148,6 +151,11 @@ impl App {
                 .set_text(cx, if muted { "Без звука" } else { "Включить звук" });
             return true;
         }
+        if self.ui.button(cx, ids!(profile_watch)).clicked(actions) {
+            let watched = self.chat.profile_watched == Some(true);
+            self.queue_telegram_action(cx, Request::Presence(channel, Some(!watched)));
+            return true;
+        }
         let more = self.ui.button(cx, ids!(profile_more));
         if more.clicked(actions) {
             let rect = more.area().rect(cx);
@@ -168,6 +176,9 @@ impl App {
             return;
         }
         if let Ok(card) = &card {
+            if card.kind == ProfileKind::Person {
+                self.queue_telegram_action(cx, Request::Presence(channel.clone(), None));
+            }
             let now = unix_millis() / 1000;
             let status = card.presence.and_then(|p| presence_label(p, now)).or_else(|| {
                 card.members.map(|n| {
@@ -195,6 +206,66 @@ impl App {
         });
         self.render_overlays(cx);
         self.render_profile_header(cx);
+    }
+}
+
+impl App {
+    /// The presence tracker's answer for the open profile: watch button and the last day.
+    pub(super) fn presence_response(&mut self, cx: &mut Cx, user: EntityId, watched: bool, spans: Vec<OnlineSpan>) {
+        if !self.profile_open_for(&user) {
+            return;
+        }
+        self.chat.profile_watched = Some(watched);
+        let watch = self.ui.button(cx, ids!(profile_watch));
+        watch.set_visible(cx, true);
+        watch.set_text(cx, if watched { "Не следить" } else { "Следить" });
+        let summary = presence_summary(&spans, unix_millis() / 1000, chrono::Local::now().offset().local_minus_utc());
+        let label = self.ui.label(cx, ids!(profile_presence));
+        label.set_visible(cx, watched || !spans.is_empty());
+        label.set_text(cx, &summary);
+        self.ui.redraw(cx);
+    }
+}
+
+/// «Онлайн за сутки: 2 раза, 1 ч 05 мин. Последний: 14:05–14:30» (local time).
+fn presence_summary(spans: &[OnlineSpan], now: i64, local_offset: i32) -> String {
+    if spans.is_empty() {
+        return "За сутки в сети не замечен (журнал пишется, пока Prism открыт)".into();
+    }
+    let since = now - 86_400;
+    let total: i64 = spans.iter().map(|span| span.to.unwrap_or(now).min(now) - span.from.max(since)).map(|s| s.max(0)).sum();
+    let clock = |at: i64| {
+        let minute = (at + i64::from(local_offset)).rem_euclid(86_400) / 60;
+        format!("{:02}:{:02}", minute / 60, minute % 60)
+    };
+    let last = spans.last().unwrap();
+    let last = match last.to {
+        Some(to) => format!("{}–{}", clock(last.from), clock(to)),
+        None => format!("с {} и сейчас", clock(last.from)),
+    };
+    let (hours, minutes) = (total / 3600, total % 3600 / 60);
+    let time = if hours > 0 { format!("{hours} ч {minutes:02} мин") } else { format!("{minutes} мин") };
+    format!("Онлайн за сутки: {} раз(а), {time}. Последний: {last}", spans.len())
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    #[test]
+    fn summarizes_the_last_day() {
+        let now = 100_000;
+        let spans = [
+            OnlineSpan { from: now - 90_000, to: Some(now - 86_000) },
+            OnlineSpan { from: now - 3_600, to: Some(now - 1_800) },
+            OnlineSpan { from: now - 60, to: None },
+        ];
+        // The first span is cut to the last 24 hours: 400 s + 1800 s + 60 s = 37 min.
+        assert_eq!(
+            presence_summary(&spans, now, 0),
+            "Онлайн за сутки: 3 раз(а), 37 мин. Последний: с 03:45 и сейчас"
+        );
+        assert!(presence_summary(&[], now, 0).starts_with("За сутки"));
     }
 }
 

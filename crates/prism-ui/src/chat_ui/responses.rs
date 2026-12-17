@@ -320,6 +320,7 @@ impl App {
             }
             #[cfg(feature = "telegram")]
             Response::Profile(channel, card) => self.profile_response(cx, channel, card),
+            Response::Presence(user, watched, spans) => self.presence_response(cx, user, watched, spans),
             Response::OwnProfile(result) => self.own_profile_response(cx, result),
             Response::InlineResults(revision, results) => self.inline_results(cx, revision, results),
             Response::InlineSent(channel, result) => self.inline_sent(cx, channel, result),

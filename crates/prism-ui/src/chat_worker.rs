@@ -234,6 +234,8 @@ pub enum Request {
     ClearMentions(EntityId),
     /// Ghost mode's manual read receipt.
     MarkRead(EntityId),
+    /// Presence tracker: start/stop watching a person (None only asks), answered with the log.
+    Presence(EntityId, Option<bool>),
     #[cfg(feature = "telegram")]
     /// Mutes until a unix time: 0 unmutes, `i32::MAX` is forever.
     MuteChat(EntityId, i32),
@@ -312,6 +314,8 @@ pub enum Response {
     /// A chat's profile card, or why it could not be loaded.
     #[cfg(feature = "telegram")]
     Profile(EntityId, Result<Box<prism_telegram::ProfileCard>, String>),
+    /// Whether the person is watched and their online sessions in the last 24 hours.
+    Presence(EntityId, bool, Vec<prism_core::storage::OnlineSpan>),
     /// Profile photos of a chat, newest first, for the profile header.
     #[cfg(feature = "telegram")]
     ProfilePhotos(EntityId, Vec<makepad_widgets::image_cache::ImageBuffer>),
@@ -579,6 +583,7 @@ fn start_worker(
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
+                | Request::Presence(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
                 | Request::ClearHistory(..)
@@ -688,6 +693,7 @@ fn start_worker(
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
+                | Request::Presence(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
                 | Request::ClearHistory(..)

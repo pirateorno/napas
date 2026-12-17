@@ -23,6 +23,9 @@ pub(crate) enum Modal {
     /// The chat and its card text, None while it loads.
     Profile(EntityId, Option<String>),
     Moderation { group: EntityId, author: EntityId, name: String },
+    /// Link inspector for this web link.
+    #[cfg(windows)]
+    Link(String),
 }
 
 const MENU_WIDTH: f64 = 240.0;
@@ -403,6 +406,8 @@ impl App {
         self.ui.view(cx, ids!(settings_page)).set_visible(cx, page(0));
         self.ui.view(cx, ids!(profile_page)).set_visible(cx, page(1));
         self.ui.view(cx, ids!(moderation_page)).set_visible(cx, page(2));
+        #[cfg(windows)]
+        self.ui.view(cx, ids!(link_page)).set_visible(cx, matches!(modal, Some(Modal::Link(_))));
         let title = match modal {
             Some(Modal::Settings) => {
                 self.render_settings_folders(cx);
@@ -431,6 +436,11 @@ impl App {
                 );
                 name.clone()
             }
+            #[cfg(windows)]
+            Some(Modal::Link(link)) => {
+                self.ui.label(cx, ids!(link_report)).set_text(cx, &self.link_report(link));
+                "Проверка ссылки".to_owned()
+            }
             None => String::new(),
         };
         self.ui.label(cx, ids!(modal_title)).set_text(cx, &title);
@@ -438,6 +448,10 @@ impl App {
     }
 
     pub(crate) fn modal_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        #[cfg(windows)]
+        if self.inspector_actions(cx, actions) {
+            return true;
+        }
         if self.ui.button(cx, ids!(rail_settings)).clicked(actions) {
             self.open_modal(cx, Modal::Settings);
             return true;

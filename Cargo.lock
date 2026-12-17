@@ -3198,6 +3198,7 @@ dependencies = [
  "tokio",
  "webm-iterable",
  "windows-sys 0.101.0",
+ "wreq",
  "zeroize",
  "zxcvbn",
 ]
@@ -5755,6 +5756,7 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-btls",
+ "tokio-socks",
  "tokio-tungstenite 0.29.0",
  "tokio-util",
  "tower",

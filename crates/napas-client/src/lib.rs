@@ -4,6 +4,8 @@ mod chat_worker;
 mod island_window;
 #[cfg(all(windows, feature = "telegram"))]
 mod spotify_worker;
+#[cfg(all(windows, feature = "telegram"))]
+mod link_worker;
 mod login_ui;
 mod login_worker;
 #[cfg(feature = "telegram")]
@@ -2154,6 +2156,17 @@ script_mod! {
                                             profile_scroll := ScrollYView{
                                                 width: Fill, height: 360, flow: Down
                                                 profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true } }
+                                            }
+                                        }
+                                        link_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 10, visible: false
+                                            link_report := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 8
+                                                link_unwind := SegmentButton{ width: Fit, height: 34, text: "Раскрутить" }
+                                                link_open_clean := SegmentButton{ width: Fit, height: 34, text: "Открыть без трекеров" }
+                                                link_copy := SegmentButton{ width: Fit, height: 34, text: "Копировать" }
+                                                link_open := SegmentButton{ width: Fit, height: 34, text: "Открыть как есть" }
                                             }
                                         }
                                         moderation_page := View{

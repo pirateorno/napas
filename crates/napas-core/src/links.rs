@@ -1,0 +1,99 @@
+//! Link inspector: what a link really is before it is opened.
+
+use url::{Host, Url};
+
+/// Query parameters that only track who clicked (shares, ads, newsletters).
+const TRACKING: &[&str] = &[
+    "fbclid", "gclid", "dclid", "gbraid", "wbraid", "yclid", "msclkid", "ttclid", "twclid", "igsh", "igshid", "si",
+    "mc_cid", "mc_eid", "_hsenc", "_hsmi", "ref_src", "ref_url", "spm", "share_id", "feature", "_openstat",
+];
+
+fn is_tracking(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("utm_") || TRACKING.contains(&name.as_str())
+}
+
+/// The URL without tracking parameters and fragment-free of nothing else: path, port and the
+/// remaining query stay as they are. Unparsable text is returned unchanged.
+pub fn clean(link: &str) -> String {
+    let Ok(mut url) = Url::parse(link) else { return link.to_owned() };
+    let kept: Vec<(String, String)> =
+        url.query_pairs().filter(|(name, _)| !is_tracking(name)).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    if url.query().is_some() {
+        if kept.is_empty() {
+            url.set_query(None);
+        } else {
+            url.query_pairs_mut().clear().extend_pairs(kept);
+        }
+    }
+    url.into()
+}
+
+/// What deserves a second look before opening: shown to the user in Russian.
+pub fn warnings(link: &str) -> Vec<&'static str> {
+    let Ok(url) = Url::parse(link) else { return vec!["Не удалось разобрать адрес"] };
+    let mut found = Vec::new();
+    if url.scheme() == "http" {
+        found.push("Без шифрования (http): содержимое можно подменить по дороге");
+    }
+    match url.host() {
+        Some(Host::Ipv4(_) | Host::Ipv6(_)) => found.push("Вместо домена — IP-адрес"),
+        Some(Host::Domain(domain)) => {
+            if domain.split('.').any(|label| label.starts_with("xn--")) {
+                found.push("Домен с нелатинскими буквами (punycode): может притворяться известным сайтом");
+            }
+        }
+        None => found.push("В адресе нет домена"),
+    }
+    if url.port().is_some() {
+        found.push("Нестандартный порт");
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        found.push("Логин в адресе: часть до @ — не домен");
+    }
+    found
+}
+
+/// Where a redirect response points, resolved against the URL that answered.
+pub fn redirect_target(from: &str, location: &str) -> Option<String> {
+    let next = Url::parse(from).ok()?.join(location).ok()?;
+    matches!(next.scheme(), "http" | "https").then(|| next.into())
+}
+
+/// `host` of a URL for display, e.g. the final domain of a chain.
+pub fn host(link: &str) -> Option<String> {
+    Url::parse(link).ok()?.host_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_trackers_only() {
+        assert_eq!(
+            clean("https://open.spotify.com/track/1?si=abc&utm_source=x&context=y#t"),
+            "https://open.spotify.com/track/1?context=y#t"
+        );
+        assert_eq!(clean("https://www.instagram.com/p/X/?igsh=Zz"), "https://www.instagram.com/p/X/");
+        assert_eq!(clean("https://a.b/?FBCLID=1&UTM_Medium=2"), "https://a.b/");
+        assert_eq!(clean("https://a.b/?q=1"), "https://a.b/?q=1");
+        assert_eq!(clean("not a url"), "not a url");
+    }
+
+    #[test]
+    fn flags_risky_addresses() {
+        assert!(warnings("https://example.com/").is_empty());
+        assert_eq!(warnings("http://1.2.3.4:8080/").len(), 3);
+        assert_eq!(warnings("https://xn--80ak6aa92e.com/").len(), 1);
+        assert_eq!(warnings("https://google.com@evil.example/").len(), 1);
+    }
+
+    #[test]
+    fn redirects_resolve_relative_and_refuse_other_schemes() {
+        assert_eq!(redirect_target("https://bit.ly/x", "/y?z=1").as_deref(), Some("https://bit.ly/y?z=1"));
+        assert_eq!(redirect_target("https://bit.ly/x", "https://t.co/a").as_deref(), Some("https://t.co/a"));
+        assert_eq!(redirect_target("https://bit.ly/x", "javascript:alert(1)"), None);
+        assert_eq!(redirect_target("https://bit.ly/x", "file:///C:/"), None);
+    }
+}

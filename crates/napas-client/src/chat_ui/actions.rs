@@ -463,7 +463,7 @@ impl App {
             if self.follow_link(cx, &url) {
                 return true;
             }
-            open_link(cx, &url);
+            self.open_web_link(cx, &url);
             return true;
         }
         self.markdown_actions(cx, actions, widget, &id)
@@ -582,7 +582,7 @@ impl App {
                     if self.follow_link(cx, &url) {
                         return true;
                     }
-                    open_link(cx, &url);
+                    self.open_web_link(cx, &url);
                 }
                 return true;
             }
@@ -649,7 +649,8 @@ impl App {
                     }
                     ButtonAction::Url(url) => {
                         if !self.follow_link(cx, url) && markdown::is_web_link(url) {
-                            open_link(cx, url);
+                            let url = url.clone();
+                            self.open_web_link(cx, &url);
                         }
                     }
                     ButtonAction::Text(text) => {

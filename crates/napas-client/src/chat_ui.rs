@@ -58,6 +58,8 @@ mod camera;
 mod compose;
 #[cfg(feature = "telegram")]
 mod links;
+#[cfg(all(windows, feature = "telegram"))]
+mod inspector;
 #[cfg(feature = "telegram")]
 mod media;
 mod menu;
@@ -409,6 +411,11 @@ pub struct ChatUi {
     pub(crate) sleep_wake: Option<i64>,
     /// Whether the open profile's person is watched by the presence tracker (None: not known yet).
     profile_watched: Option<bool>,
+    /// Link inspector: the unwound redirect chain of the open link, or why it failed.
+    #[cfg(all(windows, feature = "telegram"))]
+    link_hops: Option<Result<Vec<crate::link_worker::Hop>, String>>,
+    #[cfg(all(windows, feature = "telegram"))]
+    link_incoming: ToUIReceiver<crate::link_worker::Unwound>,
     /// Forums whose topic list was asked for and has not failed since.
     #[cfg(feature = "telegram")]
     topics_requested: HashSet<EntityId>,
@@ -1738,6 +1745,16 @@ fn open_link(_: &mut Cx, url: &str) {
             null(),
             SW_SHOWNORMAL,
         );
+    }
+}
+
+impl App {
+    /// A web link from a message: shown in the link inspector first where it exists.
+    pub(crate) fn open_web_link(&mut self, cx: &mut Cx, url: &str) {
+        #[cfg(all(windows, feature = "telegram"))]
+        self.inspect_link(cx, url);
+        #[cfg(not(all(windows, feature = "telegram")))]
+        open_link(cx, url);
     }
 }
 

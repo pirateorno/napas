@@ -7,6 +7,8 @@ impl App {
         let start = Instant::now();
         #[cfg(all(windows, feature = "telegram"))]
         self.drain_music(cx);
+        #[cfg(all(windows, feature = "telegram"))]
+        self.drain_link_inspector(cx);
         self.chat.deferred_refresh = Some(false);
         #[cfg(all(feature = "telegram", not(target_os = "android")))]
         if let Ok((revision, result)) = self.chat.desktop_results.try_recv() {

@@ -131,10 +131,16 @@ impl App {
                 true
             }
             Event::Actions(actions) if self.vault.is_some() => {
-                use crate::skin::Skin;
-                for (id, skin) in [(ids!(skin_glass), Skin::Glass), (ids!(skin_retro), Skin::Retro), (ids!(skin_aero), Skin::Aero)] {
+                use crate::skin::{self, Skin};
+                for (id, kind) in [(ids!(skin_glass), Skin::Glass), (ids!(skin_retro), Skin::Retro), (ids!(skin_aero), Skin::Aero)] {
                     if self.ui.button(cx, id).clicked(actions) {
-                        crate::skin::switch(cx, skin);
+                        skin::switch(cx, kind, skin::is_dark());
+                        return true;
+                    }
+                }
+                for (id, dark) in [(ids!(skin_dark), true), (ids!(skin_light), false)] {
+                    if self.ui.button(cx, id).clicked(actions) {
+                        skin::switch(cx, skin::current(), dark);
                         return true;
                     }
                 }

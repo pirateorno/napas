@@ -14,7 +14,9 @@ bubbles). The 90s and Windows 7 draw with the installed Tahoma / Segoe UI (never
 Inter when missing) via `skin::install_font`. `skin.rs` holds the
 choice; the script reads it through `#(skin::color(glass, retro))` / `#(skin::pick(..))`,
 and shaders branch on `retro: uniform(RETRO)` / `aero: uniform(AERO)` with the `Retro` / `Aero` helpers.
-Switching re-runs the script (`request_style_reload`), so the UI restyles in place.
+Each skin has a dark and a light mode (Тёмная / Светлая, saved as `"<skin> <dark|light>"`):
+palette and shader colours come from `skin::color(gd, gl, rd, rl, ad, al)` / `skin::rgba(..)`,
+named `G_*` / `R_*` / `A_*` for shader art. Switching re-runs the script (`request_style_reload`), so the UI restyles in place.
 A new widget with its own colour or `pixel: fn` gives the 90s and Windows 7 values too; runtime
 colours in Rust use `crate::skin::color`.
 

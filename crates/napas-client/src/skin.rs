@@ -13,7 +13,7 @@ use makepad_widgets::{BaseTheme, Cx, LiveId, NoTrap, ScriptValue, ScriptVm, Vec4
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Skin {
-    /// Dark glass, the default.
+    /// Glass, the default.
     Glass,
     /// Windows 95.
     Retro,
@@ -32,12 +32,27 @@ impl Skin {
         }
     }
 
-    fn parse(text: &str) -> Skin {
-        Skin::ALL.into_iter().find(|skin| skin.name() == text.trim()).unwrap_or(Skin::Glass)
+    /// The canonical look when no mode was ever chosen: dark glass, light Windows.
+    fn dark_by_default(self) -> bool {
+        self == Skin::Glass
     }
 }
 
+/// `"aero light"`, `"glass dark"`; a bare old `"retro"` keeps its canonical mode, junk is dark glass.
+fn parse(text: &str) -> (Skin, bool) {
+    let mut words = text.split_whitespace();
+    let skin = words.next().and_then(|word| Skin::ALL.into_iter().find(|skin| skin.name() == word));
+    let Some(skin) = skin else { return (Skin::Glass, true) };
+    let dark = match words.next() {
+        Some("dark") => true,
+        Some("light") => false,
+        _ => skin.dark_by_default(),
+    };
+    (skin, dark)
+}
+
 static SKIN: AtomicU8 = AtomicU8::new(0);
+static DARK: AtomicBool = AtomicBool::new(true);
 static LOADED: AtomicBool = AtomicBool::new(false);
 
 fn file() -> Option<PathBuf> {
@@ -50,28 +65,34 @@ pub(crate) fn load(cx: &mut Cx) {
         return;
     }
     let saved = file().and_then(|path| std::fs::read_to_string(path).ok());
-    apply(cx, Skin::parse(saved.as_deref().unwrap_or_default()));
+    let (skin, dark) = parse(saved.as_deref().unwrap_or_default());
+    apply(cx, skin, dark);
 }
 
-/// Switches the skin, saves it and restyles the running UI.
-pub(crate) fn switch(cx: &mut Cx, skin: Skin) {
-    if skin == current() {
+/// Switches the skin and/or its mode, saves them and restyles the running UI.
+pub(crate) fn switch(cx: &mut Cx, skin: Skin, dark: bool) {
+    if (skin, dark) == (current(), is_dark()) {
         return;
     }
     if let Some(path) = file() {
-        let _ = std::fs::write(path, skin.name());
+        let _ = std::fs::write(path, format!("{} {}", skin.name(), if dark { "dark" } else { "light" }));
     }
-    apply(cx, skin);
+    apply(cx, skin, dark);
     cx.request_style_reload();
 }
 
-fn apply(cx: &mut Cx, skin: Skin) {
+fn apply(cx: &mut Cx, skin: Skin, dark: bool) {
     SKIN.store(skin as u8, Ordering::Relaxed);
-    set_base_theme(cx, if skin == Skin::Glass { BaseTheme::Dark } else { BaseTheme::Light });
+    DARK.store(dark, Ordering::Relaxed);
+    set_base_theme(cx, if dark { BaseTheme::Dark } else { BaseTheme::Light });
 }
 
 pub(crate) fn current() -> Skin {
     Skin::ALL[SKIN.load(Ordering::Relaxed) as usize]
+}
+
+pub(crate) fn is_dark() -> bool {
+    DARK.load(Ordering::Relaxed)
 }
 
 /// 1.0 in the 90s skin: shaders branch on it through a `retro` uniform.
@@ -84,13 +105,22 @@ pub(crate) fn aero() -> f64 {
     if current() == Skin::Aero { 1.0 } else { 0.0 }
 }
 
-/// A color per skin, as 0xRRGGBB.
-pub(crate) fn color(glass: u32, retro: u32, aero: u32) -> Vec4 {
-    opaque(pick_of(glass, retro, aero))
+/// A color per skin and mode, as 0xRRGGBB: glass dark/light, 90s dark/light, Windows 7 dark/light.
+pub(crate) fn color(gd: u32, gl: u32, rd: u32, rl: u32, ad: u32, al: u32) -> Vec4 {
+    opaque(of_mode(pick_of((gd, gl), (rd, rl), (ad, al))))
+}
+
+/// Like [`color`] with alpha, as 0xRRGGBBAA.
+pub(crate) fn rgba(gd: u32, gl: u32, rd: u32, rl: u32, ad: u32, al: u32) -> Vec4 {
+    Vec4::from_u32(of_mode(pick_of((gd, gl), (rd, rl), (ad, al))))
 }
 
 fn opaque(rgb: u32) -> Vec4 {
     Vec4::from_u32(rgb << 8 | 0xff)
+}
+
+fn of_mode<T>((dark, light): (T, T)) -> T {
+    if is_dark() { dark } else { light }
 }
 
 /// A number per skin (sizes, corners, weights).
@@ -153,11 +183,17 @@ mod tests {
     }
 
     #[test]
-    fn saved_names_round_trip_and_junk_is_glass() {
+    fn saved_names_round_trip_and_junk_is_dark_glass() {
         for skin in Skin::ALL {
-            assert_eq!(Skin::parse(skin.name()), skin);
+            for dark in [true, false] {
+                let saved = format!("{} {}", skin.name(), if dark { "dark" } else { "light" });
+                assert_eq!(super::parse(&saved), (skin, dark));
+            }
         }
-        assert_eq!(Skin::parse("aero\n"), Skin::Aero);
-        assert_eq!(Skin::parse("vista"), Skin::Glass);
+        // Files from before modes keep the look they had.
+        assert_eq!(super::parse("retro"), (Skin::Retro, false));
+        assert_eq!(super::parse("aero\n"), (Skin::Aero, false));
+        assert_eq!(super::parse("glass"), (Skin::Glass, true));
+        assert_eq!(super::parse("vista dark"), (Skin::Glass, true));
     }
 }

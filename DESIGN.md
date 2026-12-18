@@ -16,7 +16,7 @@ choice; the script reads it through `#(skin::color(glass, retro))` / `#(skin::pi
 and shaders branch on `retro: uniform(RETRO)` / `aero: uniform(AERO)` with the `Retro` / `Aero` helpers.
 Each skin has a dark and a light mode (Тёмная / Светлая, saved as `"<skin> <dark|light>"`):
 palette and shader colours come from `skin::color(gd, gl, rd, rl, ad, al)` / `skin::rgba(..)`,
-named `G_*` / `R_*` / `A_*` for shader art. Switching re-runs the script (`request_style_reload`), so the UI restyles in place.
+named `G_*` / `R_*` / `A_*` for shader art. Inside a `pixel: fn` or helper fn never use those constants: Makepad caches a shader by its code, so a baked value keeps the first mode after a live switch. Write `mix(#light, #dark, self.dark)` with `dark: uniform(DARK)` (helpers take a `dark` argument). Switching re-runs the script (`request_style_reload`), so the UI restyles in place.
 A new widget with its own colour or `pixel: fn` gives the 90s and Windows 7 values too; runtime
 colours in Rust use `crate::skin::color`.
 

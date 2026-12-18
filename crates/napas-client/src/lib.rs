@@ -50,6 +50,9 @@ script_mod! {
     // shader art (background glow, glass, drawn glyphs) keeps its own values.
     let RETRO = #(skin::retro())
     let AERO = #(skin::aero())
+    // 1 in dark mode. Shaders take per-mode colours through this uniform, never as constants
+    // inside a fn: Makepad caches a shader by its code, so a constant would keep the first mode.
+    let DARK = #(skin::dark())
     let C_BG = #(skin::color(0x10131f, 0xf2f3f8, 0x303030, 0xc0c0c0, 0x0e1a2c, 0xdce7f3))
     let C_PANEL = #(skin::color(0x0e1722, 0xe9ecf4, 0x404040, 0xc0c0c0, 0x16243a, 0xf1f5fb))
     let C_SURFACE = #(skin::color(0x1f2c3c, 0xffffff, 0x1e1e1e, 0xffffff, 0x1b2433, 0xffffff))
@@ -173,8 +176,8 @@ script_mod! {
             return vec3(noise, noise, noise);
         }
 
-        backdrop: fn(p, frost) {
-            let graphite = mix(G_DEEP_TOP, G_DEEP_LOW, smoothstep(10.0, 940.0, p.y));
+        backdrop: fn(p, frost, dark) {
+            let graphite = mix(mix(#f4f5fa, #101421, dark), mix(#e6e9f2, #090c14, dark), smoothstep(10.0, 940.0, p.y));
             let sapphire = NapasMaterial.glow(p, vec2(1010.0, 340.0), vec2(365.0, 270.0), frost);
             let violet = NapasMaterial.glow(p, vec2(1110.0, 560.0), vec2(290.0, 225.0), frost);
             let teal = NapasMaterial.glow(p, vec2(566.0, 654.0), vec2(308.0, 282.0), frost);
@@ -185,25 +188,25 @@ script_mod! {
             let band = (p.x - fold) / (156.0 + frost);
             let wave = exp(-band * band) * (1.0 - smoothstep(340.0, 1100.0, p.y));
             let clarity = 1.0 - 0.36 * frost / (frost + 64.0);
-            let blue = mix(graphite, G_SAPPHIRE, sapphire * 0.52 * clarity);
-            let indigo = mix(blue, G_INDIGO, wave * 0.22 * clarity);
-            let purple = mix(indigo, G_VIOLET, violet * 0.26 * clarity);
-            return mix(purple, G_TEAL, teal * 0.56 * clarity);
+            let blue = mix(graphite, mix(#c9d8f6, #293d76, dark), sapphire * 0.52 * clarity);
+            let indigo = mix(blue, mix(#d9d3f3, #474184, dark), wave * 0.22 * clarity);
+            let purple = mix(indigo, mix(#e4d6f2, #41336f, dark), violet * 0.26 * clarity);
+            return mix(purple, mix(#cdebf0, #155267, dark), teal * 0.56 * clarity);
         }
     }
 
     // The 90s skin: Windows 95 three-dimensional edges, square corners, no glass.
     let Retro = {
         // Two pixel rings: light top-left and dark bottom-right; `sunk` flips them (fields, pressed).
-        bevel: fn(p, size, face, sunk) {
+        bevel: fn(p, size, face, sunk, dark) {
             let br_out = max(step(size.x - 1.0, p.x), step(size.y - 1.0, p.y));
             let tl_out = max(step(p.x, 1.0), step(p.y, 1.0));
             let br_in = max(step(size.x - 2.0, p.x), step(size.y - 2.0, p.y));
             let tl_in = max(step(p.x, 2.0), step(p.y, 2.0));
-            let light = mix(R_HI, R_SH_IN, sunk);
-            let light_in = mix(R_HI_IN, R_SH, sunk);
-            let dark = mix(R_SH, R_HI, sunk);
-            let dark_in = mix(R_SH_IN, R_HI_IN, sunk);
+            let light = mix(mix(#ffffff, #6a6a6a, dark), mix(#808080, #252525, dark), sunk);
+            let light_in = mix(mix(#dfdfdf, #505050, dark), mix(#000000, #000000, dark), sunk);
+            let dark = mix(mix(#000000, #000000, dark), mix(#ffffff, #6a6a6a, dark), sunk);
+            let dark_in = mix(mix(#808080, #252525, dark), mix(#dfdfdf, #505050, dark), sunk);
             if br_out > 0.5 { return dark; }
             if tl_out > 0.5 { return light; }
             if br_in > 0.5 { return dark_in; }
@@ -211,37 +214,37 @@ script_mod! {
             return face;
         }
         // A one-pixel black frame, like a tooltip.
-        frame: fn(p, size, face) {
+        frame: fn(p, size, face, dark) {
             let edge = max(max(step(size.x - 1.0, p.x), step(size.y - 1.0, p.y)), max(step(p.x, 1.0), step(p.y, 1.0)));
-            return mix(face, R_FRAME, edge);
+            return mix(face, mix(#000000, #909090, dark), edge);
         }
     }
 
     // Windows 7 Aero: glossy split-face buttons, light-blue selection, sky wallpaper behind glass.
     let Aero = {
         // A button face: the upper half lighter, a hard seam in the middle; hover blue, down deeper.
-        face: fn(y, hover, down) {
-            let top = mix(mix(A_F1, A_H1, hover), A_D1, down);
-            let top_2 = mix(mix(A_F2, A_H2, hover), A_D2, down);
-            let low = mix(mix(A_F3, A_H3, hover), A_D3, down);
-            let low_2 = mix(mix(A_F4, A_H4, hover), A_D4, down);
+        face: fn(y, hover, down, dark) {
+            let top = mix(mix(mix(#f2f2f2, #3a4a60, dark), mix(#eaf6fd, #3d5f86, dark), hover), mix(#e5f4fc, #2c4d73, dark), down);
+            let top_2 = mix(mix(mix(#ebebeb, #33435a, dark), mix(#d9f0fc, #35577d, dark), hover), mix(#c4e5f6, #284669, dark), down);
+            let low = mix(mix(mix(#dddddd, #26354a, dark), mix(#bee6fd, #264a74, dark), hover), mix(#98d1ef, #1d3a5e, dark), down);
+            let low_2 = mix(mix(mix(#cfcfcf, #1f2d40, dark), mix(#a7d9f5, #1f4169, dark), hover), mix(#68b3db, #163152, dark), down);
             if y < 0.5 { return mix(top, top_2, y * 2.0); }
             return mix(low, low_2, (y - 0.5) * 2.0);
         }
-        edge: fn(hover, down) {
-            return mix(A_EDGE, A_EDGE_HOT, max(hover, down));
+        edge: fn(hover, down, dark) {
+            return mix(mix(#707070, #101a28, dark), mix(#3c7fb1, #6fb0ea, dark), max(hover, down));
         }
         // Explorer selection: pale blue gradient, a darker blue rim.
-        selection: fn(y, strong) {
-            return mix(mix(A_S1, A_S2, strong), mix(A_S3, A_S4, strong), y);
+        selection: fn(y, strong, dark) {
+            return mix(mix(mix(#e5f3fb, #23406a, dark), mix(#dcebfc, #2a4d7d, dark), strong), mix(mix(#d7ebf9, #1e3960, dark), mix(#c1dbfc, #244576, dark), strong), y);
         }
         // The desktop behind the glass: Windows 7's deep blue with soft light from the top left.
-        wallpaper: fn(p) {
+        wallpaper: fn(p, dark) {
             let t = clamp((p.x * 0.35 + p.y) / 1100.0, 0.0, 1.0);
-            let base = mix(A_SKY_TOP, A_SKY_LOW, t);
+            let base = mix(mix(#5d9ad6, #1f3d66, dark), mix(#1a4f8f, #060f22, dark), t);
             let beam = exp(-pow((p.x - p.y * 0.8 - 260.0) / 240.0, 2.0)) * 0.22;
             let beam_2 = exp(-pow((p.x - p.y * 0.8 - 700.0) / 140.0, 2.0)) * 0.14;
-            return mix(base, A_BEAM, beam + beam_2);
+            return mix(base, mix(#d8ecff, #5b8ac2, dark), beam + beam_2);
         }
     }
 
@@ -250,10 +253,11 @@ script_mod! {
         draw_bg +: {
             retro: uniform(RETRO)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
-                if self.retro > 0.5 { return R_FACE; }
-                if self.aero > 0.5 { return Aero.wallpaper(self.rect_pos + self.pos * self.rect_size); }
-                return NapasMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0);
+                if self.retro > 0.5 { return mix(#c0c0c0, #404040, self.dark); }
+                if self.aero > 0.5 { return Aero.wallpaper(self.rect_pos + self.pos * self.rect_size, self.dark); }
+                return NapasMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0, self.dark);
             }
         }
     }
@@ -272,19 +276,20 @@ script_mod! {
             lens_strength: uniform(8.0)
             frost: uniform(50.0)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
-                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, vec4(self.tint.rgb, 1.0), self.sunk); }
+                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, vec4(self.tint.rgb, 1.0), self.sunk, self.dark); }
                 if self.aero > 0.5 {
                     let sdf = Sdf2d.viewport(p);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, mix(6.0, 1.0, self.sunk));
                     // Panels are frosted glass over the wallpaper, fields and lists are plain white.
-                    let sky = Aero.wallpaper(self.rect_pos + p);
+                    let sky = Aero.wallpaper(self.rect_pos + p, self.dark);
                     let tint = vec4(self.tint.rgb, 1.0);
-                    let frosted = mix(mix(sky, A_SHEEN, 0.55), tint, 0.5);
-                    let sheen = mix(A_SHEEN, frosted, 0.55 + 0.45 * smoothstep(0.0, 0.45, self.pos.y));
+                    let frosted = mix(mix(sky, mix(#ffffff, #2a3f5c, self.dark), 0.55), tint, 0.5);
+                    let sheen = mix(mix(#ffffff, #2a3f5c, self.dark), frosted, 0.55 + 0.45 * smoothstep(0.0, 0.45, self.pos.y));
                     sdf.fill_keep(mix(sheen, tint, self.sunk));
-                    sdf.stroke(mix(A_RIM, A_SUNK_RIM, self.sunk), 1.0);
+                    sdf.stroke(mix(mix(#ffffffcc, #7fa6d466, self.dark), mix(#8e8f8f, #3b4a5e, self.dark), self.sunk), 1.0);
                     return sdf.result;
                 }
                 let half_size = max(vec2(0.5, 0.5), (self.rect_size - vec2(1.0, 1.0)) * 0.5);
@@ -304,7 +309,7 @@ script_mod! {
                 let bevel = clamp(curve * 0.45, 1.5, 6.0);
                 let lens = 1.0 - smoothstep(0.0, bevel, depth);
                 let sample_pos = p - normal * (lens * lens * self.lens_strength);
-                let sample = NapasMaterial.backdrop(self.rect_pos + sample_pos, self.frost);
+                let sample = NapasMaterial.backdrop(self.rect_pos + sample_pos, self.frost, self.dark);
                 let glass = mix(self.tint.rgb, sample.rgb, self.transmission);
 
                 let diagonal = dot(self.pos, vec2(0.55, 0.45));
@@ -314,7 +319,7 @@ script_mod! {
                 let bottom_right = lower * smoothstep(0.28, 0.93, diagonal);
                 let rim_light = top_left + bottom_right * 0.83;
                 let sheen = self.edge_light * (rim_light * lens * 0.25 + exp(-p.y * 0.12) * 0.08);
-                let reflection = G_REFLECT;
+                let reflection = mix(#ffffff, #c8e5ff, self.dark);
                 let lit = mix(glass, reflection.rgb, sheen) + NapasMaterial.grain(self.rect_pos + p);
                 // Sdf2d takes straight color here, then premultiplies it with the coverage.
                 sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
@@ -356,20 +361,21 @@ script_mod! {
             // 90s skin: own messages are raised grey buttons, others yellow tooltips.
             own: uniform(0.0)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 if self.retro > 0.5 {
-                    if self.own > 0.5 { return Retro.bevel(p, self.rect_size, R_FACE, 0.0); }
-                    return Retro.frame(p, self.rect_size, R_TIP);
+                    if self.own > 0.5 { return Retro.bevel(p, self.rect_size, mix(#c0c0c0, #404040, self.dark), 0.0, self.dark); }
+                    return Retro.frame(p, self.rect_size, mix(#ffffe1, #3a3a28, self.dark), self.dark);
                 }
                 if self.aero > 0.5 {
                     // Messenger 2009: own lines glossy blue, others white cards.
                     let sdf = Sdf2d.viewport(p);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 4.0);
-                    let own = mix(A_OWN_TOP, A_OWN_LOW, self.pos.y);
-                    let other = mix(A_OTHER_TOP, A_OTHER_LOW, self.pos.y);
+                    let own = mix(mix(#eef7ff, #2f5684, self.dark), mix(#c6e2ff, #22456f, self.dark), self.pos.y);
+                    let other = mix(mix(#ffffff, #26303f, self.dark), mix(#f4f7fb, #1f2835, self.dark), self.pos.y);
                     sdf.fill_keep(mix(other, own, self.own));
-                    sdf.stroke(mix(A_OTHER_RIM, A_OWN_RIM, self.own), 1.0);
+                    sdf.stroke(mix(mix(#c5d3e3, #3a4a5f, self.dark), mix(#7da2ce, #5b8cc6, self.dark), self.own), 1.0);
                     return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(p);
@@ -382,12 +388,12 @@ script_mod! {
                 );
                 let edge = 1.0 - smoothstep(0.0, 10.0, -sdf.shape);
                 let sample_pos = self.rect_pos + p + vec2(12.0, -8.0) * edge;
-                let sample = NapasMaterial.backdrop(sample_pos, self.frost);
+                let sample = NapasMaterial.backdrop(sample_pos, self.frost, self.dark);
                 let tint = mix(self.top_color.rgb, self.bottom_color.rgb, self.pos.y);
                 let glass = mix(tint, sample.rgb, self.transmission);
                 let highlight = exp(-p.y * 0.19) * (0.44 + 0.56 * (1.0 - self.pos.x));
                 let bounce = exp(-(self.rect_size.y - p.y) * 0.35) * self.pos.x;
-                let reflection = G_REFLECT;
+                let reflection = mix(#ffffff, #c8e5ff, self.dark);
                 let lit = mix(glass, reflection.rgb, highlight * 0.055) + NapasMaterial.grain(self.rect_pos + p);
                 sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
                 sdf.stroke(vec4(0.77, 0.87, 0.98, 0.09 + highlight * 0.16 + bounce * 0.20), 0.7);
@@ -446,20 +452,21 @@ script_mod! {
         draw_bg +: {
             retro: uniform(RETRO)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
-                if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, R_AVATAR); }
+                if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, mix(#008080, #006060, self.dark), self.dark); }
                 if self.aero > 0.5 {
                     // A Messenger picture frame: a glossy rounded square.
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 4.0);
-                    sdf.fill_keep(mix(A_AV_TOP, A_AV_LOW, self.pos.y));
-                    sdf.stroke(A_AV_RIM, 1.5);
+                    sdf.fill_keep(mix(mix(#9cc3ea, #3d6fa8, self.dark), mix(#3d6fa8, #1d3a63, self.dark), self.pos.y));
+                    sdf.stroke(mix(#ffffff, #a9c4e6, self.dark), 1.5);
                     return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let center = self.rect_size * 0.5;
                 sdf.circle(center.x, center.y, min(center.x, center.y) - 0.5);
-                sdf.fill(mix(G_AVATAR_TOP, G_AVATAR_LOW, self.pos.y));
+                sdf.fill(mix(mix(#c7d3ea, #344467, self.dark), mix(#aab9d8, #233252, self.dark), self.pos.y));
                 return sdf.result;
             }
         }
@@ -507,20 +514,21 @@ script_mod! {
         draw_bg +: {
             retro: uniform(RETRO)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
-                if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, R_FACE, self.down); }
+                if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, mix(#c0c0c0, #404040, self.dark), self.down, self.dark); }
                 if self.aero > 0.5 {
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
-                    sdf.fill_keep(Aero.face(self.pos.y, 1.0, self.down));
-                    sdf.stroke(Aero.edge(1.0, self.down), 1.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, 1.0, self.down, self.dark));
+                    sdf.stroke(Aero.edge(1.0, self.down, self.dark), 1.0);
                     return sdf.result * max(max(self.hover, self.focus), self.down);
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 8.0);
-                let fill = mix(G_HOVER, G_HOVER_2, max(self.hover, self.focus));
+                let fill = mix(mix(#33476a12, #b4c7df1c, self.dark), mix(#33476a24, #b4c7df3a, self.dark), max(self.hover, self.focus));
                 sdf.fill_keep(mix(fill, #0d182b77, self.down));
-                sdf.stroke(mix(G_RIM, G_FOCUS, self.focus), 0.8);
+                sdf.stroke(mix(mix(#33476a30, #b4c7df30, self.dark), mix(#3b7de0, #85c7ff, self.dark), self.focus), 0.8);
                 return sdf.result;
             }
         }
@@ -533,21 +541,22 @@ script_mod! {
         width: 30, height: 30
         draw_bg +: {
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
                 if self.retro > 0.5 {
-                    if max(self.hover, self.down) > 0.01 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, R_FACE, self.down); }
+                    if max(self.hover, self.down) > 0.01 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, mix(#c0c0c0, #404040, self.dark), self.down, self.dark); }
                     return #00000000;
                 }
                 if self.aero > 0.5 {
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
-                    sdf.fill_keep(Aero.face(self.pos.y, 1.0, self.down));
-                    sdf.stroke(Aero.edge(1.0, self.down), 1.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, 1.0, self.down, self.dark));
+                    sdf.stroke(Aero.edge(1.0, self.down, self.dark), 1.0);
                     return sdf.result * max(self.hover, self.down);
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(1.0, 1.0, self.rect_size.x - 2.0, self.rect_size.y - 2.0, 5.0);
-                sdf.fill(mix(mix(#ffffff00, G_HOVER_2, max(self.hover, self.focus)), #0d182b77, self.down));
+                sdf.fill(mix(mix(#ffffff00, mix(#33476a24, #b4c7df3a, self.dark), max(self.hover, self.focus)), #0d182b77, self.down));
                 return sdf.result;
             }
         }
@@ -589,14 +598,15 @@ script_mod! {
             color: (C_CONTROL), color_hover: (C_CONTROL_HOVER), color_down: (C_CONTROL_DOWN), color_focus: (C_CONTROL_HOVER)
             retro: uniform(RETRO)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
-                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, R_FACE, self.down); }
+                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, mix(#c0c0c0, #404040, self.dark), self.down, self.dark); }
                 if self.aero > 0.5 {
                     let sdf = Sdf2d.viewport(p);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
-                    sdf.fill_keep(Aero.face(self.pos.y, max(self.hover, self.focus), self.down));
-                    sdf.stroke(Aero.edge(max(self.hover, self.focus), self.down), 1.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, max(self.hover, self.focus), self.down, self.dark));
+                    sdf.stroke(Aero.edge(max(self.hover, self.focus), self.down, self.dark), 1.0);
                     return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(p);
@@ -620,6 +630,7 @@ script_mod! {
             // 90s skin: list rows have no button face until chosen.
             flat: uniform(0.0)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
                 if self.aero > 0.5 {
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
@@ -627,31 +638,31 @@ script_mod! {
                     if self.flat > 0.5 {
                         // Explorer rows: nothing until hovered, blue gradient when chosen.
                         let on = max(self.selected, self.hover * 0.6);
-                        sdf.fill_keep(Aero.selection(self.pos.y, self.selected));
-                        sdf.stroke(mix(A_S_RIM, A_S_RIM_ON, self.selected), 1.0);
+                        sdf.fill_keep(Aero.selection(self.pos.y, self.selected, self.dark));
+                        sdf.stroke(mix(mix(#b8d6fb, #35598a, self.dark), mix(#7da2ce, #6fa3e0, self.dark), self.selected), 1.0);
                         return sdf.result * on;
                     }
                     let lit = max(self.selected, self.hover);
-                    sdf.fill_keep(mix(Aero.face(self.pos.y, self.hover, self.down), Aero.selection(self.pos.y, 1.0), self.selected));
-                    sdf.stroke(mix(A_EDGE, A_EDGE_HOT, lit), 1.0);
+                    sdf.fill_keep(mix(Aero.face(self.pos.y, self.hover, self.down, self.dark), Aero.selection(self.pos.y, 1.0, self.dark), self.selected));
+                    sdf.stroke(mix(mix(#707070, #101a28, self.dark), mix(#3c7fb1, #6fb0ea, self.dark), lit), 1.0);
                     return sdf.result;
                 }
                 if self.retro > 0.5 {
                     let p = self.pos * self.rect_size;
                     if self.flat > 0.5 {
-                        if self.selected > 0.5 { return Retro.bevel(p, self.rect_size, R_FACE_HI, 1.0); }
+                        if self.selected > 0.5 { return Retro.bevel(p, self.rect_size, mix(#d4d4d4, #4c4c4c, self.dark), 1.0, self.dark); }
                         return mix(#00000000, #0000ff18, self.hover);
                     }
-                    return Retro.bevel(p, self.rect_size, mix(R_FACE, R_FACE_HI, self.selected), max(self.selected, self.down));
+                    return Retro.bevel(p, self.rect_size, mix(mix(#c0c0c0, #404040, self.dark), mix(#d4d4d4, #4c4c4c, self.dark), self.selected), max(self.selected, self.down), self.dark);
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let radius = max(0.0, (min(self.corner, min(self.rect_size.x, self.rect_size.y)) - 1.0) * 0.25);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
                 let base = mix(#ffffff00, mix(self.selected_top, self.selected_bottom, self.pos.y), self.selected);
-                let hover = mix(base, G_LIFT, self.hover * 0.07);
+                let hover = mix(base, mix(#33476a, #ffffff, self.dark), self.hover * 0.07);
                 sdf.fill_keep(mix(hover, #00000077, self.down * 0.35));
                 let rim = mix(#ffffff00, #ffffff25, self.selected * (1.0 - self.pos.y));
-                sdf.stroke(mix(rim, G_FOCUS, self.focus * (1.0 - self.down)), 0.65);
+                sdf.stroke(mix(rim, mix(#3b7de0, #85c7ff, self.dark), self.focus * (1.0 - self.down)), 0.65);
                 return sdf.result;
             }
         }
@@ -976,21 +987,22 @@ script_mod! {
         draw_bg +: {
             retro: uniform(RETRO)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
-                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, R_FIELD, 1.0); }
+                if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, mix(#ffffff, #1e1e1e, self.dark), 1.0, self.dark); }
                 if self.aero > 0.5 {
                     let sdf = Sdf2d.viewport(p);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 2.0);
-                    sdf.fill_keep(A_FIELD);
-                    sdf.stroke(A_FIELD_RIM, 1.0);
+                    sdf.fill_keep(mix(#ffffff, #1b2433, self.dark));
+                    sdf.stroke(mix(#abadb3, #3d4b60, self.dark), 1.0);
                     return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(p);
                 let radius = max(0.0, (min(self.rect_size.x, self.rect_size.y) - 1.0) * 0.25);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, radius);
                 sdf.fill_keep(mix(mix(self.color, self.color_hover, self.hover), self.color_focus, self.focus));
-                sdf.stroke(mix(G_RIM, G_FOCUS, self.focus), 0.6);
+                sdf.stroke(mix(mix(#33476a30, #b4c7df30, self.dark), mix(#3b7de0, #85c7ff, self.dark), self.focus), 0.6);
                 return sdf.result;
             }
         }
@@ -1006,14 +1018,15 @@ script_mod! {
             color: (C_PRIMARY), color_hover: (C_PRIMARY_HOVER), color_down: (C_PRIMARY_DOWN), color_focus: (C_PRIMARY_HOVER)
             retro: uniform(RETRO)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
-                if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, R_FACE, self.down); }
+                if self.retro > 0.5 { return Retro.bevel(self.pos * self.rect_size, self.rect_size, mix(#c0c0c0, #404040, self.dark), self.down, self.dark); }
                 if self.aero > 0.5 {
                     // The default dialog button: a blue rim and a faint blue face.
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 3.0);
-                    sdf.fill_keep(Aero.face(self.pos.y, max(self.hover, 0.35), self.down));
-                    sdf.stroke(A_EDGE_HOT, 1.0);
+                    sdf.fill_keep(Aero.face(self.pos.y, max(self.hover, 0.35), self.down, self.dark));
+                    sdf.stroke(mix(#3c7fb1, #6fb0ea, self.dark), 1.0);
                     return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
@@ -1143,14 +1156,15 @@ script_mod! {
             radius: uniform(19.0)
             retro: uniform(RETRO)
             aero: uniform(AERO)
+            dark: uniform(DARK)
             pixel: fn() {
-                if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, R_TIP); }
+                if self.retro > 0.5 { return Retro.frame(self.pos * self.rect_size, self.rect_size, mix(#ffffe1, #3a3a28, self.dark), self.dark); }
                 if self.aero > 0.5 {
                     // A tray balloon.
                     let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 4.0);
-                    sdf.fill_keep(mix(A_TIP_TOP, A_TIP_LOW, self.pos.y));
-                    sdf.stroke(A_TIP_RIM, 1.0);
+                    sdf.fill_keep(mix(mix(#ffffff, #2a3446, self.dark), mix(#e4e5f0, #1e2636, self.dark), self.pos.y));
+                    sdf.stroke(mix(#767676, #4a5a72, self.dark), 1.0);
                     return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
@@ -1941,7 +1955,7 @@ script_mod! {
                         width: Fill, height: Fill
                         align: Align{ x: 0.5, y: 0.5 }
                         GlassIsland{
-                            width: 380, height: Fit, flow: Down
+                            width: 400, height: Fit, flow: Down
                             padding: 24, spacing: 8
                             View{
                                 width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
@@ -2221,7 +2235,7 @@ script_mod! {
                                 NapasMark{}
                                 View{
                                     width: Fill, height: Fit, flow: Down, spacing: 4
-                                    vault_title := StrongLabel{ text: "Сейф Napas", draw_text +: { text_style: theme.font_bold { font_size: 17 } } }
+                                    vault_title := StrongLabel{ width: Fill, flow: Right{ wrap: true }, text: "Сейф Napas", draw_text +: { text_style: theme.font_bold { font_size: 16 } } }
                                     vault_hint := SmallLabel{ width: Fill }
                                 }
                             }

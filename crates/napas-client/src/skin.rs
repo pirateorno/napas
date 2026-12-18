@@ -95,6 +95,11 @@ pub(crate) fn is_dark() -> bool {
     DARK.load(Ordering::Relaxed)
 }
 
+/// 1.0 in dark mode: shaders mix their light and dark colours by a `dark` uniform.
+pub(crate) fn dark() -> f64 {
+    if is_dark() { 1.0 } else { 0.0 }
+}
+
 /// 1.0 in the 90s skin: shaders branch on it through a `retro` uniform.
 pub(crate) fn retro() -> f64 {
     if current() == Skin::Retro { 1.0 } else { 0.0 }

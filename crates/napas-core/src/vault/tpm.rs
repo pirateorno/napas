@@ -18,8 +18,12 @@ use super::{Key, VaultError};
 const FILE: &str = "vault.tpm";
 const MAGIC: &[u8; 10] = b"NAPAS-TPM1";
 const ID: usize = 16;
-/// Wrong PIN: the Platform Crypto Provider reports NTE_PERM or NTE_AUTHENTICATION_IGNORED; raw TPM_E_AUTHFAIL forms too.
-const AUTH_FAIL: [i32; 4] = [0x8009_0010_u32 as i32, 0x8009_0031_u32 as i32, 0x8028_008E_u32 as i32, 0x8028_098E_u32 as i32];
+/// Wrong PIN: the Platform Crypto Provider reports NTE_PERM; raw TPM_E_AUTHFAIL forms too.
+const AUTH_FAIL: [i32; 3] = [0x8009_0010_u32 as i32, 0x8028_008E_u32 as i32, 0x8028_098E_u32 as i32];
+/// NTE_AUTHENTICATION_IGNORED / TPM_E_PCP_AUTHENTICATION_IGNORED: after a wrong PIN the provider
+/// refuses every PIN use (unlock and creating a new PIN key) for a while to spare the TPM's
+/// lockout counter. Not a wrong PIN: the attempt was never checked.
+const THROTTLED: [i32; 2] = [0x8009_0031_u32 as i32, 0x8029_0409_u32 as i32];
 /// TPM 2.0 dictionary-attack lockout.
 const LOCKOUT: i32 = 0x8028_0921_u32 as i32;
 
@@ -137,6 +141,9 @@ fn check(status: i32) -> Result<(), VaultError> {
     match status {
         0 => Ok(()),
         status if AUTH_FAIL.contains(&status) => Err(VaultError::WrongPassword),
+        status if THROTTLED.contains(&status) => {
+            Err(VaultError::Io(io::Error::other("TPM временно не принимает PIN после неверного ввода: подождите несколько минут или войдите паролем")))
+        }
         LOCKOUT => Err(VaultError::Io(io::Error::other("TPM заблокирован после неверных PIN: войдите паролем"))),
         status => Err(VaultError::Io(io::Error::other(format!("TPM: ошибка 0x{:08X}", status as u32)))),
     }
@@ -188,5 +195,19 @@ mod tests {
         assert_eq!(*unlock_pin(directory.path(), "482916").unwrap().0, [9; 32]);
         disable_pin(directory.path()).unwrap();
         assert!(!has_pin(directory.path()));
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{VaultError, check};
+
+    #[test]
+    fn throttling_is_not_a_wrong_pin() {
+        assert!(matches!(check(0x8009_0010_u32 as i32), Err(VaultError::WrongPassword)));
+        for status in [0x8009_0031_u32, 0x8029_0409] {
+            let Err(VaultError::Io(error)) = check(status as i32) else { panic!("{status:X}") };
+            assert!(error.to_string().contains("подождите"));
+        }
     }
 }

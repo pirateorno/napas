@@ -126,11 +126,12 @@ pub(super) mod network {
     }
 
     fn log_login(attempt: &str, detail: &str) {
-        let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_DATA_HOME"));
-        let folder = base
-            .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join("Napas Client");
+        let folder = crate::chat_worker::base_dir().join("Napas Client");
         let path = folder.join("discord-login.log");
+        // Kept small: it is outside the vault and only needs the last few attempts.
+        if fs::metadata(&path).is_ok_and(|meta| meta.len() > 64 * 1024) {
+            let _ = fs::rename(&path, folder.join("discord-login.old.log"));
+        }
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

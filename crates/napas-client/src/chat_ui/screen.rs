@@ -79,7 +79,8 @@ impl App {
                 self.chat.reopen_service = true;
             }
             if service == Service::Discord {
-                if enabled {
+                // Same rule as `start_session`: the keyring session belongs to the original Persona.
+                if enabled && self.personas.active == "main" {
                     self.start_login(cx);
                 } else {
                     self.stop_login(cx);

@@ -19,6 +19,8 @@ use crate::{
 
 /// Telegram's page size limit for topic lists.
 const TOPIC_LIMIT: i32 = 100;
+/// At most this many pages (2000 topics) per listing.
+const MAX_TOPIC_PAGES: usize = 20;
 /// The longest topic title Telegram accepts.
 pub const MAX_TOPIC_TITLE: usize = 128;
 
@@ -47,24 +49,46 @@ impl TelegramClient {
         async move {
             parse_dialog(&forum)?;
             let peer = peer_ref(&session, &forum).await?;
-            let tl::enums::messages::ForumTopics::Topics(list) = client
-                .invoke(&tl::functions::messages::GetForumTopics {
-                    peer: peer.into(),
-                    q: None,
-                    offset_date: 0,
-                    offset_id: 0,
-                    offset_topic: 0,
-                    limit: TOPIC_LIMIT,
-                })
-                .await?;
-            let raw: Vec<_> = list
-                .topics
-                .into_iter()
-                .filter_map(|topic| match topic {
-                    tl::enums::ForumTopic::Topic(topic) => Some(topic),
-                    tl::enums::ForumTopic::Deleted(_) => None,
-                })
-                .collect();
+            // Paged by the last topic's top message: one page of 100 is not the whole forum,
+            // and the caller drops every topic missing from this list.
+            let mut raw = Vec::new();
+            let (mut offset_date, mut offset_id, mut offset_topic) = (0, 0, 0);
+            for _ in 0..MAX_TOPIC_PAGES {
+                let tl::enums::messages::ForumTopics::Topics(list) = client
+                    .invoke(&tl::functions::messages::GetForumTopics {
+                        peer: peer.into(),
+                        q: None,
+                        offset_date,
+                        offset_id,
+                        offset_topic,
+                        limit: TOPIC_LIMIT,
+                    })
+                    .await?;
+                let page = list.topics.len();
+                let mut last = None;
+                for topic in list.topics {
+                    if let tl::enums::ForumTopic::Topic(topic) = topic {
+                        last = Some((topic.id, topic.top_message));
+                        if !raw.iter().any(|known: &tl::types::ForumTopic| known.id == topic.id) {
+                            raw.push(topic);
+                        }
+                    }
+                }
+                let Some((id, top)) = last else { break };
+                if page < TOPIC_LIMIT as usize || raw.len() >= list.count.max(0) as usize {
+                    break;
+                }
+                offset_date = list
+                    .messages
+                    .iter()
+                    .find_map(|message| match message {
+                        tl::enums::Message::Message(message) if message.id == top => Some(message.date),
+                        tl::enums::Message::Service(message) if message.id == top => Some(message.date),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                (offset_id, offset_topic) = (top, id);
+            }
             // Full messages carry authors and media labels; the list only has raw ones.
             let latest_ids: Vec<i32> = raw
                 .iter()

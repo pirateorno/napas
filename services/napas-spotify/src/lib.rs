@@ -52,6 +52,8 @@ pub enum SpotifyError {
     Premium,
     #[error("Spotify ответил {0}")]
     Status(u16),
+    #[error("Spotify просит подождать {} с", .0.as_secs())]
+    RateLimited(Duration),
     #[error("сеть: {0}")]
     Network(#[from] wreq::Error),
     #[error("ответ Spotify не разобран")]
@@ -109,7 +111,8 @@ impl Spotify {
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
             .ok_or(SpotifyError::MissingClientId)?;
-        let http = Client::builder().connect_timeout(TIMEOUT).build()?;
+        // No redirects: covers and lyrics come only from the hosts checked before the request.
+        let http = Client::builder().connect_timeout(TIMEOUT).redirect(wreq::redirect::Policy::none()).build()?;
         Ok(Self { http, client_id, access: None, refresh: None })
     }
 
@@ -153,11 +156,13 @@ impl Spotify {
     }
 
     /// Forgets the account here and in the credential store.
-    pub fn logout(&mut self) {
+    /// Forgets the tokens. An error means the refresh token is still in the OS keyring.
+    pub fn logout(&mut self) -> Result<()> {
         self.access = None;
         self.refresh = None;
-        if let Ok(entry) = keyring_entry() {
-            let _ = entry.delete_credential();
+        match keyring_entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err(SpotifyError::Keyring),
         }
     }
 
@@ -167,8 +172,7 @@ impl Spotify {
         if reply.status() == StatusCode::NO_CONTENT {
             return Ok(None);
         }
-        let reply = check(reply).await?;
-        let bytes = reply.bytes().await?;
+        let bytes = read_body(check(reply).await?, 1 << 20).await?;
         let playing: Playing = sonic_rs::from_slice(&bytes).map_err(|_| SpotifyError::Parse)?;
         Ok(playing.into_now_playing())
     }
@@ -200,7 +204,7 @@ impl Spotify {
         if reply.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        let bytes = check(reply).await?.bytes().await?;
+        let bytes = read_body(check(reply).await?, 1 << 20).await?;
         let found: LrcLibReply = sonic_rs::from_slice(&bytes).map_err(|_| SpotifyError::Parse)?;
         Ok(found.synced_lyrics.as_deref().map(parse_lrc).filter(|lines| !lines.is_empty()))
     }
@@ -210,7 +214,7 @@ impl Spotify {
             return Err(SpotifyError::Parse);
         }
         let reply = check(self.http.get(url).timeout(TIMEOUT).send().await?).await?;
-        Ok(reply.bytes().await?.to_vec())
+        read_body(reply, 8 << 20).await
     }
 
     async fn api(&mut self, method: Method, path: &str) -> Result<wreq::Response> {
@@ -253,11 +257,15 @@ impl Spotify {
             .send()
             .await?;
         if reply.status() == StatusCode::BAD_REQUEST {
-            // A revoked or expired refresh token: sign in again.
-            self.logout();
-            return Err(SpotifyError::NotSignedIn);
+            // Only a revoked or expired refresh token signs out; other 400s keep it for a retry.
+            let text = read_body(reply, 16 * 1024).await.unwrap_or_default();
+            if text.windows(13).any(|window| window == b"invalid_grant") {
+                let _ = self.logout();
+                return Err(SpotifyError::NotSignedIn);
+            }
+            return Err(SpotifyError::Status(400));
         }
-        let bytes = Zeroizing::new(check(reply).await?.bytes().await?.to_vec());
+        let bytes = Zeroizing::new(read_body(check(reply).await?, 64 * 1024).await?);
         let reply: TokenReply = sonic_rs::from_slice(&bytes).map_err(|_| SpotifyError::Parse)?;
         // A minute early, so a request never carries a token that runs out on the way.
         let until = Instant::now() + Duration::from_secs(reply.expires_in.saturating_sub(60));
@@ -277,9 +285,10 @@ async fn callback(listener: &TcpListener, state: &str) -> Result<String> {
         let mut buffer = vec![0; 8192];
         let mut len = 0;
         while len < buffer.len() && !buffer[..len].windows(4).any(|w| w == b"\r\n\r\n") {
-            match socket.read(&mut buffer[len..]).await {
-                Ok(0) | Err(_) => break,
-                Ok(read) => len += read,
+            // A silent local client must not hold the only accept loop until LOGIN_WAIT.
+            match tokio::time::timeout(Duration::from_secs(5), socket.read(&mut buffer[len..])).await {
+                Ok(Ok(0) | Err(_)) | Err(_) => break,
+                Ok(Ok(read)) => len += read,
             }
         }
         let request = String::from_utf8_lossy(&buffer[..len]);
@@ -315,12 +324,34 @@ fn parse_callback(target: &str, state: &str) -> Option<Result<String>> {
     })
 }
 
+/// Reads a reply body, refusing one past `limit` bytes (lrclib.net is a third-party server).
+async fn read_body(reply: wreq::Response, limit: usize) -> Result<Vec<u8>> {
+    use futures_util::TryStreamExt;
+    let mut bytes = Vec::new();
+    let mut stream = reply.bytes_stream();
+    while let Some(chunk) = stream.try_next().await? {
+        if chunk.len() > limit - bytes.len() {
+            return Err(SpotifyError::Parse);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 async fn check(reply: wreq::Response) -> Result<wreq::Response> {
     match reply.status().as_u16() {
         200..=299 => Ok(reply),
         401 => Err(SpotifyError::NotSignedIn),
         403 => Err(SpotifyError::Premium),
         404 => Err(SpotifyError::NoDevice),
+        429 => {
+            let wait = reply
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok()?.trim().parse::<u64>().ok())
+                .unwrap_or(5);
+            Err(SpotifyError::RateLimited(Duration::from_secs(wait.clamp(1, 3600))))
+        }
         status => Err(SpotifyError::Status(status)),
     }
 }
@@ -377,7 +408,8 @@ fn parse_lrc(text: &str) -> Lyrics {
             let Some((stamp, after)) = tail.split_once(']') else { break };
             let Some((minutes, seconds)) = stamp.split_once(':') else { break };
             let (Ok(minutes), Ok(seconds)) = (minutes.parse::<u32>(), seconds.parse::<f64>()) else { break };
-            stamps.push(minutes * 60_000 + (seconds * 1000.0).round() as u32);
+            let Some(at) = minutes.checked_mul(60_000).and_then(|at| at.checked_add((seconds * 1000.0).round() as u32)) else { break };
+            stamps.push(at);
             rest = after;
         }
         let words = rest.trim();

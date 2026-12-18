@@ -98,10 +98,12 @@ pub(super) fn reply_unavailable(
         Request::Voice(_, id) => Response::Voice(id, Err(reason.into())),
         // Kept here and sent with the next dialog refresh.
         Request::SaveDraft(channel, body) => {
-            if let Some(live) = live {
-                let _ = live.store_local_draft(channel, body);
+            let stored = live.map(|live| live.store_local_draft(channel.clone(), body.clone()));
+            match stored {
+                Some(Ok(_)) => return,
+                // Not written anywhere: tell the UI so it sends this text again.
+                Some(Err(_)) | None => Response::DraftUnsaved(channel, body, reason.into()),
             }
-            return;
         }
         Request::OpenLink(link) | Request::JoinLink(link) => {
             Response::Link(link, Err(reason.into()))

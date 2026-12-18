@@ -18,9 +18,12 @@ use crate::{
     TransportConfig, device, fingerprint,
 };
 
+/// The longest a request waits out a rate limit before failing with HTTP 429.
+const MAX_RATE_WAIT: Duration = Duration::from_secs(30);
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RETRIES: usize = 3;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 pub struct DiscordGuild {
@@ -305,6 +308,11 @@ impl DiscordClient {
                     .deadline(route)
                     .filter(|deadline| *deadline > Instant::now())
                 {
+                    // A long block (Retry-After of minutes or hours) fails fast instead of
+                    // parking the caller's worker thread; the route stays blocked until then.
+                    Some(deadline) if deadline > Instant::now() + MAX_RATE_WAIT => {
+                        return Err(DiscordError::Http(StatusCode::TOO_MANY_REQUESTS));
+                    }
                     Some(deadline) => {
                         drop(limits);
                         tokio::time::sleep_until(deadline).await;
@@ -320,7 +328,8 @@ impl DiscordClient {
             let mut request = self
                 .transport
                 .request(method.clone(), url.as_str())
-                .timeout(CONNECT_TIMEOUT);
+                // Connecting has its own 10 s limit; up to 8 MiB of history needs longer.
+                .timeout(REQUEST_TIMEOUT);
             if self.allow_discord_remote {
                 let mut desktop = self.config.headers.clone();
                 fingerprint::apply_desktop_headers(
@@ -373,7 +382,7 @@ impl DiscordClient {
                     now,
                     delay,
                 );
-                if attempt < MAX_RETRIES {
+                if attempt < MAX_RETRIES && delay <= MAX_RATE_WAIT {
                     continue;
                 }
                 return Err(DiscordError::Http(status));

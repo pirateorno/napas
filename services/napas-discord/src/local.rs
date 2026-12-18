@@ -100,6 +100,14 @@ impl LocalSession {
         Ok(self.store.chat_message(id)?)
     }
 
+    /// Someone else deleted it: kept and marked, like Telegram's anti-delete.
+    #[cfg(feature = "transport")]
+    pub fn mark_remote_deleted(&mut self, id: &EntityId) -> Result<(), LocalError> {
+        self.store.mark_message_deleted(id, unix_millis())?;
+        self.refresh_cache();
+        Ok(())
+    }
+
     #[cfg(feature = "transport")]
     pub fn remove_remote(&mut self, id: &EntityId) -> Result<(), LocalError> {
         self.store.remove_message(id)?;

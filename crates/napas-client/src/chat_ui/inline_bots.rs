@@ -25,6 +25,8 @@ pub(crate) struct InlineBot {
     /// `(bot, query)` waiting for the typing pause.
     pending: Option<(String, String)>,
     asked: Option<(String, String)>,
+    /// The chat the query was typed in: results only ever go back there.
+    channel: Option<EntityId>,
     results: Option<napas_telegram::InlineResults>,
     thumbs: Vec<Option<Texture>>,
     timer: Timer,
@@ -56,6 +58,17 @@ impl App {
             }
             return;
         }
+        // Another chat's draft: its bot results must not stay offered here.
+        if inline.channel != self.chat.channel {
+            inline.asked = None;
+            inline.thumbs.clear();
+            inline.channel = self.chat.channel.clone();
+            if inline.results.take().is_some() {
+                inline.revision += 1;
+                self.render_inline(cx);
+            }
+        }
+        let inline = &mut self.chat.inline;
         if wanted != inline.asked {
             inline.pending = wanted;
             inline.timer = cx.start_timeout(0.35);
@@ -65,7 +78,11 @@ impl App {
     /// The typing pause ended: send the pending query.
     pub(super) fn inline_timer(&mut self, cx: &mut Cx) {
         let Some((bot, query)) = self.chat.inline.pending.take() else { return };
-        let Some(channel) = self.chat.channel.clone() else { return };
+        // The pause ended after a chat switch: that query belongs to the old chat.
+        let Some(channel) = self.chat.channel.clone().filter(|channel| self.chat.inline.channel.as_ref() == Some(channel))
+        else {
+            return;
+        };
         self.chat.inline.revision += 1;
         let revision = self.chat.inline.revision;
         if self.chat.send(Request::InlineQuery(revision, channel, bot.clone(), query.clone())) {
@@ -84,7 +101,10 @@ impl App {
             String,
         >,
     ) {
-        if revision != self.chat.inline.revision || self.chat.inline.asked.is_none() {
+        if revision != self.chat.inline.revision
+            || self.chat.inline.asked.is_none()
+            || self.chat.inline.channel != self.chat.channel
+        {
             return;
         }
         match results {
@@ -149,8 +169,10 @@ impl App {
         else {
             return false;
         };
-        let (Some(item), Some(channel)) = (results.items.get(index), self.chat.channel.clone())
-        else {
+        let (Some(item), Some(channel)) = (
+            results.items.get(index),
+            self.chat.channel.clone().filter(|channel| self.chat.inline.channel.as_ref() == Some(channel)),
+        ) else {
             return true;
         };
         let request = Request::SendInline(channel, results.query_id, item.id.clone());

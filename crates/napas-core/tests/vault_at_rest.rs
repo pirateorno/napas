@@ -35,6 +35,8 @@ fn unlocked_profile_is_encrypted_on_disk() {
     let profile = directory.path();
     let password = b"kapusta tramvaj oblako 47 vilka";
     vault::create(profile, password).unwrap().activate();
+    // A plaintext file planted in an encrypted profile is refused, not read.
+    assert!(vault::unseal(b"{\"active\":\"main\"}".to_vec()).is_err());
 
     let mut engine = StorageEngine::open(profile, 1 << 20).unwrap();
     let draft = Draft {
@@ -55,8 +57,17 @@ fn unlocked_profile_is_encrypted_on_disk() {
     drop(engine);
     assert_eq!(leaks(profile), Vec::<String>::new());
 
-    // Reopening with the same password reads everything back.
-    vault::unlock(profile, password).unwrap().activate();
+    // Locked: the keys are gone and nothing falls back to plaintext.
+    vault::deactivate();
+    assert!(vault::seal(b"x").is_err());
+    assert!(vault::unseal(b"plain".to_vec()).is_err());
+    assert!(StorageEngine::open(profile, 1 << 20).is_err());
+    // Another vault is refused after the lock; the same password reads everything back.
+    let other = tempfile::tempdir().unwrap();
+    assert!(!vault::create(other.path(), b"another long password 123").unwrap().matches_active());
+    let key = vault::unlock(profile, password).unwrap();
+    assert!(key.matches_active());
+    key.activate();
     let engine = StorageEngine::open(profile, 1 << 20).unwrap();
     assert_eq!(engine.drafts(&ServiceId("telegram".into())).unwrap()[0].body, SECRET);
 }

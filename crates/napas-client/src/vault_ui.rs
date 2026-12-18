@@ -18,8 +18,11 @@ impl App {
         let open = self.vault.is_some();
         self.ui.view(cx, ids!(app_body)).set_visible(cx, open);
         self.ui.view(cx, ids!(vault_screen)).set_visible(cx, !open);
+        // Menus, modals and the lightbox live in the overlay, outside `app_body`.
+        self.ui.widget(cx, ids!(message_overlay)).set_visible(cx, open);
         if !open {
-            let create = !vault::exists(&chat_worker::profile());
+            // A running session never offers a new vault: its key is fixed until restart.
+            let create = !self.session && !vault::exists(&chat_worker::profile());
             self.ui.view(cx, ids!(vault_confirm)).set_visible(cx, create);
             self.ui
                 .button(cx, ids!(vault_submit))
@@ -39,19 +42,33 @@ impl App {
                 },
             );
             self.ui.text_input(cx, ids!(vault_password)).set_key_focus(cx);
+            #[cfg(windows)]
+            if !crate::guard::panic_key_ready() {
+                self.ui.label(cx, ids!(vault_panic_hint)).set_text(
+                    cx,
+                    "Ctrl+Alt+Shift+L занята другой программой: экстренного выхода нет",
+                );
+            }
         }
         open
     }
 
-    /// Locks the window: the key is wiped and the content hidden; workers keep the chats in sync.
+    /// Locks fully: every service disconnects, decrypted chats and tokens leave RAM with their
+    /// owners, and the file and SQLite keys are zeroized. Unlocking starts the session again.
     pub(super) fn lock_vault(&mut self, cx: &mut Cx) {
         if self.vault.take().is_none() {
             return;
         }
+        #[cfg(feature = "telegram")]
+        self.cancel_recording(cx);
+        self.end_session(cx);
+        // Workers still shutting down cannot write anything now: sealing fails while locked.
+        vault::deactivate();
         for field in [ids!(vault_old), ids!(vault_new), ids!(vault_new_2)] {
             self.ui.text_input(cx, field).set_text(cx, "");
         }
         self.vault_ready(cx);
+        #[cfg(feature = "telegram")]
         self.update_island(cx);
         self.ui.redraw(cx);
     }
@@ -66,6 +83,9 @@ impl App {
     /// Creating a TPM key takes a second or two, so it runs off the UI thread.
     #[cfg(windows)]
     fn toggle_pin(&mut self, cx: &mut Cx) {
+        if self.pin_job.is_some() {
+            return;
+        }
         let profile = chat_worker::profile();
         let status = if vault::has_pin(&profile) {
             match vault::disable_pin(&profile) {
@@ -101,6 +121,10 @@ impl App {
             self.guard_timer = cx.start_interval(1.0);
         }
         if self.guard_timer.is_event(event).is_some() {
+            if self.unlock_job.as_ref().is_some_and(|job| job.is_finished()) {
+                let result = self.unlock_job.take().unwrap().join().unwrap_or_else(|_| Err("Сбой проверки пароля".to_owned()));
+                self.finish_unlock(cx, result);
+            }
             #[cfg(windows)]
             {
                 if crate::guard::take_panic() {
@@ -180,27 +204,21 @@ impl App {
                     || password.returned(actions).is_some()
                     || confirm.returned(actions).is_some()
                 {
+                    if self.unlock_job.is_some() {
+                        return false;
+                    }
                     let (first, second) = (Zeroizing::new(password.text()), Zeroizing::new(confirm.text()));
-                    let result = open_vault(&first, &second);
-                    // A weak new password stays in the field so it can be extended.
-                    if result.is_ok() || vault::exists(&chat_worker::profile()) {
-                        password.set_text(cx, "");
-                        confirm.set_text(cx, "");
+                    if self.session && !vault::exists(&chat_worker::profile()) {
+                        self.finish_unlock(cx, Err("Файл сейфа пропал. Перезапустите приложение".to_owned()));
+                        return false;
                     }
-                    match result {
-                        Ok(key) => {
-                            key.activate();
-                            self.vault = Some(key);
-                            self.ui.label(cx, ids!(vault_status)).set_text(cx, "");
-                            self.vault_ready(cx);
-                            self.show_pin_state(cx);
-                            if !std::mem::replace(&mut self.session, true) {
-                                self.start_session(cx);
-                            }
-                            self.update_island(cx);
-                        }
-                        Err(error) => self.ui.label(cx, ids!(vault_status)).set_text(cx, &error),
-                    }
+                    // Argon2id (64 MiB) or the TPM takes a second: never on the UI thread.
+                    self.unlock_job = Some(std::thread::spawn(move || {
+                        open_vault(&first, &second).and_then(|key| {
+                            if key.matches_active() { Ok(key) } else { Err("Это другой сейф: перезапустите приложение".to_owned()) }
+                        })
+                    }));
+                    self.ui.label(cx, ids!(vault_status)).set_text(cx, "Проверяем пароль…");
                 } else if let Some(text) = password.changed(actions)
                     && !vault::exists(&chat_worker::profile())
                 {
@@ -211,6 +229,33 @@ impl App {
                 false
             }
             _ => false,
+        }
+    }
+}
+
+impl App {
+    fn finish_unlock(&mut self, cx: &mut Cx, result: Result<vault::Key, String>) {
+        // A weak new password stays in the field so it can be extended.
+        if result.is_ok() || vault::exists(&chat_worker::profile()) {
+            self.ui.text_input(cx, ids!(vault_password)).set_text(cx, "");
+            self.ui.text_input(cx, ids!(vault_password_2)).set_text(cx, "");
+        }
+        match result {
+            Ok(key) => {
+                key.activate();
+                self.vault = Some(key);
+                self.ui.label(cx, ids!(vault_status)).set_text(cx, "");
+                self.vault_ready(cx);
+                self.show_pin_state(cx);
+                // First unlock, or the session a lock ended.
+                self.session = true;
+                if self.chat.outgoing.is_none() {
+                    self.start_session(cx);
+                }
+                #[cfg(feature = "telegram")]
+                self.update_island(cx);
+            }
+            Err(error) => self.ui.label(cx, ids!(vault_status)).set_text(cx, &error),
         }
     }
 }
@@ -265,8 +310,10 @@ fn unlock_with_pin(profile: &std::path::Path, pin: &str) -> Result<vault::Key, S
         Err(VaultError::WrongPassword) => {
             let failures = PIN_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
             if failures >= PIN_ATTEMPTS {
-                let _ = vault::disable_pin(profile);
-                Err("PIN отключён после 5 ошибок — войдите мастер-паролем".into())
+                match vault::disable_pin(profile) {
+                    Ok(()) => Err("PIN отключён после 5 ошибок — войдите мастер-паролем".into()),
+                    Err(error) => Err(format!("5 ошибок PIN, но отключить его не удалось ({error}) — войдите мастер-паролем")),
+                }
             } else {
                 Err(format!("Неверный PIN, осталось попыток: {}", PIN_ATTEMPTS - failures))
             }

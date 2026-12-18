@@ -79,9 +79,19 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
     let mut cover: Option<String> = None;
     let mut lyrics_for: Option<(String, String)> = None;
     let mut last_error: Option<String> = None;
+    // Set by a 429 (Retry-After) or a failure: the next poll waits this long instead.
+    let mut backoff: Option<Duration> = None;
     loop {
         let request = if signed_in {
-            match requests.recv_timeout(POLL) {
+            // Nothing playing: the next change is rarely urgent, so poll less often.
+            let wait = if let Some(wait) = backoff.take() {
+                wait
+            } else if last.as_ref().is_some_and(|now| now.playing) {
+                POLL
+            } else {
+                POLL * 5
+            };
+            match requests.recv_timeout(wait) {
                 Ok(request) => Some(request),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -106,7 +116,9 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 send(SpotifyUpdate::SignedIn(signed_in));
             }
             Some(SpotifyRequest::Logout) => {
-                spotify.logout();
+                if let Err(error) = spotify.logout() {
+                    send(SpotifyUpdate::Error(format!("Вход Spotify не удалён из хранилища ОС: {error}")));
+                }
                 signed_in = false;
                 send(SpotifyUpdate::SignedIn(false));
             }
@@ -153,8 +165,10 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 signed_in = false;
                 send(SpotifyUpdate::SignedIn(false));
             }
+            Err(SpotifyError::RateLimited(wait)) => backoff = Some(wait),
             // Said once, not every second while the network is down.
             Err(error) => {
+                backoff = Some(POLL * 10);
                 let text = error.to_string();
                 if last_error.as_ref() != Some(&text) {
                     send(SpotifyUpdate::Error(text.clone()));

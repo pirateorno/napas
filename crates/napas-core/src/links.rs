@@ -55,9 +55,29 @@ pub fn warnings(link: &str) -> Vec<&'static str> {
 }
 
 /// Where a redirect response points, resolved against the URL that answered.
+/// Loopback, private and link-local addresses: a link must not make the client probe the LAN.
+/// shortcut: checks literal hosts only, a public name resolving to a LAN address still passes.
+pub fn local_host(link: &str) -> bool {
+    let Ok(url) = Url::parse(link) else { return true };
+    match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
+        Some(Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()
+                || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback() || ip.is_private() || ip.is_link_local())
+        }
+        Some(Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+            domain == "localhost" || domain.ends_with(".localhost") || domain.ends_with(".local")
+        }
+        None => true,
+    }
+}
+
 pub fn redirect_target(from: &str, location: &str) -> Option<String> {
     let next = Url::parse(from).ok()?.join(location).ok()?;
-    matches!(next.scheme(), "http" | "https").then(|| next.into())
+    // A login in the URL disguises the host; such a hop is not followed.
+    (matches!(next.scheme(), "http" | "https") && next.username().is_empty() && next.password().is_none())
+        .then(|| next.into())
 }
 
 /// `host` of a URL for display, e.g. the final domain of a chain.
@@ -68,6 +88,16 @@ pub fn host(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_hosts_are_refused() {
+        for link in ["http://127.0.0.1/", "http://192.168.1.1/", "http://169.254.169.254/x", "http://[::1]/", "http://localhost:8080/", "http://router.local/"] {
+            assert!(local_host(link), "{link}");
+        }
+        assert!(!local_host("https://example.com/"));
+        assert!(!local_host("http://8.8.8.8/"));
+        assert_eq!(redirect_target("https://a.com/", "https://user:pw@b.com/"), None);
+    }
 
     #[test]
     fn strips_trackers_only() {

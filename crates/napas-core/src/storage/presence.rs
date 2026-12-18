@@ -43,6 +43,24 @@ impl StorageEngine {
         Ok(closed > 0)
     }
 
+    /// Closes sessions left open by a previous run: nobody watched them since, so their end is
+    /// unknown and they are cut at their start rather than shown as "still online".
+    pub fn close_stale_presence(&self) -> Result<usize, StorageError> {
+        Ok(self.messages.execute("UPDATE presence_log SET online_to = online_from WHERE online_to IS NULL", [])?)
+    }
+
+    /// Forgets closed sessions older than `before` (unix seconds), except for watched accounts,
+    /// which keep `watched_before`. Other people's activity is not kept forever.
+    pub fn prune_presence(&self, before: i64, watched_before: i64) -> Result<usize, StorageError> {
+        Ok(self.messages.execute(
+            "DELETE FROM presence_log WHERE online_to IS NOT NULL AND online_to < CASE
+                 WHEN EXISTS (SELECT 1 FROM presence_watch w
+                              WHERE w.service = presence_log.service AND w.user_id = presence_log.user_id)
+                 THEN ?2 ELSE ?1 END",
+            params![before, watched_before],
+        )?)
+    }
+
     /// Sessions of `user` that overlap `[since, until)`, oldest first.
     pub fn presence_log(&self, user: &EntityId, since: i64, until: i64) -> Result<Vec<OnlineSpan>, StorageError> {
         let mut statement = self.messages.prepare_cached(
@@ -109,5 +127,12 @@ mod tests {
         assert_eq!(engine.presence_watched(&user.service).unwrap(), vec![user.clone()]);
         engine.set_presence_watched(&user, false).unwrap();
         assert!(engine.presence_watched(&user.service).unwrap().is_empty());
+
+        // Pruning keeps the open session and, for a watched account, the longer window.
+        assert_eq!(engine.prune_presence(200, 200).unwrap(), 1);
+        engine.set_presence_watched(&user, true).unwrap();
+        assert_eq!(engine.prune_presence(1000, 0).unwrap(), 0);
+        assert_eq!(engine.prune_presence(1000, 1000).unwrap(), 1);
+        assert_eq!(engine.presence_log(&user, 0, 1000).unwrap(), vec![OnlineSpan { from: 400, to: None }]);
     }
 }

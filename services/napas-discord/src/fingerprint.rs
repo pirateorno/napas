@@ -208,7 +208,12 @@ fn read_os() -> Os {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let full = run_short_tool(
-        std::process::Command::new("cmd")
+        // Full path: never a `cmd.exe` dropped next to the program.
+        std::process::Command::new(
+            std::env::var_os("SystemRoot")
+                .map(|root| std::path::PathBuf::from(root).join("System32").join("cmd.exe"))
+                .unwrap_or_else(|| r"C:\Windows\System32\cmd.exe".into()),
+        )
             .args(["/d", "/c", "ver"])
             .creation_flags(CREATE_NO_WINDOW),
     )

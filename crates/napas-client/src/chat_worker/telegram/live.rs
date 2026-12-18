@@ -10,6 +10,15 @@ impl Live {
             &profile.join("accounts").join(&account.id.remote),
             64 * 1024 * 1024,
         )?;
+        let now = napas_discord::local::unix_millis() / 1000;
+        const DAY: i64 = 24 * 60 * 60;
+        // Sessions left open by the last run ended when Napas stopped watching them.
+        if let Err(error) = store.close_stale_presence() {
+            eprintln!("presence log: {error}");
+        }
+        if let Err(error) = store.prune_presence(now - 30 * DAY, now - 90 * DAY) {
+            eprintln!("presence log: {error}");
+        }
         let mut snapshot = store.read_client_state(&account.id.service)?;
         let saved = client.saved_messages().await;
         if let Some(channel) = snapshot
@@ -138,11 +147,7 @@ impl Live {
                 snapshot.users.push(user.clone());
             }
         }
-        for message in &snapshot.recent_messages {
-            if self.store.chat_message(&message.id)?.is_none() {
-                self.store.upsert_message(message)?;
-            }
-        }
+        self.store.insert_missing_messages(&snapshot.recent_messages)?;
         self.snapshot = snapshot;
         self.relist_topics()?;
         self.list_comments(false);
@@ -226,19 +231,17 @@ impl Live {
                 .await;
                 return;
             }
-            Request::SaveDraft(channel, body) => {
-                let saved = match self.store_local_draft(channel, body) {
-                    Ok(draft) => self.push_draft(draft).await,
-                    Err(error) => Err(error),
-                };
-                match saved {
+            Request::SaveDraft(channel, body) => match self.store_local_draft(channel.clone(), body.clone()) {
+                // Disk failed: nothing is kept, the UI must not think it is.
+                Err(error) => Response::DraftUnsaved(channel, body, format!("Черновик не сохранён: {error}")),
+                Ok(draft) => match self.push_draft(draft).await {
                     // A list sent before this save must not erase it in the UI.
                     Ok(()) => self.drafts_response(),
                     Err(error) => Response::Status(format!(
                         "Черновик сохранён только на этом устройстве: {error}"
                     )),
-                }
-            }
+                },
+            },
             Request::OpenComments(channel, post) => self.open_comments(channel, post, output).await,
             request @ (Request::ForumTopics(_) | Request::CreateTopic(..)) => {
                 match self.forum_request(request, output).await {
@@ -992,7 +995,16 @@ impl Live {
     pub(super) fn record_presence(&self, user: &EntityId, presence: UserPresence) {
         let now = napas_discord::local::unix_millis() / 1000;
         let result = match presence {
-            UserPresence::OnlineUntil(_) => self.store.presence_online(user, now),
+            UserPresence::OnlineUntil(_) => {
+                // The previous "online" expired unrefreshed: that session ended at its expiry.
+                if let Some(UserPresence::OnlineUntil(until)) = self.presence.get(user)
+                    && i64::from(*until) < now
+                    && let Err(error) = self.store.presence_offline(user, i64::from(*until))
+                {
+                    eprintln!("presence log: {error}");
+                }
+                self.store.presence_online(user, now)
+            }
             UserPresence::OfflineSince(at) => self.store.presence_offline(user, i64::from(at).min(now)).map(drop),
             // Hidden last seen: only "went offline" is known, and only now.
             _ if self.presence.get(user).is_some_and(|old| matches!(old, UserPresence::OnlineUntil(_))) => {
@@ -1243,7 +1255,14 @@ pub(super) fn upsert_user(snapshot: &mut StateSnapshot, user: &UnifiedUser) -> b
         }
         *existing = user.clone();
     } else {
+        // Oldest first out: big groups would otherwise grow the snapshot toward its 16 MiB cap.
+        // The account itself is entry 0 and stays.
+        if snapshot.users.len() >= MAX_USERS {
+            snapshot.users.remove(1.min(snapshot.users.len() - 1));
+        }
         snapshot.users.push(user.clone());
     }
     true
 }
+
+const MAX_USERS: usize = 5000;

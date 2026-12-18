@@ -53,6 +53,7 @@ pub struct DiscordMessage {
     pub id: String,
     pub channel_id: String,
     pub author: DiscordUser,
+    #[serde(default)]
     pub content: String,
     pub timestamp: Option<String>,
     pub timestamp_ms: Option<i64>,

@@ -126,6 +126,9 @@ impl App {
                 #[cfg(feature = "telegram")]
                 {
                     self.chat.pinned = None;
+                    // Possibly another account: its phone and username must not show here.
+                    self.chat.own_profile = None;
+                    self.chat.inline = Default::default();
                     self.chat.attachment_drafts.clear();
                     self.chat.links = Default::default();
                     self.chat.stored_drafts.clear();
@@ -322,10 +325,15 @@ impl App {
             }
             #[cfg(feature = "telegram")]
             Response::Profile(channel, card) => self.profile_response(cx, channel, card),
+            #[cfg(feature = "telegram")]
             Response::Presence(user, watched, spans) => self.presence_response(cx, user, watched, spans),
+            #[cfg(feature = "telegram")]
             Response::OwnProfile(result) => self.own_profile_response(cx, result),
+            #[cfg(feature = "telegram")]
             Response::InlineResults(revision, results) => self.inline_results(cx, revision, results),
+            #[cfg(feature = "telegram")]
             Response::InlineSent(channel, result) => self.inline_sent(cx, channel, result),
+            #[cfg(feature = "telegram")]
             Response::ProfilePhotos(channel, images) => {
                 self.profile_photos_response(cx, channel, images)
             }
@@ -715,6 +723,14 @@ impl App {
             }
             #[cfg(feature = "telegram")]
             Response::Drafts(drafts) => self.apply_drafts(cx, drafts),
+            #[cfg(feature = "telegram")]
+            Response::DraftUnsaved(channel, body, reason) => {
+                // Forget the "stored" mark so the same text is sent again on the next change.
+                if self.chat.stored_drafts.get(&channel) == Some(&body) {
+                    self.chat.stored_drafts.remove(&channel);
+                }
+                self.status(cx, &reason);
+            }
             #[cfg(feature = "telegram")]
             Response::Link(url, result) => {
                 self.link_resolved(cx, url, result.map_err(|error| error.to_string()));

@@ -57,6 +57,13 @@ pub(crate) fn should_lock(idle_ms: u32) -> bool {
     locked || idle || debugged
 }
 
+static PANIC_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether Ctrl+Alt+Shift+L really works (another app may hold the combination).
+pub(crate) fn panic_key_ready() -> bool {
+    PANIC_READY.load(Ordering::Relaxed)
+}
+
 /// Hardens the process and registers the panic hotkey on the UI thread; lives for `run()`.
 pub(crate) struct Guard(HHOOK, bool);
 
@@ -67,6 +74,7 @@ impl Guard {
             // WM_HOTKEY goes to this thread's queue (no window); the hook sees it before Makepad.
             let hook = SetWindowsHookExW(WH_GETMESSAGE, Some(on_message), null_mut(), GetCurrentThreadId());
             let key = RegisterHotKey(null_mut(), PANIC_HOTKEY, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'L')) != 0;
+            PANIC_READY.store(key && !hook.is_null(), Ordering::Relaxed);
             Self(hook, key)
         }
     }

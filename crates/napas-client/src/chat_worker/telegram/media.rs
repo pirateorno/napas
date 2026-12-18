@@ -2,8 +2,16 @@
 
 use super::*;
 
+/// Uploads, downloads, votes and video jobs running at once.
+const MAX_ACTIVE_MEDIA: usize = 16;
+
 impl Actor {
     pub(super) fn start_media(&mut self, request: Request) {
+        // Each task may hold a whole file in RAM for up to 15 minutes: cap how many run.
+        if self.media.len() >= MAX_ACTIVE_MEDIA {
+            reply_unavailable(request, self.live.as_mut(), &self.output, "Идёт слишком много загрузок. Дождитесь окончания");
+            return;
+        }
         let Some(live) = self.live.as_mut().filter(|live| live.events.is_some()) else {
             reply_disconnected(request, None, &self.output);
             return;

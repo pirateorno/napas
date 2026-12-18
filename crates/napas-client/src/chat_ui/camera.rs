@@ -318,6 +318,9 @@ impl App {
             self.status(cx, "Слишком короткий кружок");
             return;
         }
+        if self.legend_asleep(cx, &channel) {
+            return;
+        }
         let Some(row) = self.outgoing_row(channel, "[Кружок]") else {
             return;
         };

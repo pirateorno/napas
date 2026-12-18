@@ -70,7 +70,8 @@ impl App {
         let Some(wake) = passport.asleep_until(now, local) else {
             return false;
         };
-        if self.chat.sleep_confirmed.as_ref() == Some(channel) {
+        // The second press confirms this chat for this night only.
+        if self.chat.sleep_confirmed.as_ref() == Some(channel) && self.chat.sleep_wake == Some(wake) {
             return false;
         }
         self.chat.sleep_confirmed = Some(channel.clone());

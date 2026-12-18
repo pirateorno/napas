@@ -164,8 +164,12 @@ def collect(root: Path, docs: bool, tests: bool, output: Path, only: list) -> li
         for name in sorted(names):
             path = Path(here, name)
             rel = path.relative_to(root)
-            inside = not only or any(rel.as_posix().startswith(prefix) for prefix in only)
-            if inside and path.resolve() != output and wanted(rel, docs):
+            # Whole path parts: `--only .../storage` must not also take the sibling `storage.rs`.
+            posix = rel.as_posix()
+            inside = not only or any(posix == prefix or posix.startswith(prefix + '/') for prefix in only)
+            # Earlier exports (any name) never end up inside a new one.
+            exported = name.startswith('napas_merged') or name.endswith('_merged.txt')
+            if inside and not exported and path.resolve() != output and wanted(rel, docs):
                 files.append(rel)
     return files
 

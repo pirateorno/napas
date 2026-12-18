@@ -36,9 +36,9 @@ napas-telegram = { path = "../../services/napas-telegram", optional = true }
 tokio.workspace = true
 zeroize = "1"
 zxcvbn = "3.1.2"
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.7", optional = true }

@@ -1156,6 +1156,12 @@ impl App {
     /// Starts workers once the vault is open.
     pub(super) fn start_session(&mut self, cx: &mut Cx) {
         let profile = self.persona_directory();
+        if self.personas_broken {
+            // Fail closed: the Persona's proxy is unknown, so nothing may go online directly.
+            self.status(cx, "Список персон повреждён: сеть не запущена. Восстановите personas.json");
+            self.show_personas(cx);
+            return;
+        }
         let passport = self.persona_passport();
         let enabled = chat_worker::modules(&profile);
         self.chat.disabled = enabled.map(|value| !value);

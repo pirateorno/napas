@@ -24,10 +24,14 @@ pub struct GatewaySocket {
 impl GatewaySocket {
     /// Opens the configured Gateway transport.
     pub async fn open(client: &DiscordClient) -> Result<Self, DiscordError> {
+        Self::open_at(client, &client.config.gateway_url).await
+    }
+
+    async fn open_at(client: &DiscordClient, url: &url::Url) -> Result<Self, DiscordError> {
         let socket = tokio::time::timeout(CONNECT_TIMEOUT, async {
             let mut request = client
                 .transport
-                .websocket(client.config.gateway_url.as_str())
+                .websocket(url.as_str())
                 .max_message_size(MAX_GATEWAY_BYTES)
                 .max_frame_size(MAX_GATEWAY_BYTES);
             if client.config.gateway_url.scheme() == "wss" {
@@ -108,6 +112,12 @@ pub struct Hello {
     pub heartbeat_interval: u64,
 }
 
+/// One message the client cannot parse (a new system type, an unknown field shape) is skipped,
+/// keeping its sequence for Resume; it must not stop the whole live connection.
+fn skip_bad(sequence: u64, event: Result<GatewayEvent, sonic_rs::Error>) -> GatewayEvent {
+    event.unwrap_or(GatewayEvent::Other { opcode: 0, sequence: Some(sequence) })
+}
+
 pub fn decode_gateway(payload: &[u8]) -> Result<GatewayEvent, DiscordError> {
     if payload.len() > MAX_GATEWAY_BYTES {
         return Err(DiscordError::BodyLimit);
@@ -136,18 +146,18 @@ pub fn decode_gateway(payload: &[u8]) -> Result<GatewayEvent, DiscordError> {
         (0, Some("RESUMED")) => Ok(GatewayEvent::Resumed {
             sequence: envelope.s.ok_or(DiscordError::UnexpectedPayload)?,
         }),
-        (0, Some("MESSAGE_CREATE")) => Ok(GatewayEvent::Message {
-            sequence: envelope.s.ok_or(DiscordError::UnexpectedPayload)?,
-            data: sonic_rs::from_str(envelope.d.as_raw_str())?,
-        }),
-        (0, Some("MESSAGE_UPDATE")) => Ok(GatewayEvent::MessageUpdate {
-            sequence: envelope.s.ok_or(DiscordError::UnexpectedPayload)?,
-            data: sonic_rs::from_str(envelope.d.as_raw_str())?,
-        }),
-        (0, Some("MESSAGE_DELETE")) => Ok(GatewayEvent::MessageDelete {
-            sequence: envelope.s.ok_or(DiscordError::UnexpectedPayload)?,
-            data: sonic_rs::from_str(envelope.d.as_raw_str())?,
-        }),
+        (0, Some("MESSAGE_CREATE")) => {
+            let sequence = envelope.s.ok_or(DiscordError::UnexpectedPayload)?;
+            Ok(skip_bad(sequence, sonic_rs::from_str(envelope.d.as_raw_str()).map(|data| GatewayEvent::Message { sequence, data })))
+        }
+        (0, Some("MESSAGE_UPDATE")) => {
+            let sequence = envelope.s.ok_or(DiscordError::UnexpectedPayload)?;
+            Ok(skip_bad(sequence, sonic_rs::from_str(envelope.d.as_raw_str()).map(|data| GatewayEvent::MessageUpdate { sequence, data })))
+        }
+        (0, Some("MESSAGE_DELETE")) => {
+            let sequence = envelope.s.ok_or(DiscordError::UnexpectedPayload)?;
+            Ok(skip_bad(sequence, sonic_rs::from_str(envelope.d.as_raw_str()).map(|data| GatewayEvent::MessageDelete { sequence, data })))
+        }
         (9, _) => Ok(GatewayEvent::InvalidSession {
             resumable: sonic_rs::from_str(envelope.d.as_raw_str())?,
         }),
@@ -286,6 +296,8 @@ impl ZlibStream {
 #[derive(Default)]
 pub struct GatewaySession {
     session_id: Option<String>,
+    /// Where READY said to resume; checked against `wss://*.discord.gg` before use.
+    resume_url: Option<String>,
     sequence: Option<u64>,
     awaiting_ack: bool,
 }
@@ -321,6 +333,7 @@ impl GatewaySession {
             GatewayEvent::Ready { sequence, data } => {
                 self.session_id = Some(data.session_id.clone());
                 self.sequence = Some(*sequence);
+                self.resume_url = Some(data.resume_gateway_url.clone());
             }
             GatewayEvent::Message { sequence, .. }
             | GatewayEvent::MessageUpdate { sequence, .. }
@@ -426,7 +439,23 @@ impl DiscordClient {
         session: &mut GatewaySession,
         output: &mpsc::Sender<GatewayEvent>,
     ) -> Result<(), DiscordError> {
-        let mut gateway = GatewaySocket::open(self).await?;
+        // A Resume goes to READY's resume URL, with the configured query (version, encoding).
+        let resume = session
+            .resume_url
+            .as_deref()
+            .filter(|_| session.session_id.is_some() && self.config.gateway_url.scheme() == "wss")
+            .and_then(|url| url::Url::parse(url).ok())
+            .filter(|url| {
+                url.scheme() == "wss"
+                    && url.host_str().and_then(|host| host.strip_suffix(".discord.gg")).is_some_and(|sub| !sub.is_empty())
+            });
+        let mut gateway = match resume {
+            Some(mut url) => {
+                url.set_query(self.config.gateway_url.query());
+                GatewaySocket::open_at(self, &url).await?
+            }
+            None => GatewaySocket::open(self).await?,
+        };
         let hello = time::timeout(CONNECT_TIMEOUT, gateway.receive())
             .await
             .map_err(|_| DiscordError::GatewayTimeout)??;
@@ -536,6 +565,10 @@ mod tests {
             }
         ));
         assert!(decode_gateway(br#"{"op":0,"t":"READY","d":{}}"#).is_err());
+        assert!(matches!(
+            decode_gateway(br#"{"op":0,"s":9,"t":"MESSAGE_CREATE","d":{"id":"1"}}"#).unwrap(),
+            GatewayEvent::Other { opcode: 0, sequence: Some(9) }
+        ));
     }
 
     #[test]

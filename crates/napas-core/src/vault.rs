@@ -44,18 +44,49 @@ impl Key {
     /// One vault per process, so the at-rest key is process-wide like the files it guards.
     pub fn activate(&self) {
         *DATA_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"napas/files"));
-        *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"napas/sqlite"));        #[cfg(windows)]
+        *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"napas/sqlite"));
+        *FINGERPRINT.write().unwrap_or_else(|poison| poison.into_inner()) = Some(*subkey(&self.0, b"napas/fingerprint"));
+        #[cfg(windows)]
         for slot in [&DATA_KEY, &DATABASE_KEY] {
             // Keeps the keys' page in RAM: never written to pagefile.sys (hiberfil.sys can still hold it).
             let address = (slot as *const RwLock<_>).cast::<std::ffi::c_void>();
             unsafe { windows_sys::Win32::System::Memory::VirtualLock(address, size_of_val(slot)) };
         }
     }
+
+    /// Whether this is the vault this process opened first (true before any unlock). Re-unlocking
+    /// must not accept a vault swapped in while locked; only a one-way fingerprint survives a lock.
+    pub fn matches_active(&self) -> bool {
+        FINGERPRINT
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_none_or(|active| active == *subkey(&self.0, b"napas/fingerprint"))
+    }
+}
+
+/// Lock: the file and SQLite keys leave RAM (zeroized on drop). Until the next `activate`,
+/// nothing can be read or written, and nothing falls back to plaintext.
+pub fn deactivate() {
+    *DATA_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = None;
+    *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = None;
+}
+
+/// Not secret: identifies the vault opened first, so another one is refused after a lock.
+static FINGERPRINT: RwLock<Option<[u8; 32]>> = RwLock::new(None);
+
+/// The vault was opened in this process and is locked now.
+pub(crate) fn locked() -> bool {
+    was_opened() && DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).is_none()
+}
+
+/// A vault was opened in this process: from now on a missing key means "locked", never "no vault".
+fn was_opened() -> bool {
+    FINGERPRINT.read().unwrap_or_else(|poison| poison.into_inner()).is_some()
 }
 
 static DATA_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
 static DATABASE_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
-/// Prefix of files sealed with the data key; anything else is a legacy plaintext file.
+/// Prefix of files sealed with the data key.
 const SEALED: &[u8; 10] = b"NAPAS-ENC1";
 
 fn subkey(key: &[u8; 32], purpose: &[u8]) -> Zeroizing<[u8; 32]> {
@@ -74,16 +105,23 @@ pub(crate) fn database_key() -> Option<Zeroizing<[u8; 32]>> {
 pub fn seal(plain: &[u8]) -> io::Result<Vec<u8>> {
     match DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
         Some(key) => seal_with(key, plain),
+        None if was_opened() => Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")),
         None => Ok(plain.to_vec()),
     }
 }
 
-/// Decrypts what [`seal`] wrote; legacy plaintext files pass through so old profiles still open.
+/// Decrypts what [`seal`] wrote. With the vault open a plaintext file is refused: it can only
+/// have been planted.
 pub fn unseal(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    let key = DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner());
     if !bytes.starts_with(SEALED) {
-        return Ok(bytes);
+        return if key.is_none() && !was_opened() {
+            Ok(bytes)
+        } else {
+            Err(io::Error::new(io::ErrorKind::InvalidData, "незашифрованный файл в защищённом профиле"))
+        };
     }
-    match DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
+    match key.as_ref() {
         Some(key) => open_with(key, &bytes),
         None => Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")),
     }
@@ -125,17 +163,18 @@ pub fn create(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
     std::fs::create_dir_all(profile)?;
     let mut dek = Zeroizing::new([0; 32]);
     getrandom::fill(&mut dek[..]).map_err(io::Error::other)?;
-    wrap(profile, password, &dek)?;
+    // No-clobber: two first launches racing through Argon2 must not overwrite each other's DEK.
+    wrap(profile, password, &dek, false)?;
     Ok(Key(dek))
 }
 
 /// Re-wraps the same DEK under a new password: only `vault.bin` changes, no data is re-encrypted.
 pub fn change_password(profile: &Path, old: &[u8], new: &[u8]) -> Result<(), VaultError> {
     let key = unlock(profile, old)?;
-    wrap(profile, new, &key.0)
+    wrap(profile, new, &key.0, true)
 }
 
-fn wrap(profile: &Path, password: &[u8], dek: &[u8; 32]) -> Result<(), VaultError> {
+fn wrap(profile: &Path, password: &[u8], dek: &[u8; 32], replace: bool) -> Result<(), VaultError> {
     let mut salt = [0; SALT];
     let mut nonce = [0; NONCE];
     for buffer in [&mut salt[..], &mut nonce] {
@@ -149,7 +188,12 @@ fn wrap(profile: &Path, password: &[u8], dek: &[u8; 32]) -> Result<(), VaultErro
     let wrapped = XChaCha20Poly1305::new(kek.as_ref().into())
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: &dek[..], aad: &header })
         .map_err(|_| VaultError::Corrupt)?;
-    crate::storage::persist(&profile.join(FILE), &[&header, &nonce, &wrapped])?;
+    let chunks: &[&[u8]] = &[&header, &nonce, &wrapped];
+    if replace {
+        crate::storage::persist(&profile.join(FILE), chunks)?;
+    } else {
+        crate::storage::persist_new(&profile.join(FILE), chunks)?;
+    }
     Ok(())
 }
 

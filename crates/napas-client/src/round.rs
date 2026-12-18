@@ -274,12 +274,20 @@ impl RoundEncoder {
 }
 
 fn encode(inbox: Receiver<Message>) {
-    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "napas-round-{}-{}.mp4",
-        std::process::id(),
-        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    // Random name, created exclusively: no other process can pre-create or guess it.
+    // Removed when `path` drops, so every exit path below cleans it up.
+    let path = match tempfile::Builder::new().prefix("napas-round-").suffix(".mp4").tempfile() {
+        Ok(file) => file.into_temp_path(),
+        Err(error) => {
+            while let Ok(message) = inbox.recv() {
+                if let Message::Finish(_, _, reply) = message {
+                    let _ = reply.send(Err(format!("временный файл: {error}")));
+                    return;
+                }
+            }
+            return;
+        }
+    };
     let options = |matrix| VideoFileEncoderOptions {
         codec: VideoFileCodec::H264,
         width: SIDE as u32,
@@ -325,7 +333,7 @@ fn encode(inbox: Receiver<Message>) {
             Message::Finish(audio, rate, reply) => {
                 let encoder = encoder.unwrap_or_else(|| Err("Камера не прислала кадров".into()));
                 let result = finish(encoder, failure, frames, last_pts, &audio, rate, &path);
-                let _ = std::fs::remove_file(&path);
+                drop(path);
                 let _ = reply.send(result);
                 return;
             }
@@ -333,7 +341,7 @@ fn encode(inbox: Receiver<Message>) {
     }
     // Cancelled: the sender was dropped.
     drop(encoder);
-    let _ = std::fs::remove_file(&path);
+    drop(path);
 }
 
 fn finish(

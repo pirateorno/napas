@@ -34,7 +34,14 @@ pub struct SessionKeyring {
 }
 
 impl SessionKeyring {
+    /// The loopback test bench's entry.
     pub fn new(profile: &str) -> Result<Self, SessionConfigError> {
+        Self::for_mode(profile, false)
+    }
+
+    /// Remote Discord and the loopback bench never share a stored Authorization: a secret
+    /// saved for one is never sent to the other when `.env` switches mode.
+    pub fn for_mode(profile: &str, remote: bool) -> Result<Self, SessionConfigError> {
         if profile.is_empty()
             || profile.len() > 100
             || !profile
@@ -45,9 +52,9 @@ impl SessionKeyring {
         }
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
         {
-            const SERVICE: &str = "napas-discord-loopback";
+            let service = if remote { "napas-discord-remote" } else { "napas-discord-loopback" };
             #[cfg(any(windows, target_os = "macos"))]
-            let entry = keyring::Entry::new(SERVICE, profile).map_err(keyring_error)?;
+            let entry = keyring::Entry::new(service, profile).map_err(keyring_error)?;
             // keyring 3 used keyring-rs:{user}@{service}, not the new keyring: prefix.
             #[cfg(target_os = "linux")]
             let store = linux_keyutils_keyring_store::Store::new_with_configuration(
@@ -57,7 +64,7 @@ impl SessionKeyring {
             let store = apple_native_keyring_store::protected::Store::new();
             #[cfg(any(target_os = "linux", target_os = "ios"))]
             let entry = store
-                .and_then(|store| store.build(SERVICE, profile, None))
+                .and_then(|store| store.build(service, profile, None))
                 .map_err(keyring_error)?;
             Ok(Self { entry })
         }
@@ -223,7 +230,8 @@ impl TransportConfig {
     ) -> Result<ConfiguredTransport, SessionConfigError> {
         let (mut config, profile) = Self::read_env(path)?;
         if let Some(profile) = profile {
-            config.config.authorization = Some(SessionKeyring::new(&profile)?.load()?);
+            config.config.authorization =
+                Some(SessionKeyring::for_mode(&profile, config.allow_discord_remote)?.load()?);
         }
         Ok(config)
     }
@@ -234,7 +242,7 @@ impl TransportConfig {
         path: impl AsRef<Path>,
     ) -> Result<(ConfiguredTransport, SessionKeyring), SessionConfigError> {
         let (config, profile) = Self::read_env(path)?;
-        let keyring = SessionKeyring::new(profile.as_deref().unwrap_or(DEFAULT_PROFILE))?;
+        let keyring = SessionKeyring::for_mode(profile.as_deref().unwrap_or(DEFAULT_PROFILE), config.allow_discord_remote)?;
         Ok((config, keyring))
     }
 

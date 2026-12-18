@@ -164,9 +164,21 @@ impl Live {
             | Request::UnpinAll(..)
             | Request::ClearMentions(..)
             | Request::MarkRead(..)
+            | Request::ClearHistory(..)
             | Request::Presence(..)
             | Request::MuteChat(..)
-            | Request::ArchiveChat(..) => unreachable!(),
+            | Request::ArchiveChat(..)
+            | Request::ForumTopics(..)
+            | Request::CreateTopic(..)
+            | Request::OpenComments(..)
+            | Request::Profile(..)
+            | Request::OwnProfile(..)
+            | Request::Vote(..)
+            | Request::BotButton(..)
+            | Request::InlineQuery(..)
+            | Request::SendInline(..)
+            | Request::SearchGlobal(..)
+            | Request::Moderate(..) => unreachable!(),
         };
         output.send(response).map_err(|_| ())
     }
@@ -198,7 +210,11 @@ impl Live {
         ))?;
         let mut saved = message.to_chat();
         saved.reply_preview.clone_from(&row.reply_preview);
-        self.cache.cache_remote([saved.clone()])?;
+        // Already delivered: a local cache failure must not look like a failed send (a retry
+        // would post it twice). The next history load caches it.
+        if let Err(error) = self.cache.cache_remote([saved.clone()]) {
+            eprintln!("Discord cache: {error}");
+        }
         Ok(saved)
     }
 
@@ -216,8 +232,12 @@ impl Live {
                 validate_body(body)?,
             ))?
             .to_chat();
-        self.cache.cache_remote([row])?;
-        self.cache.remote_message(id)?.ok_or(LocalError::Missing)
+        // Edited on the server already: show the server's row even if caching it failed.
+        if let Err(error) = self.cache.cache_remote([row.clone()]) {
+            eprintln!("Discord cache: {error}");
+            return Ok(row);
+        }
+        Ok(self.cache.remote_message(id)?.unwrap_or(row))
     }
 
     fn delete(&mut self, id: &EntityId, channel: &EntityId) -> Result<(), LocalError> {
@@ -286,7 +306,7 @@ impl Live {
             GatewayEvent::MessageDelete { data, .. } => {
                 let id = entity(data.id);
                 let channel = entity(data.channel_id);
-                let result = self.cache.remove_remote(&id).map(|()| None);
+                let result = self.cache.mark_remote_deleted(&id).and_then(|()| self.cache.remote_message(&id));
                 Some(Response::Saved(id, channel, result.map_err(Into::into)))
             }
             _ => None,

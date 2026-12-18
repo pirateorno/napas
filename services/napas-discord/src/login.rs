@@ -526,7 +526,8 @@ pub fn classify(error: DiscordError) -> AuthError {
     match error {
         DiscordError::AuthenticationFailed => AuthError::Unauthorized,
         DiscordError::Http(status) => match status.as_u16() {
-            401 | 403 => AuthError::Unauthorized,
+            // 403 is also a WAF/region block: only 401 means the token is revoked.
+            401 => AuthError::Unauthorized,
             429 => AuthError::RateLimited(Duration::from_secs(5)),
             500..=599 => AuthError::Unavailable,
             _ => AuthError::UnexpectedReply,

@@ -58,7 +58,12 @@ pub struct StorageEngine {
 impl StorageEngine {
     pub fn open(profile: &Path, media_budget_bytes: u64) -> Result<Self, StorageError> {
         fs::create_dir_all(profile)?;
-        let mut messages = connect(&profile.join("messages.sqlite3"), crate::vault::database_key().as_deref())?;
+        let key = crate::vault::database_key();
+        // Locked after an unlock: opening without the key would create a plaintext database.
+        if key.is_none() && crate::vault::locked() {
+            return Err(StorageError::Io(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")));
+        }
+        let mut messages = connect(&profile.join("messages.sqlite3"), key.as_deref())?;
         messages.busy_timeout(Duration::from_secs(3))?;
         // Sorts and temp tables stay in RAM so no plaintext spills into %TEMP%.
         messages.execute_batch("PRAGMA journal_mode=WAL; PRAGMA temp_store=MEMORY;")?;
@@ -179,6 +184,32 @@ impl StorageEngine {
         Ok(())
     }
 
+    /// Stores the messages that are not cached yet, in one transaction; known rows (with their
+    /// edits, reactions and deleted marks) are left exactly as they are.
+    pub fn insert_missing_messages(&mut self, messages: &[UnifiedMessage]) -> Result<(), StorageError> {
+        let transaction = self.messages.transaction()?;
+        {
+            let mut insert = transaction.prepare_cached(
+                "INSERT INTO messages(service, id, channel_service, channel_id, sent_at_ms, body, record)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(service, id) DO NOTHING",
+            )?;
+            for message in messages {
+                let record = rkyv::to_bytes::<rancor::Error>(message)?;
+                insert.execute(params![
+                    message.id.service.0,
+                    message.id.remote,
+                    message.channel.service.0,
+                    message.channel.remote,
+                    message.sent_at_unix_ms,
+                    message.body,
+                    record.as_slice(),
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn remove_message(&self, message: &EntityId) -> Result<(), StorageError> {
         self.messages.execute(
             "DELETE FROM messages WHERE service = ?1 AND id = ?2",
@@ -265,12 +296,18 @@ impl StorageEngine {
     }
 
     /// Drops downloaded history and releases SQLite pages. Only use for remote account caches.
+    /// Deleted and edited messages stay: the server can no longer give them back.
     pub fn clear_remote_cache(&mut self) -> Result<(), StorageError> {
         let transaction = self
             .messages
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(
-            "DELETE FROM messages; DELETE FROM message_edits;
+            "DELETE FROM messages WHERE deleted_at_ms IS NULL AND NOT EXISTS (
+                 SELECT 1 FROM message_edits e
+                 WHERE e.service = messages.service AND e.message_id = messages.id);
+             DELETE FROM message_edits WHERE NOT EXISTS (
+                 SELECT 1 FROM messages m
+                 WHERE m.service = message_edits.service AND m.id = message_edits.message_id);
              DELETE FROM client_views; DELETE FROM channel_read_states;",
         )?;
         transaction.commit()?;
@@ -290,47 +327,40 @@ impl StorageEngine {
 }
 
 /// Opens a database, encrypted with SQLite3 Multiple Ciphers (ChaCha20-Poly1305 pages, WAL
-/// included) when the vault is open. A legacy plaintext database is encrypted in place once.
+/// included) when the vault is open. A database this key cannot read (another vault's, or a
+/// planted plaintext one) is refused and never overwritten.
 fn connect(path: &Path, key: Option<&[u8; 32]>) -> Result<Connection, StorageError> {
+    let connection = Connection::open(path)?;
     let Some(key) = key else {
-        return Ok(Connection::open(path)?);
-    };
-    let keyed = |pragma: &str| -> Result<Connection, StorageError> {
-        let connection = Connection::open(path)?;
-        apply_key(&connection, pragma, key)?;
-        Ok(connection)
-    };
-    let readable = |connection: &Connection| {
-        connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())).is_ok()
-    };
-    let connection = keyed("hexkey")?;
-    if readable(&connection) {
         return Ok(connection);
-    }
-    drop(connection);
-    let plain = Connection::open(path)?;
-    if !readable(&plain) {
-        // Neither this key nor plaintext: another vault's database, never overwrite it.
+    };
+    apply_key(&connection, key)?;
+    if connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())).is_err() {
         return Err(StorageError::ForeignKey);
     }
-    // sqlite3mc cannot rekey in WAL mode; the checkpoint also folds the plaintext WAL in.
-    plain.execute_batch("PRAGMA journal_mode=DELETE;")?;
-    apply_key(&plain, "hexrekey", key)?;
-    drop(plain);
-    let connection = keyed("hexkey")?;
-    connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
     Ok(connection)
 }
 
-fn apply_key(connection: &Connection, pragma: &str, key: &[u8; 32]) -> rusqlite::Result<()> {
+fn apply_key(connection: &Connection, key: &[u8; 32]) -> rusqlite::Result<()> {
     use std::fmt::Write as _;
-    let mut statement = zeroize::Zeroizing::new(format!("PRAGMA {pragma}='"));
+    // Sized up front so the buffer never reallocates and leaves key copies on the heap.
+    let mut statement = zeroize::Zeroizing::new(String::with_capacity(96));
+    statement.push_str("PRAGMA hexkey='");
     key.iter().for_each(|byte| write!(statement, "{byte:02x}").unwrap());
     statement.push_str("';");
     connection.execute_batch(&statement)
 }
 
 pub(crate) fn persist(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
+    write_atomic(destination, chunks, true)
+}
+
+/// Like `persist`, but fails with `AlreadyExists` instead of replacing a file.
+pub(crate) fn persist_new(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
+    write_atomic(destination, chunks, false)
+}
+
+fn write_atomic(destination: &Path, chunks: &[&[u8]], replace: bool) -> io::Result<()> {
     let directory = destination
         .parent()
         .expect("storage paths have a directory");
@@ -339,9 +369,11 @@ pub(crate) fn persist(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
         temporary.write_all(chunk)?;
     }
     temporary.as_file().sync_all()?;
-    temporary
-        .persist(destination)
-        .map_err(|error| error.error)?;
+    if replace {
+        temporary.persist(destination).map_err(|error| error.error)?;
+    } else {
+        temporary.persist_noclobber(destination).map_err(|error| error.error)?;
+    }
     Ok(())
 }
 
@@ -349,24 +381,20 @@ pub(crate) fn persist(destination: &Path, chunks: &[&[u8]]) -> io::Result<()> {
 mod tests {
 
     #[test]
-    fn encrypts_legacy_plaintext_databases_in_place() {
+    fn refuses_databases_the_key_cannot_read() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("messages.sqlite3");
         {
             let plain = connect(&path, None).unwrap();
-            plain.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(v); INSERT INTO t VALUES('тайна');").unwrap();
+            plain.execute_batch("CREATE TABLE t(v); INSERT INTO t VALUES('тайна');").unwrap();
         }
-        let key = [3; 32];
-        let encrypted = connect(&path, Some(&key)).unwrap();
-        let value: String = encrypted.query_row("SELECT v FROM t", [], |row| row.get(0)).unwrap();
-        assert_eq!(value, "тайна");
-        drop(encrypted);
-        let raw = fs::read(&path).unwrap();
-        assert!(!raw.starts_with(b"SQLite format 3"));
-        assert!(!raw.windows("тайна".len()).any(|w| w == "тайна".as_bytes()));
-        assert!(connect(&path, Some(&[4; 32])).is_err());
-        let plain = connect(&path, None).unwrap();
-        assert!(plain.query_row("SELECT count(*) FROM t", [], |_| Ok(())).is_err());
+        // A plaintext database in an encrypted profile is planted: refused, left untouched.
+        assert!(matches!(connect(&path, Some(&[3; 32])), Err(StorageError::ForeignKey)));
+        assert!(fs::read(&path).unwrap().starts_with(b"SQLite format 3"));
+        let other = directory.path().join("other.sqlite3");
+        connect(&other, Some(&[3; 32])).unwrap().execute_batch("CREATE TABLE t(v);").unwrap();
+        assert!(matches!(connect(&other, Some(&[4; 32])), Err(StorageError::ForeignKey)));
+        assert!(connect(&other, Some(&[3; 32])).is_ok());
     }
 
     use super::*;
@@ -530,14 +558,20 @@ mod tests {
             [],
         ).unwrap();
         engine.write_snapshot(&StateSnapshot::default()).unwrap();
+        let mut plain = ChatMessage::from(sample());
+        plain.message.id = EntityId { service: plain.message.id.service.clone(), remote: "plain".into() };
+        plain.message.body = "blue".into();
+        engine.save_chat_message(&plain).unwrap();
         engine.clear_remote_cache().unwrap();
-        assert!(engine.search("green", 10).unwrap().is_empty());
-        assert!(engine.message_edits(&row.message.id).unwrap().is_empty());
+        assert!(engine.search("blue", 10).unwrap().is_empty());
+        // The edit history is the anti-delete archive: it survives a cache clear.
+        assert_eq!(engine.search("green", 10).unwrap().len(), 1);
+        assert_eq!(engine.message_edits(&row.message.id).unwrap().len(), 1);
         let edits: i64 = engine
             .messages
             .query_row("SELECT count(*) FROM message_edits", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(edits, 0);
+        assert_eq!(edits, 1);
         assert_eq!(engine.read_snapshot(|_| ()).unwrap(), None);
     }
 

@@ -64,8 +64,14 @@ impl MediaCache {
             Err(error) => return Err(error),
         };
         file.set_times(FileTimes::new().set_modified(SystemTime::now()))?;
-        let mut raw = Vec::new();
-        (&file).read_to_end(&mut raw)?;
+        // A file bigger than the whole cache budget was not written by us: refuse it before
+        // allocating a buffer for it.
+        let length = file.metadata()?.len();
+        if length > self.budget {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "файл кэша больше бюджета"));
+        }
+        let mut raw = Vec::with_capacity(length as usize);
+        (&file).take(self.budget).read_to_end(&mut raw)?;
         let bytes = raw.len() as u64;
         self.insert(key, bytes);
         // Decrypted only in RAM: media never reaches the disk in plaintext once the vault is open.
@@ -73,6 +79,10 @@ impl MediaCache {
     }
 
     pub fn put(&mut self, key: u128, bytes: &[u8]) -> io::Result<bool> {
+        // Sealing adds a small header and tag: refuse an oversized payload before encrypting it.
+        if bytes.len() as u64 > self.budget {
+            return Ok(false);
+        }
         let sealed = crate::vault::seal(bytes)?;
         let bytes = sealed.as_slice();
         if bytes.is_empty() || bytes.len() as u64 > self.budget {

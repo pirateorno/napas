@@ -320,7 +320,8 @@ fn check_proxy(text: &str) -> Result<String, &'static str> {
     if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
         return Err(BAD);
     }
-    Ok(text.to_owned())
+    // Normalised: `SOCKS5://` becomes `socks5://`, so the link inspector's `socks5h` rewrite holds.
+    Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 #[cfg(test)]

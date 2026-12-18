@@ -68,6 +68,8 @@ pub enum TelegramError {
     InvalidAlbum,
     #[error("Telegram did not confirm all album items. Check the chat before retrying")]
     IncompleteAlbum,
+    #[error("Telegram did not accept the draft")]
+    DraftRejected,
     #[error("Telegram peer is unavailable in the session cache. Load the dialog list first")]
     UnknownPeer,
     #[error("Telegram message was not found in this chat")]

@@ -625,13 +625,7 @@ impl App {
             // Like Telegram, a photo spans its bubble edge to edge; a caption
             // only adds text below it.
             let captioned = !compact && (mosaic || photo.is_some()) && link.is_none();
-            let media_padding = if compact {
-                0.0
-            } else if captioned {
-                0.0
-            } else {
-                22.0
-            };
+            let media_padding = if compact || captioned { 0.0 } else { 22.0 };
             let post_width = if mosaic {
                 430.0 + media_padding
             } else if hidden || retry {

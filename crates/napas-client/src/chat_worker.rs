@@ -227,14 +227,17 @@ pub enum Request {
     #[cfg(feature = "telegram")]
     DeleteDialog(EntityId),
     /// Clears a private chat's history on this side only.
+    #[cfg(feature = "telegram")]
     ClearHistory(EntityId),
     #[cfg(feature = "telegram")]
     UnpinAll(EntityId),
     #[cfg(feature = "telegram")]
     ClearMentions(EntityId),
     /// Ghost mode's manual read receipt.
+    #[cfg(feature = "telegram")]
     MarkRead(EntityId),
     /// Presence tracker: start/stop watching a person (None only asks), answered with the log.
+    #[cfg(feature = "telegram")]
     Presence(EntityId, Option<bool>),
     #[cfg(feature = "telegram")]
     /// Mutes until a unix time: 0 unmutes, `i32::MAX` is forever.
@@ -302,6 +305,9 @@ pub enum Response {
     /// Every stored draft of the account; empty bodies are cleared drafts.
     #[cfg(feature = "telegram")]
     Drafts(Vec<napas_core::storage::Draft>),
+    /// This draft text was not stored at all (full queue, disk error): chat, text, why.
+    #[cfg(feature = "telegram")]
+    DraftUnsaved(EntityId, String, String),
     /// A forum's topics could not be listed: the forum and why.
     #[cfg(feature = "telegram")]
     ForumTopicsFailed(EntityId, String),
@@ -315,6 +321,7 @@ pub enum Response {
     #[cfg(feature = "telegram")]
     Profile(EntityId, Result<Box<napas_telegram::ProfileCard>, String>),
     /// Whether the person is watched and their online sessions in the last 24 hours.
+    #[cfg(feature = "telegram")]
     Presence(EntityId, bool, Vec<napas_core::storage::OnlineSpan>),
     /// Profile photos of a chat, newest first, for the profile header.
     #[cfg(feature = "telegram")]
@@ -372,7 +379,12 @@ pub(super) struct DecodedPostPreview {
 }
 
 pub(super) fn modules(profile: &Path) -> [bool; 2] {
-    let disabled = fs::read_to_string(profile.join("disabled-modules")).unwrap_or_default();
+    let disabled = match fs::read_to_string(profile.join("disabled-modules")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // Unknown settings: nothing connects on its own until they can be read again.
+        Err(_) => return [false; 2],
+    };
     ["discord", "telegram"].map(|name| !disabled.lines().any(|line| line == name))
 }
 
@@ -383,8 +395,14 @@ pub fn start(
     passport: Passport,
     enabled: [bool; 2],
 ) -> SyncSender<Request> {
-    start_worker(output, profile, passport, enabled).0
+    let (send, thread) = start_worker(output, profile, passport, enabled);
+    *PREVIOUS.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(thread);
+    send
 }
+
+/// The last started worker. A restart drops its queue and the next worker joins it before
+/// opening anything, so the old Telegram connection has released the profile lock.
+static PREVIOUS: std::sync::Mutex<Option<JoinHandle<()>>> = std::sync::Mutex::new(None);
 
 #[cfg(all(test, windows, feature = "fixture-preview"))]
 pub(super) fn start_at(
@@ -401,7 +419,11 @@ fn start_worker(
     mut enabled: [bool; 2],
 ) -> (SyncSender<Request>, JoinHandle<()>) {
     let (send, recv) = mpsc::sync_channel(32);
+    let previous = PREVIOUS.lock().unwrap_or_else(|poison| poison.into_inner()).take();
     let worker = std::thread::spawn(move || {
+        if let Some(previous) = previous {
+            let _ = previous.join();
+        }
         let bus = EventBus::new(NonZeroUsize::new(32).unwrap());
         let mut events = bus.subscribe();
         let open_local = || match LocalSession::open(&profile, seed(), bus.clone()) {
@@ -446,7 +468,23 @@ fn start_worker(
 
             let request = match request {
                 Request::Cache(clear) => {
+                    // One owner per store: the live Telegram worker stops (and joins) before its
+                    // database and media are cleared, then starts again on the clean cache.
+                    #[cfg(feature = "telegram")]
+                    let restart = clear && tg.take().is_some_and(|worker| {
+                        worker.shutdown();
+                        true
+                    });
                     let _ = output.send(Response::Cache(disk_cache(&profile, clear)));
+                    #[cfg(feature = "telegram")]
+                    if restart {
+                        let worker = telegram::start(profile.join("telegram"), passport.clone(), output.clone());
+                        worker.send(telegram::Command::WarmUp);
+                        if active == Service::Telegram {
+                            worker.send(telegram::Command::Activate);
+                        }
+                        tg = Some(worker);
+                    }
                     continue;
                 }
                 Request::SetModule(service, on) => {
@@ -773,15 +811,17 @@ pub(crate) fn profile() -> PathBuf {
     if let Some(directory) = std::env::var_os("NAPAS_PROFILE_DIR") {
         return directory.into();
     }
-    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_DATA_HOME"));
-    let base = base.map_or_else(std::env::temp_dir, PathBuf::from);
-    let folder = base.join("Napas Client");
-    // The app was called Prism: its data folder moves over once, nothing is copied or lost.
-    let old = base.join("Prism");
-    if !folder.exists() && old.is_dir() {
-        let _ = std::fs::rename(&old, &folder);
-    }
-    folder.join("local-chat")
+    base_dir().join("Napas Client").join("local-chat")
+}
+
+/// Per-user app data: never `%TEMP%`, which other tools clean and other users may read.
+pub(crate) fn base_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share")))
+        .or_else(|| std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local")));
+    base.expect("no LOCALAPPDATA, XDG_DATA_HOME or HOME: nowhere private to keep the profile")
 }
 
 fn disk_cache(profile: &Path, clear: bool) -> ChatResult<u64> {

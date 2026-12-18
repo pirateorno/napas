@@ -59,7 +59,8 @@ impl TelegramClient {
     /// Stores the unsent text of a chat in the cloud; empty text clears it.
     pub async fn save_draft(&self, channel: &EntityId, text: &str) -> Result<()> {
         let peer = self.peer_ref(channel).await?;
-        self.client
+        let saved = self
+            .client
             .invoke(&tl::functions::messages::SaveDraft {
                 no_webpage: false,
                 invert_media: false,
@@ -73,7 +74,8 @@ impl TelegramClient {
                 rich_message: None,
             })
             .await?;
-        Ok(())
+        // `false` means not stored: the draft stays unsynced and is retried later.
+        if saved { Ok(()) } else { Err(TelegramError::DraftRejected) }
     }
 }
 

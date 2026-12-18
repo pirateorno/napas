@@ -17,6 +17,7 @@ impl App {
         if !self.personas_loaded {
             self.personas = Registry::load(&root).unwrap_or_else(|error| {
                 self.persona_error = Some(format!("Список персон не прочитан: {error}"));
+                self.personas_broken = true;
                 Registry::default()
             });
             self.personas_loaded = true;
@@ -76,6 +77,10 @@ impl App {
 
     /// Returns whether the actions were the switcher's or the management form's.
     pub(crate) fn persona_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        // A default list saved now would overwrite the real one.
+        if self.personas_broken {
+            return false;
+        }
         if let Some(index) = self.ui.drop_down(cx, ids!(persona_pick)).changed(actions) {
             let id = self.personas.all().nth(index).map(|(_, persona)| persona.id.clone());
             if let Some(id) = id {
@@ -209,11 +214,15 @@ impl App {
         }) {
             Ok(()) => {
                 self.personas = next;
-                match std::fs::remove_dir_all(Registry::directory(&root, &id)) {
-                    Ok(()) => "Персона удалена".to_owned(),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => "Персона удалена".to_owned(),
-                    Err(error) => format!("Персона убрана из списка, но папку не удалось стереть: {error}"),
-                }
+                // Gigabytes of media: erased off the UI thread. The folder is no longer listed.
+                let directory = Registry::directory(&root, &id);
+                std::thread::spawn(move || match std::fs::remove_dir_all(&directory) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        eprintln!("persona folder {}: {error}", directory.display());
+                    }
+                    _ => {}
+                });
+                "Персона удалена".to_owned()
             }
             Err(error) => error,
         };
@@ -238,15 +247,44 @@ impl App {
 
     /// Stops the active Persona's worker and starts it again with the current settings.
     fn restart_persona_session(&mut self, cx: &mut Cx) {
-        // Dropping the old state drops its worker queue: the worker and its Telegram connection stop.
-        let fresh = ChatUi::default();
-        let old = std::mem::replace(&mut self.chat, fresh);
-        self.chat.music = old.music;
-        self.chat.island = old.island;
-        drop(old.outgoing);
-        self.stop_login(cx);
+        self.drop_chat_state(cx, true);
         self.start_session(cx);
+        #[cfg(feature = "telegram")]
         self.update_island(cx);
         self.ui.redraw(cx);
+    }
+
+    /// Vault lock: every worker (chats, Discord sign-in, Spotify) and everything they decrypted
+    /// goes; `start_session` brings them back after the unlock.
+    pub(crate) fn end_session(&mut self, cx: &mut Cx) {
+        self.drop_chat_state(cx, false);
+        #[cfg(feature = "telegram")]
+        self.update_island(cx);
+        self.ui.redraw(cx);
+    }
+
+    /// Replaces the chat state with a fresh one. Dropping the old state drops its worker queue:
+    /// the worker and its Telegram connection stop.
+    fn drop_chat_state(&mut self, cx: &mut Cx, keep_music: bool) {
+        // A voice note being recorded belongs to the old chat.
+        #[cfg(feature = "telegram")]
+        self.cancel_recording(cx);
+        #[cfg(feature = "telegram")]
+        self.close_lightbox(cx);
+        let old = std::mem::replace(&mut self.chat, ChatUi::default());
+        #[cfg(all(windows, feature = "telegram"))]
+        if keep_music {
+            self.chat.music = old.music;
+        }
+        #[cfg(not(all(windows, feature = "telegram")))]
+        let _ = keep_music;
+        #[cfg(feature = "telegram")]
+        {
+            self.chat.island = old.island;
+            // Its message belongs to the old session: a click would open it in the new one.
+            self.chat.island.chat = None;
+        }
+        drop(old.outgoing);
+        self.stop_login(cx);
     }
 }

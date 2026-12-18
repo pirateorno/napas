@@ -386,7 +386,7 @@ impl App {
         Some((channel, samples, rate))
     }
 
-    pub(super) fn cancel_recording(&mut self, cx: &mut Cx) {
+    pub(crate) fn cancel_recording(&mut self, cx: &mut Cx) {
         self.stop_recording(cx);
         // Dropping the encoder cancels the round.
         self.stop_round(cx);
@@ -404,6 +404,10 @@ impl App {
         }
         if rate <= 0.0 || (samples.len() as f64) < rate / 2.0 {
             self.status(cx, "Слишком короткое голосовое");
+            return;
+        }
+        // Same check as text: the Persona's legend is asleep at this hour.
+        if self.legend_asleep(cx, &channel) {
             return;
         }
         let Some(mut row) = self.outgoing_row(channel, "[Голосовое]") else {

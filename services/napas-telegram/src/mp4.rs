@@ -90,7 +90,7 @@ fn parse_moov(reader: &mut (impl Read + Seek), start: u64, stop: u64) -> Option<
             break;
         };
         match &kind {
-            b"mvhd" => duration = mvhd(reader, body).ok(),
+            b"mvhd" => duration = mvhd(reader, body, next).ok(),
             b"trak" if size.is_none() => size = track_size(reader, body, next),
             _ => {}
         }
@@ -105,9 +105,18 @@ fn parse_moov(reader: &mut (impl Read + Seek), start: u64, stop: u64) -> Option<
     })
 }
 
-fn mvhd(reader: &mut (impl Read + Seek), body: u64) -> io::Result<Duration> {
+fn mvhd(reader: &mut (impl Read + Seek), body: u64, end: u64) -> io::Result<Duration> {
     reader.seek(SeekFrom::Start(body))?;
     let version = read_u8(reader)?;
+    // Version 1: 4 + 16 + 4 + 8 bytes up to the duration; version 0: 4 + 8 + 4 + 4.
+    let needed = match version {
+        0 => 20,
+        1 => 32,
+        _ => return Err(io::ErrorKind::InvalidData.into()),
+    };
+    if end.saturating_sub(body) < needed {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     reader.seek(SeekFrom::Current(3))?;
     let (timescale, duration) = if version == 1 {
         reader.seek(SeekFrom::Current(16))?;
@@ -119,14 +128,13 @@ fn mvhd(reader: &mut (impl Read + Seek), body: u64) -> io::Result<Duration> {
     if timescale == 0 || duration == u64::MAX || duration == u64::from(u32::MAX) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(Duration::from_secs_f64(
-        duration as f64 / f64::from(timescale),
-    ))
+    Duration::try_from_secs_f64(duration as f64 / f64::from(timescale))
+        .map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
 /// Display size of a video track, from its `tkhd`. Audio tracks have no size.
 fn track_size(reader: &mut (impl Read + Seek), start: u64, stop: u64) -> Option<(i32, i32)> {
-    let Ok(Some((kind, body, _))) = header(reader, start, stop) else {
+    let Ok(Some((kind, body, end))) = header(reader, start, stop) else {
         return None;
     };
     if &kind != b"tkhd" {
@@ -135,11 +143,15 @@ fn track_size(reader: &mut (impl Read + Seek), start: u64, stop: u64) -> Option<
     reader.seek(SeekFrom::Start(body)).ok()?;
     let version = read_u8(reader).ok()?;
     // flags, times, track id, reserved, duration, reserved, layer, group, volume, reserved
-    let skip = if version == 1 {
-        3 + 32 + 16
-    } else {
-        3 + 20 + 16
+    let skip = match version {
+        0 => 3 + 20 + 16,
+        1 => 3 + 32 + 16,
+        _ => return None,
     };
+    // Matrix (36) and size (8) must lie inside this box, not in its neighbour.
+    if end.saturating_sub(body) < 1 + skip as u64 + 44 {
+        return None;
+    }
     reader.seek(SeekFrom::Current(skip)).ok()?;
     let mut matrix = [0; 9];
     for value in &mut matrix {

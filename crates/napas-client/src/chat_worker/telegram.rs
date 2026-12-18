@@ -150,9 +150,22 @@ enum MediaResult {
 pub(super) struct Worker {
     commands: mpsc::UnboundedSender<Command>,
     queue_slots: Arc<Semaphore>,
-    stop: oneshot::Sender<()>,
+    stop: Option<oneshot::Sender<()>>,
     output: ToUISender<Response>,
-    thread: std::thread::JoinHandle<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Dropping the worker waits for its connection to close, so the profile's session lock is free
+/// before anyone opens the same profile again.
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Worker {
@@ -187,8 +200,7 @@ impl Worker {
     }
 
     pub(super) fn shutdown(self) {
-        let _ = self.stop.send(());
-        let _ = self.thread.join();
+        drop(self);
     }
 
     pub(super) fn is_closed(&self) -> bool {
@@ -219,9 +231,9 @@ pub(super) fn start(profile: PathBuf, passport: Passport, output: ToUISender<Res
     Worker {
         commands,
         queue_slots: Arc::new(Semaphore::new(32)),
-        stop,
+        stop: Some(stop),
         output,
-        thread,
+        thread: Some(thread),
     }
 }
 
@@ -416,8 +428,14 @@ impl Actor {
                     self.finish_pinned(result);
                 }
                 result = self.media.join_next(), if !self.media.is_empty() => {
-                    if let Some(Ok(result)) = result {
-                        self.finish_media(result);
+                    match result {
+                        Some(Ok(result)) => self.finish_media(result),
+                        // shortcut: the panicked task's upload/download entry stays until restart;
+                        // map task ids to entries if this ever shows up.
+                        Some(Err(error)) if error.is_panic() => {
+                            self.emit(Response::Status("Сбой обработки медиа: повторите после перезапуска".into()));
+                        }
+                        _ => {}
                     }
                 }
                 result = self.previews.join_next(), if !self.previews.is_empty() => {
@@ -826,8 +844,8 @@ mod tests {
             commands,
             queue_slots: Arc::new(Semaphore::new(1)),
             output: output.sender(),
-            stop,
-            thread: std::thread::spawn(|| ()),
+            stop: Some(stop),
+            thread: Some(std::thread::spawn(|| ())),
         };
         let id = EntityId {
             service: service(),

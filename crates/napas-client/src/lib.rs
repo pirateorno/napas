@@ -2246,7 +2246,7 @@ script_mod! {
                             }
                             vault_submit := SegmentButton{ text: "Открыть", height: 34 }
                             vault_status := SmallLabel{ width: Fill }
-                            SmallLabel{ width: Fill, text: "Ctrl+Alt+Shift+L — экстренный выход из любого окна" }
+                            vault_panic_hint := SmallLabel{ width: Fill, text: "Ctrl+Alt+Shift+L — экстренный выход из любого окна" }
                         }
                     }
                     // In the top bar's middle; `island.rs` moves it right of the tabs when they meet.
@@ -2714,12 +2714,18 @@ pub struct App {
     personas_loaded: bool,
     #[rust]
     persona_error: Option<String>,
+    #[rust]
+    /// `personas.json` exists but could not be read: no network (its proxy is unknown), no saves.
+    personas_broken: bool,
     /// The Persona the next click on «Удалить» erases.
     #[rust]
     persona_confirm: Option<String>,
     #[cfg(windows)]
     #[rust]
     pin_job: Option<std::thread::JoinHandle<Result<(), napas_core::vault::VaultError>>>,
+    #[rust]
+    /// Argon2id / TPM unlock running off the UI thread.
+    unlock_job: Option<std::thread::JoinHandle<Result<napas_core::vault::Key, String>>>,
 }
 
 #[cfg(test)]

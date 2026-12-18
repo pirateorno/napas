@@ -4,7 +4,7 @@
 
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT},
-    Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn},
+    Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn},
     System::Threading::GetCurrentProcessId,
     UI::{
         HiDpi::GetDpiForWindow,
@@ -72,7 +72,11 @@ impl IslandWindow {
                 // Win+D hides the window itself; show it again without the focus.
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
-            SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, corner, corner), 1);
+            let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, corner, corner);
+            // The window owns the region only if the call succeeds.
+            if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 {
+                DeleteObject(region);
+            }
             SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         true

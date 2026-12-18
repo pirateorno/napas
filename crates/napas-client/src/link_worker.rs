@@ -52,6 +52,10 @@ async fn chain(link: &str, proxy: Option<&str>) -> Result<Vec<Hop>, String> {
     let mut hops = Vec::new();
     let mut url = link.to_owned();
     for _ in 0..MAX_HOPS {
+        // Tests unwind against their own loopback server; `local_host` has its own test.
+        if !cfg!(test) && links::local_host(&url) {
+            return Err(format!("Ссылка ведёт в локальную сеть ({}): не открываю", links::host(&url).unwrap_or_default()));
+        }
         // GET, like a click; the body is never read and the connection closes when dropped.
         let response = client.get(url.as_str()).send().await.map_err(|error| {
             let via = if proxy.is_some() { " через прокси персоны" } else { "" };

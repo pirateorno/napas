@@ -20,6 +20,8 @@ mod voice;
 mod vault_ui;
 #[cfg(windows)]
 mod guard;
+#[cfg(windows)]
+mod tray;
 
 use chat_ui::ChatUi;
 use login_ui::LoginUi;
@@ -2281,6 +2283,15 @@ script_mod! {
                                     weather_rain := SegmentButton{ width: 200, height: 34, text: "Дождь" }
                                 }
                             }
+                            SmallLabel{ text: "ЗАПУСК", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
+                                    StrongLabel{ text: "Запускать вместе с Windows" }
+                                    SmallLabel{ width: Fill, text: "Napas стартует свёрнутым в трей. Закрытие окна тоже прячет его в трей: сообщения приходят, новые показывает остров. Выход — в меню значка в трее." }
+                                }
+                                autostart_enabled := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                            }
                             SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
                                 flow: Down, align: Align{ y: 0.0 }, spacing: 8
@@ -2915,6 +2926,10 @@ impl AppMain for App {
         if let Event::Draw(event) = event {
             let mut draw = CxDraw::new(cx, event);
             self.draw_chat(&mut Cx2d::new(&mut draw));
+            return;
+        }
+        #[cfg(windows)]
+        if self.tray_event(cx, event) {
             return;
         }
         if self.vault_event(cx, event) {

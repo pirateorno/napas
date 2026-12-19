@@ -292,6 +292,13 @@ impl App {
 
     /// Focus, timers and the mouse: the island follows Napas's window between
     /// the window and the desktop.
+    /// The window is gone (tray): the island leaves it for the desktop.
+    #[cfg(windows)]
+    pub(crate) fn island_to_desktop(&mut self, cx: &mut Cx) {
+        self.chat.island.background = true;
+        self.update_island(cx);
+    }
+
     pub(super) fn island_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
         // Once Makepad has made the island window it hides until it is needed.
         #[cfg(windows)]
@@ -345,6 +352,8 @@ impl App {
         }
         #[cfg(windows)]
         if self.chat.island.notice {
+            // Hidden in the tray, the window comes back first.
+            self.ui.window(cx, ids!(main_window)).set_visible(cx, true);
             crate::island_window::raise_main();
         }
         if let Some(chat) = self.chat.island.chat.take() {

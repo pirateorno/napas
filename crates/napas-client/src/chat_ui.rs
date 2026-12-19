@@ -1213,15 +1213,12 @@ impl App {
                     workspace.layout.padding.bottom = inset;
                 }
                 self.chat.window_width = change.new_geom.inner_size.x - 2.0 * inset;
-                let panel_width = self.chat.window_width.clamp(1.0, 820.0);
-                for panel in [ids!(home_panel), ids!(music_panel)] {
-                    if let Some(mut panel) = self.ui.view(cx, panel).borrow_mut() {
-                        panel.walk.width = Size::Fixed(panel_width);
-                    }
-                }
+                self.fit_page_panels(cx);
                 self.chat.compact = self.chat.window_width < 720.0;
                 self.refresh_chat(cx);
             }
+            // A skin switch re-applies the markup, which resets the panels to `Fill`.
+            Event::LiveEdit => self.fit_page_panels(cx),
             Event::Signal => self.drain_chat_responses(cx),
             Event::Actions(actions) => self.chat_actions(cx, actions),
             #[cfg(feature = "telegram")]
@@ -1581,6 +1578,18 @@ fn album_boundaries_override_time_grouping() {
     assert_eq!(albums::span(&rows, 0), 0..1);
     b.message.channel.remote = "3".into();
     assert!(!grouped_rows(&a, &b));
+}
+
+impl App {
+    /// Home and music pages: a centred column at most 820 px wide.
+    fn fit_page_panels(&mut self, cx: &mut Cx) {
+        let panel_width = self.chat.window_width.clamp(1.0, 820.0);
+        for panel in [ids!(home_panel), ids!(music_panel)] {
+            if let Some(mut panel) = self.ui.view(cx, panel).borrow_mut() {
+                panel.walk.width = Size::Fixed(panel_width);
+            }
+        }
+    }
 }
 
 fn area_contains(cx: &Cx, area: Area, position: DVec2) -> bool {

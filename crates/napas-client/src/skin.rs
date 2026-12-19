@@ -19,22 +19,25 @@ pub(crate) enum Skin {
     Retro,
     /// Windows 7 Aero.
     Aero,
+    /// Plain flat panels: the glass palette without glass, wallpaper or gloss.
+    Plain,
 }
 
 impl Skin {
-    const ALL: [Skin; 3] = [Skin::Glass, Skin::Retro, Skin::Aero];
+    const ALL: [Skin; 4] = [Skin::Glass, Skin::Retro, Skin::Aero, Skin::Plain];
 
     fn name(self) -> &'static str {
         match self {
             Skin::Glass => "glass",
             Skin::Retro => "retro",
             Skin::Aero => "aero",
+            Skin::Plain => "plain",
         }
     }
 
-    /// The canonical look when no mode was ever chosen: dark glass, light Windows.
+    /// The canonical look when no mode was ever chosen: dark glass and plain, light Windows.
     fn dark_by_default(self) -> bool {
-        self == Skin::Glass
+        matches!(self, Skin::Glass | Skin::Plain)
     }
 }
 
@@ -54,6 +57,17 @@ fn parse(text: &str) -> (Skin, bool) {
 static SKIN: AtomicU8 = AtomicU8::new(0);
 static DARK: AtomicBool = AtomicBool::new(true);
 static LOADED: AtomicBool = AtomicBool::new(false);
+/// Falling weather over the UI: 0 none, 1 snow, 2 rain.
+static WEATHER: AtomicU8 = AtomicU8::new(0);
+
+/// The weather word after the skin and mode in the `skin` file; anything else is none.
+fn parse_weather(text: &str) -> u8 {
+    match text.split_whitespace().nth(2) {
+        Some("snow") => 1,
+        Some("rain") => 2,
+        _ => 0,
+    }
+}
 
 fn file() -> Option<PathBuf> {
     crate::chat_worker::profile().parent().map(|root| root.join("skin"))
@@ -66,6 +80,7 @@ pub(crate) fn load(cx: &mut Cx) {
     }
     let saved = file().and_then(|path| std::fs::read_to_string(path).ok());
     let (skin, dark) = parse(saved.as_deref().unwrap_or_default());
+    WEATHER.store(parse_weather(saved.as_deref().unwrap_or_default()), Ordering::Relaxed);
     apply(cx, skin, dark);
 }
 
@@ -74,11 +89,35 @@ pub(crate) fn switch(cx: &mut Cx, skin: Skin, dark: bool) {
     if (skin, dark) == (current(), is_dark()) {
         return;
     }
-    if let Some(path) = file() {
-        let _ = std::fs::write(path, format!("{} {}", skin.name(), if dark { "dark" } else { "light" }));
-    }
     apply(cx, skin, dark);
+    save();
     cx.request_style_reload();
+}
+
+/// Switches the falling weather (0 none, 1 snow, 2 rain), saves it and restyles the UI.
+pub(crate) fn switch_weather(cx: &mut Cx, kind: u8) {
+    if WEATHER.swap(kind, Ordering::Relaxed) == kind {
+        return;
+    }
+    save();
+    cx.request_style_reload();
+}
+
+fn save() {
+    let Some(path) = file() else { return };
+    let weather = ["none", "snow", "rain"][WEATHER.load(Ordering::Relaxed) as usize];
+    let mode = if is_dark() { "dark" } else { "light" };
+    let _ = std::fs::write(path, format!("{} {mode} {weather}", current().name()));
+}
+
+/// The weather for the `weather` shader uniform: 0 none, 1 snow, 2 rain.
+pub(crate) fn weather() -> f64 {
+    f64::from(WEATHER.load(Ordering::Relaxed))
+}
+
+/// Whether the weather layer draws at all: its shader animates, so hidden means no repaints.
+pub(crate) fn weather_on() -> bool {
+    WEATHER.load(Ordering::Relaxed) != 0
 }
 
 fn apply(cx: &mut Cx, skin: Skin, dark: bool) {
@@ -105,6 +144,11 @@ pub(crate) fn retro() -> f64 {
     if current() == Skin::Retro { 1.0 } else { 0.0 }
 }
 
+/// 1.0 in the plain skin: glass shaders draw flat fills through a `plain` uniform.
+pub(crate) fn plain() -> f64 {
+    if current() == Skin::Plain { 1.0 } else { 0.0 }
+}
+
 /// 1.0 in the Windows 7 skin: shaders branch on it through an `aero` uniform.
 pub(crate) fn aero() -> f64 {
     if current() == Skin::Aero { 1.0 } else { 0.0 }
@@ -128,14 +172,19 @@ fn of_mode<T>((dark, light): (T, T)) -> T {
     if is_dark() { dark } else { light }
 }
 
-/// A number per skin (sizes, corners, weights).
+/// A number per skin (sizes, corners, weights); the plain skin takes the glass one.
 pub(crate) fn pick(glass: f64, retro: f64, aero: f64) -> f64 {
     pick_of(glass, retro, aero)
 }
 
+/// Like [`pick`] where the plain skin differs from glass (blur, gaps, panel corners).
+pub(crate) fn pick4(glass: f64, retro: f64, aero: f64, plain: f64) -> f64 {
+    if current() == Skin::Plain { plain } else { pick_of(glass, retro, aero) }
+}
+
 fn pick_of<T>(glass: T, retro: T, aero: T) -> T {
     match current() {
-        Skin::Glass => glass,
+        Skin::Glass | Skin::Plain => glass,
         Skin::Retro => retro,
         Skin::Aero => aero,
     }
@@ -200,5 +249,15 @@ mod tests {
         assert_eq!(super::parse("aero\n"), (Skin::Aero, false));
         assert_eq!(super::parse("glass"), (Skin::Glass, true));
         assert_eq!(super::parse("vista dark"), (Skin::Glass, true));
+    }
+
+    #[test]
+    fn weather_is_the_third_word() {
+        assert_eq!(super::parse_weather("glass dark snow"), 1);
+        assert_eq!(super::parse_weather("aero light rain"), 2);
+        // Old files and junk mean no weather; the skin still parses.
+        assert_eq!(super::parse_weather("glass dark"), 0);
+        assert_eq!(super::parse_weather("glass dark hail"), 0);
+        assert_eq!(super::parse("glass light snow"), (Skin::Glass, false));
     }
 }

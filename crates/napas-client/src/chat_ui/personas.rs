@@ -10,7 +10,121 @@ use napas_core::personas::Registry;
 use super::ChatUi;
 use crate::{App, chat_worker};
 
+// shortcut: the menus have fixed rows, 8 groups and 12 people per group are shown; make them PortalLists if more are needed.
+const PERSONA_GROUP_ROWS: [&[LiveId]; 8] = [
+    ids!(persona_group_0), ids!(persona_group_1), ids!(persona_group_2), ids!(persona_group_3),
+    ids!(persona_group_4), ids!(persona_group_5), ids!(persona_group_6), ids!(persona_group_7),
+];
+const PERSONA_PEOPLE_ROWS: [&[LiveId]; 12] = [
+    ids!(persona_person_0), ids!(persona_person_1), ids!(persona_person_2), ids!(persona_person_3),
+    ids!(persona_person_4), ids!(persona_person_5), ids!(persona_person_6), ids!(persona_person_7),
+    ids!(persona_person_8), ids!(persona_person_9), ids!(persona_person_10), ids!(persona_person_11),
+];
+
 impl App {
+    /// Groups under the top-bar button; hovering one opens its people to the right.
+    fn open_persona_menu(&mut self, cx: &mut Cx) {
+        let button = self.ui.widget(cx, ids!(persona_pick)).area();
+        if !button.is_valid(cx) {
+            return;
+        }
+        let rect = button.clipped_rect(cx);
+        let active_group = self.personas.persona(&self.personas.active).map(|(group, _)| group.id.clone());
+        for (index, row) in PERSONA_GROUP_ROWS.iter().enumerate() {
+            let group = self.personas.groups.get(index);
+            let button = self.ui.button(cx, *row);
+            button.set_visible(cx, group.is_some());
+            if let Some(group) = group {
+                let mark = if Some(&group.id) == active_group.as_ref() { "• " } else { "" };
+                button.set_text(cx, &format!("{mark}{}  ({})", group.name, group.personas.len()));
+            }
+        }
+        let menu = self.ui.view(cx, ids!(persona_groups));
+        if let Some(mut view) = menu.borrow_mut() {
+            view.walk.abs_pos = Some(dvec2(rect.pos.x, rect.pos.y + rect.size.y + 6.0));
+        }
+        menu.set_visible(cx, true);
+        self.persona_menu_group = None;
+        self.ui.view(cx, ids!(persona_people)).set_visible(cx, false);
+        self.ui.redraw(cx);
+    }
+
+    fn show_persona_people(&mut self, cx: &mut Cx, index: usize) {
+        if self.persona_menu_group == Some(index) {
+            return;
+        }
+        let Some(group) = self.personas.groups.get(index) else { return };
+        let row = self.ui.widget(cx, PERSONA_GROUP_ROWS[index]).area();
+        let menu = self.ui.view(cx, ids!(persona_groups)).area();
+        if !row.is_valid(cx) || !menu.is_valid(cx) {
+            return;
+        }
+        let (row, menu) = (row.clipped_rect(cx), menu.clipped_rect(cx));
+        for (slot, row_id) in PERSONA_PEOPLE_ROWS.iter().enumerate() {
+            let persona = group.personas.get(slot);
+            let button = self.ui.button(cx, *row_id);
+            button.set_visible(cx, persona.is_some());
+            if let Some(persona) = persona {
+                let mark = if persona.id == self.personas.active { "✓ " } else { "" };
+                button.set_text(cx, &format!("{mark}{}", persona.name));
+            }
+        }
+        let people = self.ui.view(cx, ids!(persona_people));
+        if let Some(mut view) = people.borrow_mut() {
+            // Level with the hovered group, just right of the groups menu.
+            view.walk.abs_pos = Some(dvec2(menu.pos.x + menu.size.x + 4.0, row.pos.y - 8.0));
+        }
+        people.set_visible(cx, true);
+        self.persona_menu_group = Some(index);
+        self.ui.redraw(cx);
+    }
+
+    fn close_persona_menu(&mut self, cx: &mut Cx) {
+        self.ui.view(cx, ids!(persona_groups)).set_visible(cx, false);
+        self.ui.view(cx, ids!(persona_people)).set_visible(cx, false);
+        self.persona_menu_group = None;
+        self.ui.redraw(cx);
+    }
+
+    /// Hover opens a group's people; a press outside the menus or Escape closes them.
+    pub(crate) fn persona_menu_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        if !self.ui.view(cx, ids!(persona_groups)).visible() {
+            return false;
+        }
+        match event {
+            Event::MouseMove(mouse) => {
+                let hovered = PERSONA_GROUP_ROWS.iter().position(|row| {
+                    let button = self.ui.widget(cx, *row);
+                    button.visible() && super::area_contains(cx, button.area(), mouse.abs)
+                });
+                if let Some(index) = hovered {
+                    self.show_persona_people(cx, index);
+                }
+                false
+            }
+            Event::MouseDown(mouse) => {
+                let inside = [ids!(persona_groups), ids!(persona_people), ids!(persona_pick)].into_iter().any(|id| {
+                    let view = self.ui.widget(cx, id);
+                    view.visible() && super::area_contains(cx, view.area(), mouse.abs)
+                });
+                if !inside {
+                    self.close_persona_menu(cx);
+                    return true;
+                }
+                false
+            }
+            Event::KeyDown(key) if key.key_code == KeyCode::Escape => {
+                self.close_persona_menu(cx);
+                true
+            }
+            Event::WindowLostFocus(_) | Event::WindowGeomChange(_) => {
+                self.close_persona_menu(cx);
+                false
+            }
+            _ => false,
+        }
+    }
+
     /// The active Persona's folder; the list is read once the vault is open (it is sealed).
     pub(crate) fn persona_directory(&mut self) -> PathBuf {
         let root = chat_worker::profile();
@@ -44,11 +158,12 @@ impl App {
         self.ui.text_input(cx, ids!(persona_sleep)).set_text(cx, &passport.sleep_text());
         let ghost = passport.ghost;
         self.ui.check_box(cx, ids!(persona_ghost)).set_active(cx, ghost, Animate::No);
-        let labels: Vec<String> = self.personas.all().map(|(group, persona)| format!("{} / {}", group.name, persona.name)).collect();
-        let active = self.personas.all().position(|(_, persona)| persona.id == self.personas.active).unwrap_or(0);
-        let pick = self.ui.drop_down(cx, ids!(persona_pick));
-        pick.set_labels(cx, labels);
-        pick.set_selected_item(cx, active);
+        let title = self
+            .personas
+            .persona(&self.personas.active)
+            .map(|(group, persona)| format!("{} / {}", group.name, persona.name))
+            .unwrap_or_default();
+        self.ui.button(cx, ids!(persona_pick)).set_text(cx, &title);
         if let Some((group, _)) = self.personas.persona(&self.personas.active) {
             let rgb = group.color;
             let color = vec4(
@@ -81,12 +196,27 @@ impl App {
         if self.personas_broken {
             return false;
         }
-        if let Some(index) = self.ui.drop_down(cx, ids!(persona_pick)).changed(actions) {
-            let id = self.personas.all().nth(index).map(|(_, persona)| persona.id.clone());
-            if let Some(id) = id {
-                self.switch_persona(cx, id);
-            }
+        if self.ui.button(cx, ids!(persona_pick)).clicked(actions) {
+            let open = self.ui.view(cx, ids!(persona_groups)).visible();
+            if open { self.close_persona_menu(cx) } else { self.open_persona_menu(cx) }
             return true;
+        }
+        // A click on a group opens its people too, for touch where there is no hover.
+        for (index, row) in PERSONA_GROUP_ROWS.iter().enumerate() {
+            if self.ui.button(cx, *row).clicked(actions) {
+                self.show_persona_people(cx, index);
+                return true;
+            }
+        }
+        for (index, row) in PERSONA_PEOPLE_ROWS.iter().enumerate() {
+            if self.ui.button(cx, *row).clicked(actions) {
+                let id = self.persona_menu_group.and_then(|group| self.personas.groups.get(group)).and_then(|group| group.personas.get(index)).map(|persona| persona.id.clone());
+                self.close_persona_menu(cx);
+                if let Some(id) = id {
+                    self.switch_persona(cx, id);
+                }
+                return true;
+            }
         }
         if self.ui.button(cx, ids!(persona_add)).clicked(actions) {
             let group = self.ui.text_input(cx, ids!(persona_group)).text();

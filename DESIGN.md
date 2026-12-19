@@ -6,8 +6,10 @@ instead of inventing their own.
 
 ## Skins
 
-Three skins, switched in Главная → Оформление and saved in `skin` next to `vault.bin`:
-dark glass (default) and the 90s (Windows 95: grey `#c0c0c0`, navy title, bevelled
+Four skins, switched in Главная → Оформление and saved in `skin` next to `vault.bin`
+(with an optional third word for weather: `snow` or `rain`, drawn on the wallpaper under
+the glass): dark glass (default), «Обычный» (`plain`: the glass palette as flat panels with
+a hairline, no wallpaper, blur or gloss), the 90s (Windows 95: grey `#c0c0c0`, navy title, bevelled
 square buttons, white sunken fields, yellow tooltip bubbles) and Windows 7 (sky
 wallpaper under frosted Aero panels, glossy split buttons, Explorer selection, Messenger
 bubbles). The 90s and Windows 7 draw with the installed Tahoma / Segoe UI (never shipped;
@@ -106,7 +108,14 @@ twice the radius they are given, so:
 
 ## Glass
 
-`FrostedSurface` (a `LensedRoundedView`) is real glass: it blurs what the
-window drew behind it. Used for the message menu and quick reactions; tint
-`C_SURFACE` at 0.62 keeps text readable over busy content. `GlassIsland` is the
-older fake glass that only samples the background gradient.
+Liquid Glass in the iOS 26 style. `NapasMaterial.backdrop` is the wallpaper:
+a sky gradient crossed by two wide soft ribbons (blue, teal) with a lit
+crest. It is built from sines, so it covers any window size. `GlassIsland`
+samples that wallpaper with a lens at the edges, mostly letting it through
+(tint about 0.3). The rim is bright white and catches light at the top-left
+and bottom-right. The sidebar and conversation are separate islands with a
+10 px gap and 49 px corners; strips inside them use `C_PANEL_BG`, which is
+clear in the glass skin. `FrostedSurface` (a `LensedRoundedView`) blurs
+what the window really drew, with Makepad's lens, rim and glint. It is used
+for popovers over content (message menu, quick reactions); tint `C_SURFACE`
+at 0.5 keeps text readable.

@@ -50,11 +50,14 @@ script_mod! {
     // shader art (background glow, glass, drawn glyphs) keeps its own values.
     let RETRO = #(skin::retro())
     let AERO = #(skin::aero())
+    let PLAIN = #(skin::plain())
     // 1 in dark mode. Shaders take per-mode colours through this uniform, never as constants
     // inside a fn: Makepad caches a shader by its code, so a constant would keep the first mode.
     let DARK = #(skin::dark())
     let C_BG = #(skin::color(0x10131f, 0xf2f3f8, 0x303030, 0xc0c0c0, 0x0e1a2c, 0xdce7f3))
     let C_PANEL = #(skin::color(0x0e1722, 0xe9ecf4, 0x404040, 0xc0c0c0, 0x16243a, 0xf1f5fb))
+    // Strips inside a glass island: clear in the glass skin so the island shows through.
+    let C_PANEL_BG = #(skin::rgba(0x0, 0x0, 0x404040ff, 0xc0c0c0ff, 0x16243aff, 0xf1f5fbff))
     let C_SURFACE = #(skin::color(0x1f2c3c, 0xffffff, 0x1e1e1e, 0xffffff, 0x1b2433, 0xffffff))
     let C_SURFACE_RAISED = #(skin::color(0x263c51, 0xffffff, 0x1e1e1e, 0xffffff, 0x223047, 0xffffff))
     let C_SURFACE_HIGH = #(skin::color(0x33475c, 0xdfe4ee, 0x404040, 0xc0c0c0, 0x26354a, 0xe3ecf7))
@@ -92,8 +95,8 @@ script_mod! {
     let G_REFLECT = #(skin::color(0xc8e5ff, 0xffffff, 0x0, 0x0, 0x0, 0x0))
     let G_BUBBLE_TOP = #(skin::color(0x2b3d4f, 0xffffff, 0x0, 0x0, 0x0, 0x0))
     let G_BUBBLE_LOW = #(skin::color(0x203344, 0xf4f6fa, 0x0, 0x0, 0x0, 0x0))
-    let G_OWN_TOP = #(skin::color(0x34628b, 0xd8e8fd, 0x0, 0x0, 0x0, 0x0))
-    let G_OWN_LOW = #(skin::color(0x295477, 0xc8dcf8, 0x0, 0x0, 0x0, 0x0))
+    let G_OWN_TOP = #(skin::color(0x2f6cc0, 0xcfe2ff, 0x0, 0x0, 0x0, 0x0))
+    let G_OWN_LOW = #(skin::color(0x2457a3, 0xb8d3fb, 0x0, 0x0, 0x0, 0x0))
     let G_AVATAR_TOP = #(skin::color(0x344467, 0xc7d3ea, 0x0, 0x0, 0x0, 0x0))
     let G_AVATAR_LOW = #(skin::color(0x233252, 0xaab9d8, 0x0, 0x0, 0x0, 0x0))
     let G_HOVER = #(skin::rgba(0xb4c7df1c, 0x33476a12, 0x0, 0x0, 0x0, 0x0))
@@ -166,32 +169,50 @@ script_mod! {
     }
 
     let NapasMaterial = {
-        glow: fn(p, center, spread, frost) {
-            let q = (p - center) / (spread + vec2(frost, frost));
-            return exp(-dot(q, q));
-        }
-
         grain: fn(p) {
             let noise = (Math.random_2d(floor(p * 1.35)) - 0.5) * 0.008;
             return vec3(noise, noise, noise);
         }
 
+        // An iOS-style wallpaper: a sky gradient crossed by two wide curved ribbons with a
+        // lit crest. Built from sines, so any window size is covered. Frost (seen through
+        // glass) softens the ribbon edges and dims the crest.
         backdrop: fn(p, frost, dark) {
-            let graphite = mix(mix(#f4f5fa, #101421, dark), mix(#e6e9f2, #090c14, dark), smoothstep(10.0, 940.0, p.y));
-            let sapphire = NapasMaterial.glow(p, vec2(1010.0, 340.0), vec2(365.0, 270.0), frost);
-            let violet = NapasMaterial.glow(p, vec2(1110.0, 560.0), vec2(290.0, 225.0), frost);
-            let teal = NapasMaterial.glow(p, vec2(566.0, 654.0), vec2(308.0, 282.0), frost);
+            let soft = 0.18 + frost * 0.002;
+            let sky = mix(mix(#eaf1fb, #x0b1730, dark), mix(#c3d8f2, #060c1c, dark), smoothstep(0.0, 1100.0, p.y + p.x * 0.3));
+            let r1 = 0.5 + 0.5 * sin(p.x * 0.0026 + p.y * 0.0041 + 1.3 * sin(p.x * 0.0019 - 0.6));
+            let ribbon = smoothstep(0.5 - soft, 0.72 + soft, r1);
+            let r2 = 0.5 + 0.5 * sin(p.x * 0.0044 - p.y * 0.0021 + 2.1 + 1.1 * cos(p.y * 0.0025));
+            let ribbon_2 = smoothstep(0.55 - soft, 0.85 + soft, r2);
+            let crest = exp(-pow((r1 - 0.66) / (0.06 + frost * 0.002), 2.0)) / (1.0 + frost * 0.04);
+            let blue = mix(sky, mix(#x7fb2f2, #x2459b8, dark), ribbon * 0.75);
+            let teal = mix(blue, mix(#a6e3dc, #x16756f, dark), ribbon_2 * 0.6);
+            return mix(teal, mix(#ffffff, #x9cc0ff, dark), crest * mix(0.45, 0.22, dark));
+        }
+    }
 
-            // A soft curved band runs behind the conversation. Frost widens the light
-            // and reduces its intensity when the same backdrop is seen through glass.
-            let fold = 475.0 + 0.57 * p.y + 92.0 * sin(p.y * 0.004 - 1.1);
-            let band = (p.x - fold) / (156.0 + frost);
-            let wave = exp(-band * band) * (1.0 - smoothstep(340.0, 1100.0, p.y));
-            let clarity = 1.0 - 0.36 * frost / (frost + 64.0);
-            let blue = mix(graphite, mix(#c9d8f6, #293d76, dark), sapphire * 0.52 * clarity);
-            let indigo = mix(blue, mix(#d9d3f3, #474184, dark), wave * 0.22 * clarity);
-            let purple = mix(indigo, mix(#e4d6f2, #41336f, dark), violet * 0.26 * clarity);
-            return mix(purple, mix(#cdebf0, #155267, dark), teal * 0.56 * clarity);
+    // Falling snow or rain, drawn over the UI. Each layer is a grid of cells with one
+    // hashed drop in some of them; the grid scrolls down with time, so no state is kept.
+    let Weather = {
+        snow: fn(p, t, cell, speed, size) {
+            let q = vec2(p.x + sin(t * 0.7 + p.y * 0.012) * cell * 0.18, p.y - t * speed) / cell;
+            let id = floor(q);
+            let r = Math.random_2d(id);
+            let centre = vec2(r, Math.random_2d(id + vec2(7.0, 3.0))) * 0.7 + 0.15;
+            let d = length((fract(q) - centre) * cell);
+            return step(0.6, r) * (1.0 - smoothstep(size * 0.35, size, d));
+        }
+        rain: fn(p, t, cell, speed, length_px) {
+            let slant = vec2(p.x + p.y * 0.12, p.y - t * speed);
+            let q = slant / vec2(cell, length_px * 3.0);
+            let id = floor(q);
+            let r = Math.random_2d(id);
+            let f = fract(q);
+            let across = abs(f.x - (0.2 + 0.6 * Math.random_2d(id + vec2(5.0, 1.0)))) * cell;
+            // Each drop starts at its own height, so the cells don't line up into rows.
+            let y = fract(f.y - Math.random_2d(id + vec2(2.0, 9.0)));
+            let along = smoothstep(0.0, 0.3, y) * (1.0 - smoothstep(0.3, 0.36, y));
+            return step(0.55, r) * (1.0 - smoothstep(0.25, 0.9, across)) * along;
         }
     }
 
@@ -257,7 +278,8 @@ script_mod! {
             pixel: fn() {
                 if self.retro > 0.5 { return mix(#c0c0c0, #404040, self.dark); }
                 if self.aero > 0.5 { return Aero.wallpaper(self.rect_pos + self.pos * self.rect_size, self.dark); }
-                return NapasMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0, self.dark);
+                // Glass: clear, so the wallpaper and weather under the whole UI show through.
+                return #00000000;
             }
         }
     }
@@ -269,17 +291,27 @@ script_mod! {
             // 90s skin: 1 draws the island as a sunken field instead of a raised panel.
             sunk: uniform(0.0)
             corner: uniform(33.0)
-            transmission: uniform(0.68)
-            surface_alpha: uniform(0.85)
+            transmission: uniform(0.72)
+            surface_alpha: uniform(0.94)
             tint: uniform(#(skin::color(0x1c2532, 0xf6f7fb, 0x404040, 0xc0c0c0, 0x16243a, 0xf1f5fb)))
-            edge_light: uniform(0.34)
+            edge_light: uniform(0.8)
             lens_strength: uniform(8.0)
             frost: uniform(50.0)
             aero: uniform(AERO)
+            plain: uniform(PLAIN)
             dark: uniform(DARK)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
                 if self.retro > 0.5 { return Retro.bevel(p, self.rect_size, vec4(self.tint.rgb, 1.0), self.sunk, self.dark); }
+                if self.plain > 0.5 {
+                    // A flat panel with a hairline, no light or lens.
+                    let flat = Sdf2d.viewport(p);
+                    let r = max(0.0, (min(self.corner, min(self.rect_size.x, self.rect_size.y)) - 1.0) * 0.25);
+                    flat.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, r);
+                    flat.fill_keep(vec4(self.tint.rgb, 1.0));
+                    flat.stroke(mix(#x0000000f, #xffffff0d, self.dark), 1.0);
+                    return flat.result;
+                }
                 if self.aero > 0.5 {
                     let sdf = Sdf2d.viewport(p);
                     sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, mix(6.0, 1.0, self.sunk));
@@ -305,25 +337,26 @@ script_mod! {
                 let face = step(q.y, q.x);
                 let direction = mix(vec2(face, 1.0 - face), corner_normal / max(0.001, corner_length), step(0.001, corner_length));
                 let normal = sign(local) * direction;
+                // Liquid glass: a thick rounded edge bends the wallpaper outward (lens),
+                // light from the top left lights that edge, a weaker bounce lights the
+                // bottom right, and a thin bright rim closes the shape.
                 let depth = -sdf.shape;
-                let bevel = clamp(curve * 0.45, 1.5, 6.0);
-                let lens = 1.0 - smoothstep(0.0, bevel, depth);
-                let sample_pos = p - normal * (lens * lens * self.lens_strength);
+                let band = clamp(curve * 0.7, 4.0, 16.0);
+                let lens = 1.0 - smoothstep(0.0, band, depth);
+                let sample_pos = p - normal * (lens * lens * self.lens_strength * 2.5);
                 let sample = NapasMaterial.backdrop(self.rect_pos + sample_pos, self.frost, self.dark);
                 let glass = mix(self.tint.rgb, sample.rgb, self.transmission);
 
-                let diagonal = dot(self.pos, vec2(0.55, 0.45));
-                let upper = pow(max(0.0, dot(normal, vec2(-0.63, -0.78))), 3.0);
-                let lower = pow(max(0.0, dot(normal, vec2(0.63, 0.78))), 3.0);
-                let top_left = upper * (1.0 - smoothstep(0.18, 0.86, diagonal));
-                let bottom_right = lower * smoothstep(0.28, 0.93, diagonal);
-                let rim_light = top_left + bottom_right * 0.83;
-                let sheen = self.edge_light * (rim_light * lens * 0.25 + exp(-p.y * 0.12) * 0.08);
-                let reflection = mix(#ffffff, #c8e5ff, self.dark);
-                let lit = mix(glass, reflection.rgb, sheen) + NapasMaterial.grain(self.rect_pos + p);
+                let facing = dot(normal, vec2(-0.6, -0.8));
+                let rim_light = pow(max(0.0, facing), 2.0) + 0.6 * pow(max(0.0, -facing), 2.0);
+                let inner = pow(lens, 2.5) * (0.3 + 0.7 * rim_light);
+                let specular = (1.0 - smoothstep(0.0, 0.45, self.pos.y)) * 0.05;
+                let white = mix(#ffffff, #d8e8ff, self.dark);
+                let sheen = clamp(self.edge_light * (inner * 0.5 + specular), 0.0, 0.6);
+                let lit = mix(glass, white.rgb, sheen) + NapasMaterial.grain(self.rect_pos + p);
                 // Sdf2d takes straight color here, then premultiplies it with the coverage.
                 sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
-                sdf.stroke(vec4(0.79, 0.90, 1.0, 0.11 + self.edge_light * rim_light), 0.7);
+                sdf.stroke(vec4(white.rgb, 0.12 + 0.75 * self.edge_light * rim_light), 1.0);
                 return sdf.result;
             }
         }
@@ -331,7 +364,7 @@ script_mod! {
 
     let GlassCapsule = GlassIsland{
         draw_bg +: {
-            corner: 99.0, transmission: 0.56, surface_alpha: 0.77, tint: (C_SURFACE), edge_light: 0.32
+            corner: 99.0, transmission: 0.66, surface_alpha: 0.94, tint: (C_SURFACE), edge_light: 0.85
             lens_strength: 9.0, frost: 26.0
         }
     }
@@ -352,8 +385,8 @@ script_mod! {
         draw_bg +: {
             top_color: uniform(G_BUBBLE_TOP)
             bottom_color: uniform(G_BUBBLE_LOW)
-            transmission: uniform(0.28)
-            surface_alpha: uniform(0.76)
+            transmission: uniform(0.5)
+            surface_alpha: uniform(0.9)
             frost: uniform(80.0)
             left_corner: uniform(3.0)
             right_corner: uniform(7.0)
@@ -361,9 +394,16 @@ script_mod! {
             // 90s skin: own messages are raised grey buttons, others yellow tooltips.
             own: uniform(0.0)
             aero: uniform(AERO)
+            plain: uniform(PLAIN)
             dark: uniform(DARK)
             pixel: fn() {
                 let p = self.pos * self.rect_size;
+                if self.plain > 0.5 {
+                    let flat = Sdf2d.viewport(p);
+                    flat.box_all(0.0, 0.0, self.rect_size.x, self.rect_size.y, 10.0, 10.0, self.right_corner + 3.0, self.left_corner + 3.0);
+                    flat.fill(vec4(self.top_color.rgb, 1.0));
+                    return flat.result;
+                }
                 if self.retro > 0.5 {
                     if self.own > 0.5 { return Retro.bevel(p, self.rect_size, mix(#c0c0c0, #404040, self.dark), 0.0, self.dark); }
                     return Retro.frame(p, self.rect_size, mix(#ffffe1, #3a3a28, self.dark), self.dark);
@@ -394,9 +434,9 @@ script_mod! {
                 let highlight = exp(-p.y * 0.19) * (0.44 + 0.56 * (1.0 - self.pos.x));
                 let bounce = exp(-(self.rect_size.y - p.y) * 0.35) * self.pos.x;
                 let reflection = mix(#ffffff, #c8e5ff, self.dark);
-                let lit = mix(glass, reflection.rgb, highlight * 0.055) + NapasMaterial.grain(self.rect_pos + p);
+                let lit = mix(glass, reflection.rgb, highlight * 0.09 + edge * 0.08) + NapasMaterial.grain(self.rect_pos + p);
                 sdf.fill_keep(vec4(clamp(lit, vec3(0.0), vec3(1.0)), self.surface_alpha));
-                sdf.stroke(vec4(0.77, 0.87, 0.98, 0.09 + highlight * 0.16 + bounce * 0.20), 0.7);
+                sdf.stroke(vec4(reflection.rgb, 0.14 + highlight * 0.45 + bounce * 0.35), 1.0);
                 return sdf.result;
             }
         }
@@ -405,7 +445,7 @@ script_mod! {
     let LocalBubble = IncomingBubble{
         draw_bg +: {
             top_color: (G_OWN_TOP), bottom_color: (G_OWN_LOW)
-            transmission: 0.09, surface_alpha: 0.98, frost: 34.0
+            transmission: 0.22, surface_alpha: 0.97, frost: 34.0
             left_corner: 7.0, right_corner: 3.0, own: 1.0
         }
     }
@@ -568,13 +608,14 @@ script_mod! {
     let FrostedSurface = LensedRoundedView{
         width: Fill, height: Fill
         draw_bg +: {
-            corner_radius: #(skin::pick(16.0, 0.0, 0.0))
-            blur_level: #(skin::pick(4.0, 0.0, 0.0))
+            corner_radius: #(skin::pick(11.0, 0.0, 0.0))
+            blur_level: #(skin::pick4(4.0, 0.0, 0.0, 0.0))
             edge_blur_level: 0.0
-            lensing_strength: 0.0
+            lensing_strength: #(skin::pick4(10.0, 0.0, 0.0, 0.0))
             tint_color: (C_SURFACE)
-            tint_alpha: #(skin::pick(0.62, 1.0, 1.0))
-            rim_alpha: #(skin::pick(0.18, 0.0, 0.0))
+            tint_alpha: #(skin::pick4(0.5, 1.0, 1.0, 1.0))
+            rim_alpha: #(skin::pick4(0.6, 0.0, 0.0, 0.08))
+            specular_strength: #(skin::pick4(0.04, 0.0, 0.0, 0.0))
             fallback_color: (C_SURFACE)
             // A tight, faint shadow: the stock 18 px halo read as a dark smear.
             shadow_radius: 8.0
@@ -689,10 +730,13 @@ script_mod! {
         draw_text +: { text_style: theme.font_regular { font_size: 9.5 } }
     }
 
+    // In the glass skin the chosen service is a soft frosted pill, not a filled tab.
     let ServiceButton = SelectorButton{
-        width: 118, height: 34
+        width: #(skin::pick(104.0, 118.0, 118.0)), height: #(skin::pick(30.0, 34.0, 34.0))
         draw_bg +: {
-            corner: 99.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM)
+            corner: 99.0
+            selected_top: #(skin::rgba(0xffffff26, 0xffffffd9, 0x505050ff, 0xd4d4d4ff, 0x2a4d7dff, 0xdcebfcff))
+            selected_bottom: #(skin::rgba(0xffffff14, 0xffffffb3, 0x505050ff, 0xd4d4d4ff, 0x244576ff, 0xc1dbfcff))
         }
     }
 
@@ -1244,6 +1288,45 @@ script_mod! {
                 body +: {
                     workspace := View{
                     width: Fill, height: Fill, flow: Overlay, event_order: EventOrder.Up
+                    // The glass wallpaper, once, under every screen.
+                    View{
+                        width: Fill, height: Fill, show_bg: true
+                        draw_bg +: {
+                            dark: uniform(DARK)
+                            plain: uniform(PLAIN)
+                            bg: uniform(C_BG)
+                            pixel: fn() {
+                                if self.plain > 0.5 { return self.bg; }
+                                return NapasMaterial.backdrop(self.rect_pos + self.pos * self.rect_size, 0.0, self.dark);
+                            }
+                        }
+                    }
+                    // Snow or rain on the wallpaper only: the glass islands with text cover it.
+                    // Reads `draw_pass.time`, so while it is on the window repaints every frame;
+                    // hidden (no weather) it costs nothing.
+                    weather_layer := View{
+                        width: Fill, height: Fill, visible: #(skin::weather_on())
+                        show_bg: true
+                        draw_bg +: {
+                            weather: uniform(#(skin::weather()))
+                            dark: uniform(DARK)
+                            pixel: fn() {
+                                let p = self.pos * self.rect_size;
+                                let t = self.draw_pass.time;
+                                if self.weather > 1.5 {
+                                    let near = Weather.rain(p, t, 34.0, 900.0, 26.0);
+                                    let far = Weather.rain(p + vec2(13.0, 0.0), t, 23.0, 620.0, 16.0) * 0.5;
+                                    let a = max(near, far) * mix(0.22, 0.28, self.dark);
+                                    return vec4(mix(#x4a6f98, #xc4dcff, self.dark).rgb * a, a);
+                                }
+                                let near = Weather.snow(p, t, 80.0, 40.0, 2.6);
+                                let mid = Weather.snow(p + vec2(31.0, 17.0), t, 56.0, 26.0, 1.9) * 0.6;
+                                let far = Weather.snow(p + vec2(11.0, 53.0), t, 38.0, 15.0, 1.3) * 0.35;
+                                let a = max(near, max(mid, far)) * mix(0.55, 0.6, self.dark);
+                                return vec4(mix(#xf4f8ff, #xffffff, self.dark).rgb * a, a);
+                            }
+                        }
+                    }
                     app_body := View{
                     width: Fill, height: Fill, flow: Down
                     Surface{
@@ -1264,26 +1347,34 @@ script_mod! {
                                 }
                             }
                         }
-                        persona_pick := DropDown{ width: 190, margin: Inset{ right: 16 } }
-                        home_service := ServiceButton{ text: "Главная" }
-                        discord_service := ServiceButton{ text: "Discord" }
-                        telegram_service := ServiceButton{ text: "Telegram", visible: false }
-                        music_service := ServiceButton{ text: "Музыка", visible: false }
+                        persona_pick := MessageMenuItem{
+                            width: 190, height: 30, margin: Inset{ right: 16 }
+                            icon_walk: Walk{ width: 14, height: 14 }
+                            draw_icon +: { svg: crate_resource("self:resources/icons/chevron-down.svg") }
+                        }
+                        service_tabs := GlassCapsule{
+                            width: Fit, height: Fit, flow: Right, spacing: 2, padding: 3
+                            draw_bg +: { transmission: 0.78, edge_light: 0.6 }
+                            home_service := ServiceButton{ text: "Главная" }
+                            discord_service := ServiceButton{ text: "Discord" }
+                            telegram_service := ServiceButton{ text: "Telegram", visible: false }
+                            music_service := ServiceButton{ text: "Музыка", visible: false }
+                        }
                     }
                     View{
                     width: Fill, height: Fill, flow: Overlay
                     chat_root := Surface{
                         width: Fill, height: Fill
                         flow: Right
-                        padding: 0
-                        spacing: 1
+                        padding: #(skin::pick4(10.0, 0.0, 0.0, 0.0))
+                        spacing: #(skin::pick4(10.0, 1.0, 1.0, 1.0))
 
                         navigation := GlassIsland{
                             width: Fit, height: Fill, flow: Right
-                            draw_bg +: { corner: 2.0, tint: (C_SURFACE), transmission: 0.07, surface_alpha: 1.0, edge_light: 0.02, sunk: 1.0 }
+                            draw_bg +: { corner: #(skin::pick4(49.0, 49.0, 49.0, 1.0)), tint: (C_SURFACE), transmission: 0.62, surface_alpha: 0.96, edge_light: 0.9, frost: 60.0, sunk: 1.0 }
 
                             telegram_rail := SolidView{
-                                visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: (C_PANEL) }
+                                visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: (C_PANEL_BG) }
                                 padding: Inset{ top: 16, bottom: 16 }, spacing: 8
                                 View{
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
@@ -1342,7 +1433,7 @@ script_mod! {
                                 }
                                 View{
                                     width: Fill, height: 56, padding: Inset{left: 8, right: 8}, align: Align{y: 0.5}
-                                    show_bg: true, draw_bg +: { color: (C_PANEL) }
+                                    show_bg: true, draw_bg +: { color: (C_PANEL_BG) }
                                     search_box := GlassCapsule{
                                         width: Fill, height: 36, flow: Right, align: Align{ y: 0.5 }
                                         padding: Inset{ left: 12, right: 8 }, spacing: 4
@@ -1437,7 +1528,7 @@ script_mod! {
 
                         conversation := GlassIsland{
                             width: Fill, height: Fill, flow: Down, event_order: EventOrder.Up, new_batch: true
-                            draw_bg +: { corner: 1.0, transmission: 0.87, surface_alpha: 0.76, tint: (C_CHAT), edge_light: 0.02, frost: 38.0, sunk: 1.0 }
+                            draw_bg +: { corner: #(skin::pick4(49.0, 49.0, 49.0, 1.0)), transmission: 0.66, surface_alpha: 0.96, tint: (C_CHAT), edge_light: 0.9, frost: 60.0, sunk: 1.0 }
 
                             chat_top := View{
                                 width: Fill, height: Fit, flow: Down, spacing: 4
@@ -1446,7 +1537,7 @@ script_mod! {
                                     width: Fill, height: 56, flow: Right
                                     align: Align{ y: 0.5 }, cursor: Default
                                     padding: Inset{ left: 12, right: 12 }, spacing: 12
-                                    show_bg: true, draw_bg +: { color: (C_PANEL) }
+                                    show_bg: true, draw_bg +: { color: (C_PANEL_BG) }
                                     nav_toggle := ChatAction{ text: "Меню", visible: false }
                                     // Searches this chat's messages; the chat list search looks for chats.
                                     chat_search := SearchInput{ width: Fill, visible: false, empty_text: "Поиск в чате" }
@@ -2176,11 +2267,18 @@ script_mod! {
                                     skin_glass := SegmentButton{ width: 200, height: 34, text: "Тёмное стекло" }
                                     skin_retro := SegmentButton{ width: 200, height: 34, text: "90-е" }
                                     skin_aero := SegmentButton{ width: 200, height: 34, text: "Windows 7" }
+                                    skin_plain := SegmentButton{ width: 200, height: 34, text: "Обычный" }
                                 }
                                 View{
                                     width: Fill, height: Fit, flow: Right, spacing: 8
                                     skin_dark := SegmentButton{ width: 200, height: 34, text: "Тёмная" }
                                     skin_light := SegmentButton{ width: 200, height: 34, text: "Светлая" }
+                                }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, spacing: 8
+                                    weather_none := SegmentButton{ width: 200, height: 34, text: "Без погоды" }
+                                    weather_snow := SegmentButton{ width: 200, height: 34, text: "Снег" }
+                                    weather_rain := SegmentButton{ width: 200, height: 34, text: "Дождь" }
                                 }
                             }
                             SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
@@ -2555,6 +2653,39 @@ script_mod! {
                         }
                     }
                     }
+                    // Persona switcher: groups on click, the group's personas on hover.
+                    persona_groups := View{
+                        width: 220, height: Fit, visible: false
+                        FrostedSurface{
+                            height: Fit, flow: Down, padding: 8, spacing: 2
+                                persona_group_0 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                persona_group_1 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                persona_group_2 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                persona_group_3 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                persona_group_4 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                persona_group_5 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                persona_group_6 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                persona_group_7 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                        }
+                    }
+                    persona_people := View{
+                        width: 220, height: Fit, visible: false
+                        FrostedSurface{
+                            height: Fit, flow: Down, padding: 8, spacing: 2
+                                persona_person_0 := MessageMenuItem{ visible: false }
+                                persona_person_1 := MessageMenuItem{ visible: false }
+                                persona_person_2 := MessageMenuItem{ visible: false }
+                                persona_person_3 := MessageMenuItem{ visible: false }
+                                persona_person_4 := MessageMenuItem{ visible: false }
+                                persona_person_5 := MessageMenuItem{ visible: false }
+                                persona_person_6 := MessageMenuItem{ visible: false }
+                                persona_person_7 := MessageMenuItem{ visible: false }
+                                persona_person_8 := MessageMenuItem{ visible: false }
+                                persona_person_9 := MessageMenuItem{ visible: false }
+                                persona_person_10 := MessageMenuItem{ visible: false }
+                                persona_person_11 := MessageMenuItem{ visible: false }
+                        }
+                    }
                 }
             }
             // Island over every window of the desktop while Napas is in the background.
@@ -2712,6 +2843,9 @@ pub struct App {
     personas: napas_core::personas::Registry,
     #[rust]
     personas_loaded: bool,
+    /// The group whose people the open persona menu shows.
+    #[rust]
+    persona_menu_group: Option<usize>,
     #[rust]
     persona_error: Option<String>,
     #[rust]
@@ -2792,6 +2926,9 @@ impl AppMain for App {
         }
         #[cfg(feature = "telegram")]
         if self.overlay_event(cx, event) {
+            return;
+        }
+        if self.persona_menu_event(cx, event) {
             return;
         }
         if self.message_menu_event(cx, event) {

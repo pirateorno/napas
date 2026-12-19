@@ -156,7 +156,7 @@ impl App {
             }
             Event::Actions(actions) if self.vault.is_some() => {
                 use crate::skin::{self, Skin};
-                for (id, kind) in [(ids!(skin_glass), Skin::Glass), (ids!(skin_retro), Skin::Retro), (ids!(skin_aero), Skin::Aero)] {
+                for (id, kind) in [(ids!(skin_glass), Skin::Glass), (ids!(skin_retro), Skin::Retro), (ids!(skin_aero), Skin::Aero), (ids!(skin_plain), Skin::Plain)] {
                     if self.ui.button(cx, id).clicked(actions) {
                         skin::switch(cx, kind, skin::is_dark());
                         return true;
@@ -165,6 +165,15 @@ impl App {
                 for (id, dark) in [(ids!(skin_dark), true), (ids!(skin_light), false)] {
                     if self.ui.button(cx, id).clicked(actions) {
                         skin::switch(cx, skin::current(), dark);
+                        return true;
+                    }
+                }
+                for (id, kind) in [(ids!(weather_none), 0), (ids!(weather_snow), 1), (ids!(weather_rain), 2)] {
+                    if self.ui.button(cx, id).clicked(actions) {
+                        skin::switch_weather(cx, kind);
+                        // A style reload keeps `visible` as it was, so the layer is shown here.
+                        self.ui.view(cx, ids!(weather_layer)).set_visible(cx, kind != 0);
+                        self.ui.redraw(cx);
                         return true;
                     }
                 }

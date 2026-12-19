@@ -112,6 +112,16 @@ struct HistoryTask {
 
 /// How often the presence tracker asks Telegram about the accounts it watches.
 const PRESENCE_POLL: Duration = Duration::from_secs(60);
+/// How often the worker compares the wall clock with its own timers to notice a PC sleep.
+const WAKE_POLL: Duration = Duration::from_secs(5);
+/// A wall-clock jump this large between two polls means the PC slept (or the clock moved).
+const WAKE_GAP: Duration = Duration::from_secs(30);
+
+/// After a sleep the socket is dead without an error until the next ping times out (up to
+/// ~75 s): the wall clock jumping past the poll interval is the sign to reconnect right away.
+fn woke_up(last: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    now.duration_since(last).is_ok_and(|gap| gap >= WAKE_GAP)
+}
 
 type StickerDownload =
     std::pin::Pin<Box<dyn Future<Output = napas_telegram::Result<Vec<u8>>> + Send>>;
@@ -329,8 +339,21 @@ impl Actor {
     async fn run_commands(&mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
         let mut presence_tick = tokio::time::interval(PRESENCE_POLL);
         presence_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut wake_tick = tokio::time::interval(WAKE_POLL);
+        wake_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut wall = std::time::SystemTime::now();
         loop {
             tokio::select! {
+                _ = wake_tick.tick() => {
+                    let now = std::time::SystemTime::now();
+                    if woke_up(wall, now) && (self.live.is_some() || self.reconnect_at.is_some()) {
+                        self.emit(Response::Status("Восстанавливаю соединение после сна…".into()));
+                        self.reconnect_at = None;
+                        self.reconnect_delay = FIRST_RETRY;
+                        self.reconnect().await;
+                    }
+                    wall = now;
+                }
                 _ = presence_tick.tick() => {
                     if let Some(live) = &mut self.live && live.events.is_some() {
                         live.poll_presence().await;
@@ -869,6 +892,15 @@ async fn transfer<T>(operation: impl Future<Output = napas_telegram::Result<T>>)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wall_clock_jump_is_a_wake_up() {
+        let start = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(!super::woke_up(start, start + super::WAKE_POLL));
+        assert!(super::woke_up(start, start + Duration::from_secs(3600)));
+        // The clock moved back: not a sleep.
+        assert!(!super::woke_up(start, start - Duration::from_secs(3600)));
+    }
+
     use super::*;
     use makepad_widgets::ToUIReceiver;
 

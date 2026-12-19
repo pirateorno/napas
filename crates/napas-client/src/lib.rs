@@ -2828,11 +2828,36 @@ app_main!(App);
 // Makepad 2 reserves the OS main thread for its platform event loop.
 #[cfg(not(target_os = "android"))]
 pub fn run() {
+    log_panics();
     #[cfg(all(windows, feature = "telegram"))]
     let _paste_hook = telegram_media::windows_paste::Hook::install();
     #[cfg(windows)]
     let _guard = guard::Guard::install();
     main();
+}
+
+/// Appends where and when each panic happened to `crashes.log` in the profile. Only the code
+/// location: the panic text may quote message bodies or names, and the log is not encrypted.
+fn log_panics() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let line = crash_line(napas_discord::local::unix_millis(), info.location());
+        let path = chat_worker::profile().join("crashes.log");
+        // Kept short: a file over 64 KiB starts over.
+        let append = std::fs::metadata(&path).is_ok_and(|meta| meta.len() < 64 * 1024);
+        let file = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&path);
+        if let Ok(mut file) = file {
+            use std::io::Write;
+            let _ = writeln!(file, "{line}");
+        }
+        previous(info);
+    }));
+}
+
+fn crash_line(unix_ms: i64, location: Option<&std::panic::Location<'_>>) -> String {
+    let thread = std::thread::current();
+    let place = location.map_or_else(|| "?".into(), |at| format!("{}:{}", at.file(), at.line()));
+    format!("{unix_ms} panic in thread {} at {place} (v{})", thread.name().unwrap_or("?"), env!("CARGO_PKG_VERSION"))
 }
 
 #[derive(Script, ScriptHook)]
@@ -2965,6 +2990,15 @@ mod tests {
     use napas_core::{model::ServiceId, storage::StorageEngine};
 
     use super::*;
+
+    #[test]
+    #[track_caller]
+    fn a_crash_line_names_only_the_code_place() {
+        let line = crash_line(42, Some(std::panic::Location::caller()));
+        assert!(line.starts_with("42 panic in thread "), "{line}");
+        assert!(line.contains("lib.rs:"), "{line}");
+        assert!(crash_line(1, None).contains(" at ? "));
+    }
 
     fn wait_for(app: &mut App, cx: &mut Cx, ready: impl Fn(&App, &Cx) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);

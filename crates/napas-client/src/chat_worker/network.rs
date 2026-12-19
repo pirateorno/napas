@@ -61,7 +61,7 @@ impl Live {
         output: &ToUISender<Response>,
     ) -> Result<(), ()> {
         let response = match request {
-            Request::Open(revision, channel, anchor) => {
+            Request::Open(revision, channel, anchor, _) => {
                 if !self
                     .cache
                     .state()

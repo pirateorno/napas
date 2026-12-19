@@ -326,10 +326,10 @@ impl App {
             self.switch_chat_session(cx, Some(session));
         }
         let account = connected.account;
-        let storage = if account.saved {
-            "вход сохранён в системном хранилище"
-        } else {
-            "сохранить вход не удалось, он действует до закрытия Napas"
+        let storage = match account.saved {
+            Some(true) => "вход сохранён в системном хранилище",
+            Some(false) => "сохранить вход не удалось, он действует до закрытия Napas",
+            None => "системное хранилище не ответило: вход может остаться сохранённым. Чтобы стереть его, нажмите «Выйти»",
         };
         self.status(cx, &format!("Вход выполнен: {}, {storage}", account.name));
         self.ui
@@ -485,7 +485,7 @@ mod tests {
             .send(LoginEvent::Validated(Ok(ConnectedAccount {
                 account: Account {
                     name: "Мира".into(),
-                    saved: true,
+                    saved: Some(true),
                 },
                 #[cfg(feature = "discord-login")]
                 session: None,

@@ -3045,7 +3045,7 @@ mod tests {
         );
         assert_eq!(app.ui.label(&cx, ids!(service_title)).text(), "Чаты");
         assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Илья");
-        let Ok(Request::Open(revision, selected, None)) = requests.try_recv() else {
+        let Ok(Request::Open(revision, selected, None, _)) = requests.try_recv() else {
             panic!("opens a Telegram chat")
         };
         assert_eq!(selected, channel_id);
@@ -3933,7 +3933,7 @@ mod tests {
             target_button,
             Some((nav.widget_uid(), first.widget_uid())),
         );
-        let Ok(Request::Open(revision, selected, None)) = requests.try_recv() else {
+        let Ok(Request::Open(revision, selected, None, _)) = requests.try_recv() else {
             panic!("opens the destination chat");
         };
         assert_eq!(selected, broadcast_id);
@@ -3963,7 +3963,7 @@ mod tests {
         let jump = app.ui.widget(&cx, ids!(pinned_jump));
         click(&mut app, &mut cx, jump, None);
         assert!(matches!(requests.try_recv(),
-            Ok(Request::Open(page, channel, Some(message)))
+            Ok(Request::Open(page, channel, Some(message), _))
                 if page > revision && channel == broadcast_id && message == update.id
         ));
         let options = app.ui.widget(&cx, ids!(dialog_options_toggle));
@@ -3986,7 +3986,7 @@ mod tests {
         let saved = app.ui.widget(&cx, ids!(saved_messages));
         click(&mut app, &mut cx, saved, None);
         assert!(
-            matches!(requests.try_recv(), Ok(Request::Open(_, channel, None)) if channel == id("1"))
+            matches!(requests.try_recv(), Ok(Request::Open(_, channel, None, _)) if channel == id("1"))
         );
         assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Избранное");
         deliver(

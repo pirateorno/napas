@@ -11,6 +11,9 @@ pub struct DialogState {
     /// The account may remove and restrict members of this group.
     #[serde(default)]
     pub can_moderate: bool,
+    /// The account may also make others admins (`add_admins`, or the creator).
+    #[serde(default)]
+    pub can_promote: bool,
     #[serde(default)]
     pub subscribers: Option<i32>,
     /// None for older sessions, zero when Telegram reports no photo.

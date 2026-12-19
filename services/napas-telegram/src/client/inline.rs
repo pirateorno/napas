@@ -115,7 +115,23 @@ impl TelegramClient {
                     clear_draft: true,
                     hide_via: false,
                     peer: peer.into(),
-                    reply_to: None,
+                    // In a topic the result must reply to its root, or it lands in General.
+                    reply_to: crate::convert::topic_of(&channel)
+                        .filter(|&topic| topic != crate::convert::GENERAL_TOPIC)
+                        .map(|topic| {
+                            tl::enums::InputReplyTo::Message(tl::types::InputReplyToMessage {
+                                reply_to_msg_id: topic,
+                                top_msg_id: Some(topic),
+                                reply_to_peer_id: None,
+                                quote_text: None,
+                                quote_rich: None,
+                                quote_entities: None,
+                                quote_offset: None,
+                                monoforum_peer_id: None,
+                                todo_item_id: None,
+                                poll_option: None,
+                            })
+                        }),
                     random_id: super::forum::random_id(),
                     query_id,
                     id,

@@ -32,7 +32,7 @@ impl App {
         let revision = self.chat.page_revision + 1;
         if !self
             .chat
-            .send(Request::Open(revision, id.clone(), anchor.clone()))
+            .send(Request::Open(revision, id.clone(), anchor.clone(), !self.chat.auto_opened))
         {
             self.status(cx, "Не удалось поставить загрузку в очередь");
             return;

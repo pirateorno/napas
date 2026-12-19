@@ -425,7 +425,9 @@ impl App {
                     .set_text(cx, text.as_deref().unwrap_or("Загружаю профиль…"));
                 "Информация".to_owned()
             }
-            Some(Modal::Moderation { name, author, .. }) => {
+            Some(Modal::Moderation { name, author, group }) => {
+                let promote = self.chat.dialog_state(group).can_promote;
+                self.ui.button(cx, ids!(menu_promote)).set_visible(cx, promote);
                 self.ui.button(cx, ids!(menu_kick)).set_text(
                     cx,
                     if self.chat.confirm_kick.as_ref() == Some(author) {
@@ -486,7 +488,7 @@ impl App {
             Moderation::Mute
         } else if clicked(self, cx, ids!(menu_unrestrict)) {
             Moderation::Unrestrict
-        } else if clicked(self, cx, ids!(menu_promote)) {
+        } else if clicked(self, cx, ids!(menu_promote)) && self.chat.dialog_state(&group).can_promote {
             Moderation::Promote
         } else if clicked(self, cx, ids!(menu_kick)) {
             if self.chat.confirm_kick.as_ref() != Some(&author) {

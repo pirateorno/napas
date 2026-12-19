@@ -303,7 +303,7 @@ impl App {
             if profile.first_name.is_empty() {
                 self.own_status(cx, "Имя не может быть пустым");
             } else {
-                self.chat.own_profile = Some(profile.clone());
+                // The confirmed profile changes only when the server answers.
                 self.edit_own_profile(cx, OwnProfileEdit::Save(profile, old.username), "Сохраняю…");
             }
             return true;

@@ -185,7 +185,9 @@ pub enum Request {
     DownloadFile(EntityId, EntityId, PathBuf, Option<i64>),
     #[cfg(feature = "discord-login")]
     Session(Option<Box<(napas_discord::DiscordClient, napas_discord::Ready)>>),
-    Open(u64, EntityId, Option<EntityId>),
+    /// Revision, chat, anchor, and whether opening it may mark it read (false when the app
+    /// picked it after a list load, not the user).
+    Open(u64, EntityId, Option<EntityId>, bool),
     #[cfg(feature = "telegram")]
     OlderHistory(u64, EntityId, EntityId),
     #[cfg(feature = "telegram")]
@@ -740,7 +742,7 @@ fn start_worker(
                 | Request::EditFolder(..)
                 | Request::Schedule(..)
                 | Request::ArchiveChat(..) => unreachable!(),
-                Request::Open(revision, channel, anchor) => {
+                Request::Open(revision, channel, anchor, _) => {
                     let result = local
                         .open_channel(&channel, anchor.as_ref())
                         .map_err(Into::into);

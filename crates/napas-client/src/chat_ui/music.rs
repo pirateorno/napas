@@ -104,7 +104,9 @@ fn clock(ms: u32) -> String {
 impl App {
     pub(super) fn start_music(&mut self, cx: &mut Cx) {
         let sender = self.chat.music.incoming.sender();
-        self.chat.music.outgoing = Some(spotify_worker::start(sender));
+        // The active Persona's proxy: Spotify never connects from the real address of a proxied one.
+        let proxy = self.persona_passport().proxy;
+        self.chat.music.outgoing = Some(spotify_worker::start(sender, proxy));
         self.refresh_music(cx);
     }
 

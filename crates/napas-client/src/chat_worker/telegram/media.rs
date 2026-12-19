@@ -298,6 +298,8 @@ impl Actor {
             };
             match note {
                 Ok(Encoded::Voice(note)) => {
+                    // The recording exists only here: a failed send keeps it as a file.
+                    let backup = note.ogg.clone();
                     let send = live.client.send_voice(
                         &row.message.channel,
                         note,
@@ -306,15 +308,18 @@ impl Actor {
                         row.reply_to.as_ref(),
                     );
                     self.media.spawn(async move {
-                        MediaResult::Sent(Box::new((row, transfer(send).await)))
+                        let result = keep_unsent(transfer(send).await, &backup, "ogg");
+                        MediaResult::Sent(Box::new((row, result)))
                     });
                 }
                 Ok(Encoded::Round(round)) => {
+                    let backup = round.mp4.clone();
                     let send =
                         live.client
                             .send_round(&row.message.channel, round, row.reply_to.as_ref());
                     self.media.spawn(async move {
-                        MediaResult::Sent(Box::new((row, transfer(send).await)))
+                        let result = keep_unsent(transfer(send).await, &backup, "mp4");
+                        MediaResult::Sent(Box::new((row, result)))
                     });
                 }
                 Err(error) => {
@@ -463,6 +468,22 @@ pub(super) async fn decode_image(
 /// Decodes a voice note from the media cache, or downloads it. Returns the
 /// downloaded file when it should enter the cache.
 /// A recording encoded off the actor thread.
+/// On a failed send, writes the recording next to the user's downloads (it would otherwise be
+/// lost with the local row) and says where. Not encrypted: the user asked to send it anyway.
+fn keep_unsent<T>(result: ChatResult<T>, bytes: &[u8], extension: &str) -> ChatResult<T> {
+    let Err(error) = result else { return result };
+    let folder = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|home| PathBuf::from(home).join("Downloads"))
+        .filter(|folder| folder.is_dir());
+    let Some(folder) = folder else { return Err(error) };
+    let path = folder.join(format!("Napas неотправленное {}.{extension}", napas_discord::local::unix_millis()));
+    match std::fs::write(&path, bytes) {
+        Ok(()) => Err(format!("{error}. Запись сохранена: {}", path.display()).into()),
+        Err(_) => Err(error),
+    }
+}
+
 enum Encoded {
     Voice(napas_telegram::VoiceNote),
     Round(napas_telegram::RoundVideo),

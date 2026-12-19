@@ -25,18 +25,19 @@ impl Actor {
         revision: u64,
         channel: EntityId,
         anchor: Option<EntityId>,
+        mark_read: bool,
     ) {
         self.cancel_history();
         self.cancel_full_photo();
         self.cancel_pinned_load();
         self.pinned_chat = Some((revision, channel.clone()));
         let Some(live) = &mut self.live else {
-            reply_disconnected(Request::Open(revision, channel, anchor), None, &self.output);
+            reply_disconnected(Request::Open(revision, channel, anchor, mark_read), None, &self.output);
             return;
         };
         if live.events.is_none() {
             reply_disconnected(
-                Request::Open(revision, channel, anchor),
+                Request::Open(revision, channel, anchor, mark_read),
                 Some(live),
                 &self.output,
             );
@@ -84,7 +85,7 @@ impl Actor {
                     })
             })
             .map(|id| live.client.message(&channel, id));
-        let mark_read = (anchor.is_none() && read.unread_count != Some(0) && !live.ghost)
+        let mark_read = (mark_read && anchor.is_none() && read.unread_count != Some(0) && !live.ghost)
             .then(|| live.client.mark_as_read(&channel));
         live.deleted_during_history = Some(HashSet::new());
         live.reactions_during_history = Some(HashMap::new());

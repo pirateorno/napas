@@ -105,6 +105,12 @@ impl Spotify {
     /// Reads the client ID like the Telegram keys: the process environment,
     /// then `NAPAS_ENV_FILE`, `.env` in the working directory or near the binary.
     pub fn from_env() -> Result<Self> {
+        Self::with_proxy(None)
+    }
+
+    /// Like `from_env`, but every request (sign-in, player, covers, lyrics) goes through
+    /// `proxy` only: when it is down, Spotify stays offline instead of connecting directly.
+    pub fn with_proxy(proxy: Option<&str>) -> Result<Self> {
         let client_id = env::var(CLIENT_ID)
             .ok()
             .or_else(|| dotenv_value(CLIENT_ID))
@@ -112,7 +118,13 @@ impl Spotify {
             .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
             .ok_or(SpotifyError::MissingClientId)?;
         // No redirects: covers and lyrics come only from the hosts checked before the request.
-        let http = Client::builder().connect_timeout(TIMEOUT).redirect(wreq::redirect::Policy::none()).build()?;
+        let mut builder = Client::builder().connect_timeout(TIMEOUT).redirect(wreq::redirect::Policy::none());
+        builder = match proxy {
+            // socks5h: names resolve at the proxy, so DNS does not leak the real address either.
+            Some(proxy) => builder.proxy(wreq::Proxy::all(proxy.replacen("socks5://", "socks5h://", 1))?),
+            None => builder.no_proxy(),
+        };
+        let http = builder.build()?;
         Ok(Self { http, client_id, access: None, refresh: None })
     }
 

@@ -30,7 +30,7 @@ pub(super) fn reply_unavailable(
     reason: &str,
 ) {
     let response = match request {
-        Request::Open(revision, channel, anchor) => {
+        Request::Open(revision, channel, anchor, _) => {
             let result = match live {
                 Some(live) => {
                     live.channel = Some(channel.clone());

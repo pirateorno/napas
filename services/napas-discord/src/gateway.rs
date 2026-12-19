@@ -74,6 +74,10 @@ impl GatewaySocket {
                 Message::Close(Some(frame)) if frame.code == 4004u16.into() => {
                     return Err(DiscordError::AuthenticationFailed);
                 }
+                // 4007 bad sequence, 4009 session timed out: Discord wants a fresh Identify.
+                Message::Close(Some(frame)) if [4007u16, 4009].iter().any(|code| frame.code == (*code).into()) => {
+                    return Ok(Some(GatewayEvent::InvalidSession { resumable: false }));
+                }
                 Message::Close(_) => return Ok(None),
                 Message::Binary(bytes) => {
                     if let Some(packet) = self.compressed.push(&bytes)? {

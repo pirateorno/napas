@@ -208,6 +208,18 @@ impl Worker {
     }
 }
 
+/// Requests that change something on the server; previews, lists and lookups are the rest.
+fn is_action(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Moderate(..)
+            | Request::OwnProfile(crate::chat_worker::OwnProfileEdit::Save(..) | crate::chat_worker::OwnProfileEdit::Photo(_))
+            | Request::SendInline(..)
+            | Request::BotButton(..)
+            | Request::Vote(..)
+    )
+}
+
 pub(super) fn start(profile: PathBuf, passport: Passport, output: ToUISender<Response>) -> Worker {
     let (commands, incoming) = mpsc::unbounded_channel();
     let (stop, stopped) = oneshot::channel();
@@ -253,6 +265,9 @@ struct Actor {
     pinned_load: Option<JoinHandle<ChatResult<Option<ChatMessage>>>>,
     media: JoinSet<MediaResult>,
     previews: JoinSet<Option<(u128, Vec<u8>)>>,
+    /// Changes the user asked for (moderation, profile, bot buttons, inline sends): leaving the
+    /// tab must not cancel them the way it cancels previews.
+    actions: JoinSet<Option<(u128, Vec<u8>)>>,
     uploads: HashMap<EntityId, EntityId>,
     full_photo: Option<(u64, AbortHandle)>,
     #[cfg(not(target_os = "android"))]
@@ -283,6 +298,7 @@ impl Actor {
             pinned_load: None,
             media: JoinSet::new(),
             previews: JoinSet::new(),
+            actions: JoinSet::new(),
             uploads: HashMap::new(),
             full_photo: None,
             #[cfg(not(target_os = "android"))]
@@ -349,8 +365,8 @@ impl Actor {
                     }
                     Some(Command::Login(command)) => self.login(command).await,
                     Some(Command::Chat(request, _slot)) => match *request {
-                        Request::Open(revision, channel, anchor) => {
-                            self.open_channel(revision, channel, anchor);
+                        Request::Open(revision, channel, anchor, mark_read) => {
+                            self.open_channel(revision, channel, anchor, mark_read);
                         }
                         Request::OlderHistory(revision, channel, before) => {
                             self.load_older(revision, channel, before);
@@ -396,7 +412,8 @@ impl Actor {
                             let refresh = matches!(&request, Request::ArchiveChat(..) | Request::MuteChat(..) | Request::JoinLink(..));
                             if let Some(live) = &mut self.live {
                                 if live.events.is_some() {
-                                    live.request(request, &self.output, &self.photo_slots, &mut self.previews).await;
+                                    let tasks = if is_action(&request) { &mut self.actions } else { &mut self.previews };
+                                    live.request(request, &self.output, &self.photo_slots, tasks).await;
                                 } else {
                                     reply_disconnected(request, Some(live), &self.output);
                                 }
@@ -438,6 +455,7 @@ impl Actor {
                         _ => {}
                     }
                 }
+                _ = self.actions.join_next(), if !self.actions.is_empty() => {}
                 result = self.previews.join_next(), if !self.previews.is_empty() => {
                     if let Some(Ok(Some((key, bytes)))) = result && let Some(live) = &mut self.live {
                         let _ = live.store.media().put(key, &bytes);
@@ -597,15 +615,22 @@ impl Actor {
         self.reconnect_channel = None;
         self.reconnect_delay = FIRST_RETRY;
         self.step(LoginStep::Connecting, "Выхожу из Telegram…");
-        if let Some(live) = &self.live {
-            let _ = tokio::time::timeout(Duration::from_secs(5), live.client.sign_out()).await;
-        }
+        // The local session always goes; whether the server revoked it is reported separately.
+        let revoked = match &self.live {
+            Some(live) => matches!(tokio::time::timeout(Duration::from_secs(5), live.client.sign_out()).await, Ok(Ok(()))),
+            None => false,
+        };
         self.stop_live().await;
         if let Some(session) = self.session.take() {
             let _ = session.close().await;
         }
         match TelegramSession::forget(&self.profile) {
-            Ok(()) => self.step(LoginStep::Retry, "Вы вышли из Telegram"),
+            Ok(()) if revoked => self.step(LoginStep::Retry, "Вы вышли из Telegram"),
+            Ok(()) => self.step(
+                LoginStep::Retry,
+                "Сессия удалена с этого ПК, но Telegram не подтвердил выход. \
+                 Проверьте «Устройства» в Telegram и завершите сеанс Napas там",
+            ),
             Err(error) => self.step(
                 LoginStep::Retry,
                 format!("Не удалось очистить сессию Telegram: {error}"),
@@ -700,9 +725,21 @@ impl Actor {
                 self.schedule_reconnect();
                 self.emit(Response::Status(format!("Переподключаю Telegram: {error}")));
             }
-            Ok(TelegramEvent::DialogsChanged) | Err(broadcast::error::RecvError::Lagged(_)) => {
+            Ok(TelegramEvent::DialogsChanged) => {
                 self.start_refresh();
                 self.start_pinned_load();
+            }
+            // Events were dropped: the open chat may miss edits, deletes and new messages, so
+            // its newest page is fetched again (without a read receipt).
+            // shortcut: reloads the latest page, losing a scrolled-up position; anchor on the
+            // first visible row if that matters.
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                self.start_refresh();
+                if let Some((revision, channel)) = self.pinned_chat.clone() {
+                    self.open_channel(revision, channel, None, false);
+                } else {
+                    self.start_pinned_load();
+                }
             }
             Ok(TelegramEvent::PinnedChanged(channel)) => {
                 if self

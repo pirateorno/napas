@@ -119,6 +119,11 @@ impl App {
             return;
         }
         self.stop_typing(cx);
+        // The typing pause has not saved it yet: store the open chat's draft before it is cleared.
+        #[cfg(feature = "telegram")]
+        if self.chat.is_telegram() {
+            self.save_open_draft(cx);
+        }
         if !self.chat.send(Request::Select(service)) {
             self.status(cx, "Не удалось переключить сервис");
             return;

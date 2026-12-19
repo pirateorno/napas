@@ -97,9 +97,9 @@ impl App {
     }
 
     pub(crate) fn draft_changed(&mut self, cx: &mut Cx, text: &str) {
-        // Typing pauses save the draft, so closing Napas keeps it.
+        // Typing pauses save the draft, so closing Napas keeps it. Editing a sent message is not one.
         #[cfg(feature = "telegram")]
-        if self.chat.is_telegram() {
+        if self.chat.is_telegram() && !matches!(self.chat.compose, Some(Compose::Edit(_))) {
             cx.stop_timer(self.chat.draft_timer);
             self.chat.draft_timer = cx.start_timeout(DRAFT_SAVE_DELAY);
         }
@@ -132,7 +132,9 @@ impl App {
             self.chat.edit_loading = None;
         }
         if matches!(self.chat.compose.take(), Some(Compose::Edit(_))) {
-            self.ui.text_input(cx, ids!(draft)).set_text(cx, "");
+            // The draft put aside by `begin_edit` comes back.
+            let draft = std::mem::take(&mut self.chat.draft_before_edit);
+            self.ui.text_input(cx, ids!(draft)).set_text(cx, &draft);
         }
         self.ui
             .view(cx, ids!(compose_context))
@@ -147,7 +149,12 @@ impl App {
         self.chat.peer_typing = None;
         let draft = self.ui.text_input(cx, ids!(draft));
         if let Some(previous) = self.chat.channel.clone() {
-            let text = draft.text();
+            // Leaving mid-edit: the chat's draft is the one put aside, not the edit buffer.
+            let text = if matches!(self.chat.compose, Some(Compose::Edit(_))) {
+                std::mem::take(&mut self.chat.draft_before_edit)
+            } else {
+                draft.text()
+            };
             #[cfg(feature = "telegram")]
             self.store_draft(&previous, &text);
             if text.is_empty() {
@@ -164,8 +171,11 @@ impl App {
 
     /// Saves the open chat's draft after a typing pause.
     #[cfg(feature = "telegram")]
-    pub(super) fn save_open_draft(&mut self, cx: &mut Cx) {
+    pub(crate) fn save_open_draft(&mut self, cx: &mut Cx) {
         self.chat.draft_timer = Timer::default();
+        if matches!(self.chat.compose, Some(Compose::Edit(_))) {
+            return;
+        }
         if let Some(channel) = self.chat.channel.clone() {
             let text = self.ui.text_input(cx, ids!(draft)).text();
             self.store_draft(&channel, &text);
@@ -404,6 +414,12 @@ impl App {
         {
             self.chat.schedule_open = false;
         }
+        // The edit buffer is not the draft: keep the draft aside and stop its pending save.
+        if !matches!(self.chat.compose, Some(Compose::Edit(_))) {
+            self.chat.draft_before_edit = self.ui.text_input(cx, ids!(draft)).text();
+        }
+        #[cfg(feature = "telegram")]
+        cx.stop_timer(self.chat.draft_timer);
         self.chat.compose = Some(Compose::Edit(id));
         self.ui
             .label(cx, ids!(compose_title))

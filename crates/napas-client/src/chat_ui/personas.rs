@@ -247,7 +247,8 @@ impl App {
 
     /// Stops the active Persona's worker and starts it again with the current settings.
     fn restart_persona_session(&mut self, cx: &mut Cx) {
-        self.drop_chat_state(cx, true);
+        // Spotify restarts too: its connection must use the new Persona's proxy.
+        self.drop_chat_state(cx);
         self.start_session(cx);
         #[cfg(feature = "telegram")]
         self.update_island(cx);
@@ -257,7 +258,7 @@ impl App {
     /// Vault lock: every worker (chats, Discord sign-in, Spotify) and everything they decrypted
     /// goes; `start_session` brings them back after the unlock.
     pub(crate) fn end_session(&mut self, cx: &mut Cx) {
-        self.drop_chat_state(cx, false);
+        self.drop_chat_state(cx);
         #[cfg(feature = "telegram")]
         self.update_island(cx);
         self.ui.redraw(cx);
@@ -265,19 +266,18 @@ impl App {
 
     /// Replaces the chat state with a fresh one. Dropping the old state drops its worker queue:
     /// the worker and its Telegram connection stop.
-    fn drop_chat_state(&mut self, cx: &mut Cx, keep_music: bool) {
+    fn drop_chat_state(&mut self, cx: &mut Cx) {
+        // Queued before the worker queue drops, so the old worker stores it before it stops.
+        #[cfg(feature = "telegram")]
+        if self.chat.is_telegram() {
+            self.save_open_draft(cx);
+        }
         // A voice note being recorded belongs to the old chat.
         #[cfg(feature = "telegram")]
         self.cancel_recording(cx);
         #[cfg(feature = "telegram")]
         self.close_lightbox(cx);
         let old = std::mem::replace(&mut self.chat, ChatUi::default());
-        #[cfg(all(windows, feature = "telegram"))]
-        if keep_music {
-            self.chat.music = old.music;
-        }
-        #[cfg(not(all(windows, feature = "telegram")))]
-        let _ = keep_music;
         #[cfg(feature = "telegram")]
         {
             self.chat.island = old.island;

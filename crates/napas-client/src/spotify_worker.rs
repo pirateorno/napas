@@ -38,11 +38,11 @@ pub(crate) enum SpotifyUpdate {
     Island(bool),
 }
 
-pub(crate) fn start(output: ToUISender<SpotifyUpdate>) -> SyncSender<SpotifyRequest> {
+pub(crate) fn start(output: ToUISender<SpotifyUpdate>, proxy: Option<String>) -> SyncSender<SpotifyRequest> {
     let (sender, requests) = sync_channel(8);
     let started = thread::Builder::new()
         .name("napas-spotify".into())
-        .spawn(move || run(&requests, &output));
+        .spawn(move || run(&requests, &output, proxy.as_deref()));
     if started.is_err() {
         // The sender stays usable; its requests just go nowhere.
         eprintln!("napas-spotify: worker thread not started");
@@ -50,7 +50,7 @@ pub(crate) fn start(output: ToUISender<SpotifyUpdate>) -> SyncSender<SpotifyRequ
     sender
 }
 
-fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) {
+fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>, proxy: Option<&str>) {
     let send = |update| {
         let _ = output.send(update);
     };
@@ -59,7 +59,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
         Err(error) => return send(SpotifyUpdate::Error(error.to_string())),
     };
     send(SpotifyUpdate::Island(!island_off().exists()));
-    let mut spotify = match Spotify::from_env() {
+    let mut spotify = match Spotify::with_proxy(proxy) {
         Ok(spotify) => spotify,
         Err(error) => {
             send(SpotifyUpdate::SignedIn(false));

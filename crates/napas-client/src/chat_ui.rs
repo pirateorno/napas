@@ -466,6 +466,10 @@ pub struct ChatUi {
     formatted: HashMap<EntityId, FormattedBody>,
     revealed: HashMap<EntityId, HashSet<usize>>,
     compose: Option<Compose>,
+    /// The draft that was in the field when editing a sent message began.
+    draft_before_edit: String,
+    /// The chat being opened was picked automatically (after a list load), not by the user.
+    auto_opened: bool,
     pub(super) hits: Vec<MessageHit>,
     query: String,
     query_revision: u64,

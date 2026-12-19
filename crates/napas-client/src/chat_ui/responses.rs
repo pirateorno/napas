@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Rows of one open chat kept in memory while scrolling up.
+#[cfg(feature = "telegram")]
+const MAX_LOADED_ROWS: usize = 5000;
+
 impl App {
     pub(crate) fn drain_chat_responses(&mut self, cx: &mut Cx) {
         let start = Instant::now();
@@ -200,7 +204,10 @@ impl App {
                             .map(|channel| channel.id.clone())
                     };
                 if let Some(initial) = initial {
+                    // Shown, not chosen: no read receipt until the user opens a chat.
+                    self.chat.auto_opened = true;
                     self.open_chat(cx, initial, None);
+                    self.chat.auto_opened = false;
                 }
             }
             #[cfg(feature = "telegram")]
@@ -550,16 +557,33 @@ impl App {
                             if let Some(pending) = pending {
                                 self.chat.rows.retain(|row| row.message.id != id);
                                 let draft = self.ui.text_input(cx, ids!(draft));
-                                if draft.text().is_empty() && sticker_id(&pending.message).is_none()
-                                {
+                                if sticker_id(&pending.message).is_some() {
+                                } else if draft.text().is_empty() {
                                     draft.set_text(cx, &pending.message.body);
+                                } else {
+                                    // Something new is typed already: never overwrite it, keep
+                                    // the failed text in the clipboard instead.
+                                    cx.copy_to_clipboard(&pending.message.body);
+                                    self.status(cx, &format!("{error}. Текст не отправлен и скопирован в буфер обмена"));
+                                    return;
                                 }
                             }
                             self.status(cx, &error.to_string());
                         }
                     }
                 } else if let Err(error) = result {
-                    self.status(cx, &error.to_string());
+                    // The chat is closed: its draft keeps the failed text unless one is waiting.
+                    if let Some(pending) = pending.filter(|pending| sticker_id(&pending.message).is_none()) {
+                        let draft = self.chat.drafts.entry(channel.clone()).or_default();
+                        if draft.is_empty() {
+                            *draft = pending.message.body.clone();
+                        } else {
+                            cx.copy_to_clipboard(&pending.message.body);
+                        }
+                        self.status(cx, &format!("{error}. Неотправленный текст возвращён в черновик чата"));
+                    } else {
+                        self.status(cx, &error.to_string());
+                    }
                 }
                 if !self.chat.query.is_empty() {
                     self.search(cx, self.chat.query.clone());
@@ -834,15 +858,24 @@ impl App {
         has_more: bool,
     ) {
         {
+            // An older page can only overlap the start of the loaded rows: checking just that
+            // edge keeps each page linear instead of re-hashing the whole history.
             let mut known: HashSet<_> = self
                 .chat
                 .rows
                 .iter()
+                .take(older.len() + 64)
                 .map(|row| row.message.id.clone())
                 .collect();
             older.retain(|row| known.insert(row.message.id.clone()));
         }
-        self.chat.older_history.has_more = has_more && !older.is_empty();
+        // shortcut: a hard cap instead of a sliding window (that needs "load newer" paging);
+        // reopening the chat at a message reaches anything older.
+        let full = self.chat.rows.len() + older.len() >= MAX_LOADED_ROWS;
+        self.chat.older_history.has_more = has_more && !older.is_empty() && !full;
+        if full && has_more {
+            self.status(cx, "Загружено слишком много сообщений: откройте поиск, чтобы перейти к более старым");
+        }
         let added = older.len();
         if added == 0 {
             return;

@@ -23,8 +23,9 @@ pub enum LoginCommand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
     pub name: String,
-    /// `false`: the credential store refused the token, the login lasts for this session only.
-    pub saved: bool,
+    /// `Some(false)`: the credential store refused the token, the login lasts for this session
+    /// only. `None`: it did not answer in time and may still save it.
+    pub saved: Option<bool>,
 }
 
 pub struct ConnectedAccount {
@@ -114,7 +115,7 @@ pub(super) mod network {
         }
     }
 
-    fn account(ready: &Ready, saved: bool) -> Account {
+    fn account(ready: &Ready, saved: Option<bool>) -> Account {
         Account {
             name: ready
                 .user
@@ -221,7 +222,7 @@ pub(super) mod network {
                         LoginEvent::Restored(
                             generation,
                             result.map(|(client, ready)| ConnectedAccount {
-                                account: account(&ready, true),
+                                account: account(&ready, Some(true)),
                                 session: Some((client, ready)),
                             }),
                         )
@@ -249,7 +250,7 @@ pub(super) mod network {
                                 // The token is saved only after READY was accepted.
                                 let saved = store
                                     .run(move |keyring| keyring.save_secret(&secret))
-                                    .is_some_and(|result| result.is_ok());
+                                    .map(|result| result.is_ok());
                                 LoginEvent::Validated(Ok(ConnectedAccount {
                                     account: account(&ready, saved),
                                     session: Some((client, ready)),

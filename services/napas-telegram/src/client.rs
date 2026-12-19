@@ -1193,10 +1193,42 @@ impl TelegramClient {
             .map(|id| parse_message(source.id, id))
             .collect::<Result<Vec<_>>>()?;
         let destination = self.peer_ref(to_channel).await?;
-        let messages = self
-            .client
-            .forward_messages(destination, &ids, source)
-            .await?;
+        // A forum topic other than General: the raw call carries `top_msg_id`, which grammers'
+        // helper leaves out (the forward would land in General otherwise).
+        let messages = match topic_of(to_channel).filter(|&topic| topic != GENERAL_TOPIC) {
+            None => self.client.forward_messages(destination, &ids, source).await?,
+            Some(topic) => {
+                let random_id: Vec<i64> = ids.iter().map(|_| forum::random_id()).collect();
+                self.client
+                    .invoke(&tl::functions::messages::ForwardMessages {
+                        silent: false,
+                        background: false,
+                        with_my_score: false,
+                        drop_author: false,
+                        drop_media_captions: false,
+                        from_peer: source.into(),
+                        id: ids.clone(),
+                        random_id,
+                        to_peer: destination.into(),
+                        top_msg_id: Some(topic),
+                        reply_to: None,
+                        schedule_date: None,
+                        schedule_repeat_period: None,
+                        send_as: None,
+                        noforwards: false,
+                        quick_reply_shortcut: None,
+                        allow_paid_floodskip: false,
+                        effect: None,
+                        video_timestamp: None,
+                        allow_paid_stars: None,
+                        suggested_post: None,
+                        from_ephemeral: false,
+                    })
+                    .await?;
+                // shortcut: no echo rows for topic forwards; they arrive through live updates.
+                Vec::new()
+            }
+        };
         Ok(messages
             .iter()
             .flatten()
@@ -1474,6 +1506,7 @@ async fn load_dialogs(
                     can_post: matches!(dialog.peer(), Peer::Channel(channel)
                         if channel.raw.creator || channel.admin_rights().is_some_and(|rights| rights.post_messages)),
                     can_moderate: can_moderate(dialog.peer()),
+                    can_promote: can_promote(dialog.peer()),
                     photo_id: Some(match dialog.peer() {
                         Peer::User(user) => user.photo().map(|photo| photo.photo_id),
                         Peer::Group(group) => group.photo().map(|photo| photo.photo_id),
@@ -1696,6 +1729,25 @@ fn can_moderate(peer: &Peer) -> bool {
                 })
         }
         tl::enums::Chat::Chat(chat) => chat.creator || chat.admin_rights.is_some(),
+        _ => false,
+    }
+}
+
+/// Whether the account may make others admins: Telegram checks `add_admins`, not `ban_users`.
+fn can_promote(peer: &Peer) -> bool {
+    let Peer::Group(group) = peer else {
+        return false;
+    };
+    match &group.raw {
+        tl::enums::Chat::Channel(channel) => {
+            channel.creator
+                || channel.admin_rights.as_ref().is_some_and(|rights| {
+                    let tl::enums::ChatAdminRights::Rights(rights) = rights;
+                    rights.add_admins
+                })
+        }
+        // Basic groups: only the creator appoints admins.
+        tl::enums::Chat::Chat(chat) => chat.creator,
         _ => false,
     }
 }

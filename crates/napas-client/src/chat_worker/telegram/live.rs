@@ -475,9 +475,27 @@ impl Live {
                         });
                     }
                     crate::chat_worker::OwnProfileEdit::Save(profile, old) => {
+                        // The server's profile afterwards, success or not: a half-applied save
+                        // (name changed, username refused) must not look applied in the UI.
                         let job = self.client.update_own_profile(profile, old);
+                        let reload = self.client.own_profile();
                         previews.spawn(async move {
-                            send(rpc(job).await.map(|()| None).map_err(|e| e.to_string()));
+                            let saved = rpc(job).await;
+                            let current = rpc(reload).await.ok();
+                            match (saved, current) {
+                                (Ok(()), current) => {
+                                    if current.is_some() {
+                                        send(Ok(current));
+                                    }
+                                    send(Ok(None));
+                                }
+                                (Err(error), current) => {
+                                    if let Some(current) = current {
+                                        send(Ok(Some(current)));
+                                    }
+                                    send(Err(error.to_string()));
+                                }
+                            }
                             None
                         });
                     }

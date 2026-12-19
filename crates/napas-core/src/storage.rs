@@ -334,6 +334,11 @@ fn connect(path: &Path, key: Option<&[u8; 32]>) -> Result<Connection, StorageErr
     let Some(key) = key else {
         return Ok(connection);
     };
+    // Plain SQLite ignores `PRAGMA hexkey` silently: insist on the SQLite3 Multiple Ciphers codec.
+    let cipher: Option<String> = connection.query_row("PRAGMA cipher", [], |row| row.get(0)).ok();
+    if cipher.is_none_or(|cipher| cipher.is_empty()) {
+        return Err(StorageError::Io(io::Error::other("SQLite собран без шифрования (нужен SQLite3 Multiple Ciphers)")));
+    }
     apply_key(&connection, key)?;
     if connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())).is_err() {
         return Err(StorageError::ForeignKey);

@@ -91,6 +91,7 @@ pub(super) fn reply_unavailable(
         | Request::MuteChat(..)
         | Request::ClearMentions(..)
         | Request::MarkRead(..)
+        | Request::MarkUnread(..)
         | Request::Presence(..)
         | Request::ArchiveChat(..) => Response::Status(reason.into()),
         Request::FullPhoto(revision, ..) => Response::FullPhoto(revision, Err(reason.into())),

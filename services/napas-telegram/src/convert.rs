@@ -209,7 +209,8 @@ pub(crate) fn dialog_model(dialog: &Dialog, pin_index: i32) -> Option<(UnifiedCh
     let (last_read_message, unread_count, mention_count, position) = match &dialog.raw {
         tl::enums::Dialog::Dialog(raw) => (
             (raw.read_inbox_max_id > 0).then(|| message_id(Some(peer_key), raw.read_inbox_max_id)),
-            Some(raw.unread_count.max(0) as u32),
+            // The manual «unread» mark counts as one unread message.
+            Some((raw.unread_count.max(0) as u32).max(raw.unread_mark as u32)),
             raw.unread_mentions_count.max(0) as u32,
             raw.pinned.then_some(pin_index),
         ),
@@ -802,6 +803,12 @@ mod tests {
             assert_eq!(read.mention_count, 2);
             assert_eq!(read.last_read_message, Some(message_id(None, 74)));
         }
+        let user = Peer::User(User::from_raw(&client, tl::types::UserEmpty { id: 7 }.into()));
+        let mut marked = dialog(user);
+        if let tl::enums::Dialog::Dialog(raw) = &mut marked.raw {
+            (raw.unread_count, raw.unread_mark) = (0, true);
+        }
+        assert_eq!(dialog_model(&marked, 0).unwrap().1.unread_count, Some(1), "the unread mark counts as one");
 
         for (broadcast, kind) in [
             (false, ChannelKind::GroupDirect),

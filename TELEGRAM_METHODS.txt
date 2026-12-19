@@ -656,7 +656,7 @@ tl::functions::messages (269)
     [x] ImportChatInvite
     [ ] InitHistoryImport
     [ ] InstallStickerSet
-    [ ] MarkDialogUnread
+    [x] MarkDialogUnread
     [ ] MigrateChat
     [ ] ProlongWebView
     [ ] RateTranscribedAudio

@@ -277,6 +277,18 @@ impl Live {
                 }
                 Err(error) => action_error("отметить прочитанным", error.as_ref()),
             },
+            Request::MarkUnread(channel) => match rpc(self.client.mark_unread(&channel)).await {
+                Ok(()) => {
+                    let mut read = self.read_state(&channel);
+                    // The mark shows as one unread, as dialog_model reads unread_mark.
+                    read.unread_count = Some(read.unread_count.unwrap_or_default().max(1));
+                    match self.record_read(read.clone()) {
+                        Ok(()) => Response::Read(read),
+                        Err(error) => Response::Status(format!("Отмечено. Ошибка кэша: {error}")),
+                    }
+                }
+                Err(error) => action_error("отметить непрочитанным", error.as_ref()),
+            },
             Request::ClearMentions(channel) => {
                 match rpc(self.client.clear_mentions(&channel)).await {
                     Ok(()) => {

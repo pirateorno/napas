@@ -2418,6 +2418,7 @@ script_mod! {
                                     archive_dialog := MessageMenuItem{ text: "В архив", draw_icon +: { svg: crate_resource("self:resources/icons/archive.svg") } }
                                     mute_dialog := MessageMenuItem{ text: "Выключить уведомления", draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
                                     mark_read := MessageMenuItem{ text: "Отметить прочитанным", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
+                                    mark_unread := MessageMenuItem{ text: "Отметить непрочитанным", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
                                     clear_mentions := MessageMenuItem{ text: "Прочитать упоминания", draw_icon +: { svg: crate_resource("self:resources/icons/at-sign.svg") } }
                                     unpin_all := MessageMenuItem{ text: "Открепить все", draw_icon +: { svg: crate_resource("self:resources/icons/pin-off.svg") } }
                                     dialog_folders := MessageMenuItem{ text: "Добавить в папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }

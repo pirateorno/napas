@@ -854,6 +854,23 @@ impl TelegramClient {
         }
     }
 
+    /// The dialog's «unread» mark (messages.markDialogUnread), as a manual reminder.
+    pub async fn mark_unread(&self, channel: &EntityId) -> Result<()> {
+        let peer = self.dialog_ref(channel).await?;
+        let updated = self
+            .client
+            .invoke(&tl::functions::messages::MarkDialogUnread {
+                unread: true,
+                parent_peer: None,
+                peer: tl::types::InputDialogPeer { peer: peer.into() }.into(),
+            })
+            .await?;
+        if !updated {
+            return Err(TelegramError::SettingsRejected);
+        }
+        Ok(())
+    }
+
     pub async fn clear_mentions(&self, channel: &EntityId) -> Result<()> {
         self.client
             .clear_mentions(self.dialog_ref(channel).await?)

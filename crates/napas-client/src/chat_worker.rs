@@ -238,6 +238,9 @@ pub enum Request {
     /// Ghost mode's manual read receipt.
     #[cfg(feature = "telegram")]
     MarkRead(EntityId),
+    /// The dialog's «unread» mark, until the chat is read.
+    #[cfg(feature = "telegram")]
+    MarkUnread(EntityId),
     /// Presence tracker: start/stop watching a person (None only asks), answered with the log.
     #[cfg(feature = "telegram")]
     Presence(EntityId, Option<bool>),
@@ -623,6 +626,7 @@ fn start_worker(
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
+                | Request::MarkUnread(..)
                 | Request::Presence(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
@@ -733,6 +737,7 @@ fn start_worker(
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
+                | Request::MarkUnread(..)
                 | Request::Presence(..)
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)

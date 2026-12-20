@@ -206,6 +206,8 @@ pub enum Request {
         from_channel: EntityId,
         messages: Vec<EntityId>,
         to_channel: EntityId,
+        /// Sent as the sender's own messages, without «Переслано от».
+        drop_author: bool,
     },
     #[cfg(feature = "telegram")]
     ToggleReaction {

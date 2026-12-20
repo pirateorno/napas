@@ -1200,6 +1200,7 @@ impl TelegramClient {
         from_channel: &EntityId,
         message_ids: &[EntityId],
         to_channel: &EntityId,
+        drop_author: bool,
     ) -> Result<Vec<TelegramMessage>> {
         if message_ids.is_empty() {
             return Ok(Vec::new());
@@ -1210,24 +1211,25 @@ impl TelegramClient {
             .map(|id| parse_message(source.id, id))
             .collect::<Result<Vec<_>>>()?;
         let destination = self.peer_ref(to_channel).await?;
-        // A forum topic other than General: the raw call carries `top_msg_id`, which grammers'
-        // helper leaves out (the forward would land in General otherwise).
-        let messages = match topic_of(to_channel).filter(|&topic| topic != GENERAL_TOPIC) {
-            None => self.client.forward_messages(destination, &ids, source).await?,
-            Some(topic) => {
+        // A forum topic other than General or a forward without the author: the raw call carries
+        // `top_msg_id` / `drop_author`, which grammers' helper leaves out.
+        let topic = topic_of(to_channel).filter(|&topic| topic != GENERAL_TOPIC);
+        let messages = match topic {
+            None if !drop_author => self.client.forward_messages(destination, &ids, source).await?,
+            topic => {
                 let random_id: Vec<i64> = ids.iter().map(|_| forum::random_id()).collect();
                 self.client
                     .invoke(&tl::functions::messages::ForwardMessages {
                         silent: false,
                         background: false,
                         with_my_score: false,
-                        drop_author: false,
+                        drop_author,
                         drop_media_captions: false,
                         from_peer: source.into(),
                         id: ids.clone(),
                         random_id,
                         to_peer: destination.into(),
-                        top_msg_id: Some(topic),
+                        top_msg_id: topic,
                         reply_to: None,
                         schedule_date: None,
                         schedule_repeat_period: None,
@@ -1242,7 +1244,7 @@ impl TelegramClient {
                         from_ephemeral: false,
                     })
                     .await?;
-                // shortcut: no echo rows for topic forwards; they arrive through live updates.
+                // shortcut: no echo rows for raw forwards; they arrive through live updates.
                 Vec::new()
             }
         };

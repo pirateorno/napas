@@ -383,8 +383,9 @@ impl Live {
                 from_channel,
                 messages,
                 to_channel,
+                drop_author,
             } => {
-                self.forward(&from_channel, &messages, &to_channel, output)
+                self.forward(&from_channel, &messages, &to_channel, drop_author, output)
                     .await
             }
             Request::ToggleReaction {
@@ -839,13 +840,14 @@ impl Live {
         from: &EntityId,
         messages: &[EntityId],
         to: &EntityId,
+        drop_author: bool,
         output: &ToUISender<Response>,
     ) -> Response {
         let result = async {
             for id in messages {
                 self.check_message_action(from, id)?;
             }
-            rpc(self.client.forward_messages(from, messages, to)).await
+            rpc(self.client.forward_messages(from, messages, to, drop_author)).await
         }
         .await;
         let forwarded = match result {

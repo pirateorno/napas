@@ -1795,13 +1795,15 @@ script_mod! {
                                         padding: Inset{ left: 20, right: 20, top: 4 }
                                         status := SmallLabel{ width: Fill, visible: false }
                                         forward_picker := GlassIsland{
-                                            visible: false, width: Fill, height: 208, flow: Down
+                                            visible: false, width: Fill, height: 248, flow: Down
                                             padding: 12, spacing: 4
                                             View{
                                                 width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                                 StrongLabel{ width: Fill, text: "Переслать в чат" }
+                                                forward_drop_author := CheckBox{ text: "Без автора" }
                                                 cancel_forward := ChatAction{ text: "Отмена" }
                                             }
+                                            forward_search := PillInput{ width: Fill, height: 32, empty_text: "Поиск чата" }
                                             forward_dialogs := PortalList{
                                                 width: Fill, height: Fill
                                                 clip_x: true, clip_y: true, reuse_items: true
@@ -3889,7 +3891,7 @@ mod tests {
             Some((dialogs.widget_uid(), target.widget_uid())),
         );
         assert!(matches!(requests.try_recv(),
-            Ok(Request::Forward { from_channel, messages, to_channel })
+            Ok(Request::Forward { from_channel, messages, to_channel, drop_author: false })
                 if from_channel == channel_id && messages == [server.message.id.clone()] && to_channel == broadcast_id
         ));
         assert!(!app.ui.view(&cx, ids!(forward_picker)).visible());

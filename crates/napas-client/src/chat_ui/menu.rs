@@ -447,8 +447,11 @@ impl App {
         self.chat.forward_picker = Some(ForwardPicker {
             source,
             message,
+            all: dialogs.clone(),
             dialogs,
         });
+        self.ui.text_input(cx, ids!(forward_search)).set_text(cx, "");
+        self.ui.check_box(cx, ids!(forward_drop_author)).set_active(cx, false, Animate::No);
         self.ui
             .portal_list(cx, ids!(forward_dialogs))
             .set_first_id_and_scroll(0, 0.0);

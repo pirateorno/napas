@@ -509,13 +509,25 @@ impl App {
                 return true;
             }
         }
-        let Some(picker) = &self.chat.forward_picker else {
+        if self.chat.forward_picker.is_none() {
             return false;
-        };
+        }
         if self.ui.button(cx, ids!(cancel_forward)).clicked(actions) {
             self.close_forward_picker(cx);
             return true;
         }
+        if let Some(query) = self.ui.text_input(cx, ids!(forward_search)).changed(actions)
+            && let Some(picker) = &mut self.chat.forward_picker
+        {
+            picker.search(&query);
+            self.ui.portal_list(cx, ids!(forward_dialogs)).set_first_id_and_scroll(0, 0.0);
+            self.ui.redraw(cx);
+            return true;
+        }
+        let Some(picker) = &self.chat.forward_picker else {
+            return false;
+        };
+        let drop_author = self.ui.check_box(cx, ids!(forward_drop_author)).active(cx);
         let list = self.ui.portal_list(cx, ids!(forward_dialogs));
         for (index, item) in list.items_with_actions(actions) {
             if item.button(cx, ids!(forward_to)).clicked(actions)
@@ -538,6 +550,7 @@ impl App {
                         from_channel: picker.source.clone(),
                         messages: vec![picker.message.clone()],
                         to_channel: destination.clone(),
+                        drop_author,
                     },
                 ) {
                     self.close_forward_picker(cx);

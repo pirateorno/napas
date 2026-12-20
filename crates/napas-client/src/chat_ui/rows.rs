@@ -430,6 +430,15 @@ impl App {
                 let target = item.widget(cx, ids!(date_text));
                 set_content(cx, target, &date_title(date));
             }
+            {
+                let mut lane = item.widget(cx, ids!(message_lane));
+                let tint = if self.chat.selected.contains(&message.id) {
+                    crate::skin::rgba(0x358ad540, 0x358ad530, 0x00008040, 0x00008030, 0x3c7fb140, 0x3c7fb130)
+                } else {
+                    vec4(0.0, 0.0, 0.0, 0.0)
+                };
+                script_apply_eval!(cx, lane, { show_bg: true, draw_bg +: { color: #(tint) } });
+            }
             if let Some(mut view) = item.view(cx, ids!(message_lane)).borrow_mut() {
                 view.layout.align.x = if local && !telegram { 1.0 } else { 0.0 };
                 view.layout.align.y = 1.0;

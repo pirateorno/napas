@@ -56,6 +56,15 @@ impl App {
                     return true;
                 }
                 self.dismiss_message_menu(cx);
+                if mouse.button.is_primary()
+                    && !self.chat.selected.is_empty()
+                    && let Some(message) = self.chat.message_areas.iter().find_map(|(id, area)| {
+                        area_contains(cx, *area, mouse.abs).then(|| id.clone())
+                    })
+                {
+                    self.toggle_selected(cx, message);
+                    return true;
+                }
                 if !mouse.button.is_secondary()
                     || !self.ui.view(cx, ids!(chat_root)).visible()
                     || !self.chat.query.is_empty()
@@ -85,6 +94,10 @@ impl App {
                     return true;
                 }
                 if self.dismiss_message_menu(cx) {
+                    return true;
+                }
+                if !self.chat.selected.is_empty() {
+                    self.clear_selection(cx);
                     return true;
                 }
                 #[cfg(feature = "telegram")]
@@ -152,6 +165,7 @@ impl App {
             (ids!(menu_reply), main),
             (ids!(menu_copy), main),
             (ids!(menu_forward), main && telegram),
+            (ids!(menu_select), main && !deleted),
             (ids!(menu_pin), main && telegram),
             (ids!(menu_edit), main && own),
             (ids!(menu_translate), main && translate),
@@ -251,8 +265,93 @@ impl App {
         true
     }
 
+    pub(crate) fn toggle_selected(&mut self, cx: &mut Cx, message: EntityId) {
+        if !self.chat.selected.remove(&message) {
+            self.chat.selected.insert(message);
+        }
+        self.refresh_selection(cx);
+    }
+
+    pub(crate) fn clear_selection(&mut self, cx: &mut Cx) {
+        if !self.chat.selected.is_empty() {
+            self.chat.selected.clear();
+            self.refresh_selection(cx);
+        }
+    }
+
+    /// The picked rows in chat order.
+    fn selected_rows(&self) -> Vec<ChatMessage> {
+        self.chat.rows.iter().filter(|row| self.chat.selected.contains(&row.message.id)).cloned().collect()
+    }
+
+    fn refresh_selection(&mut self, cx: &mut Cx) {
+        let rows = self.selected_rows();
+        let count = rows.len();
+        self.ui.view(cx, ids!(selection_bar)).set_visible(cx, count > 0);
+        self.ui.label(cx, ids!(selection_count)).set_text(cx, &format!("Выбрано: {count}"));
+        let own = rows.iter().any(|row| self.chat.owned(&row.message.author) && row.deleted_at_ms.is_none());
+        self.ui.button(cx, ids!(selection_delete)).set_visible(cx, own);
+        let forward = self.chat.is_telegram() && rows.iter().all(|row| row.deleted_at_ms.is_none());
+        self.ui.button(cx, ids!(selection_forward)).set_visible(cx, forward);
+        self.ui.redraw(cx);
+    }
+
+    /// The selection bar's buttons.
+    pub(crate) fn selection_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        if self.chat.selected.is_empty() {
+            return false;
+        }
+        if self.ui.button(cx, ids!(selection_cancel)).clicked(actions) {
+            self.clear_selection(cx);
+            return true;
+        }
+        let rows = self.selected_rows();
+        if self.ui.button(cx, ids!(selection_copy)).clicked(actions) {
+            let text: Vec<_> = rows
+                .iter()
+                .map(|row| markdown::plain_text(&row.message.body).trim_end_matches('\n').to_owned())
+                .filter(|text| !text.trim().is_empty())
+                .collect();
+            cx.copy_to_clipboard(&text.join("\n\n"));
+            self.status(cx, &format!("Скопировано сообщений: {}", text.len()));
+            self.clear_selection(cx);
+            return true;
+        }
+        #[cfg(feature = "telegram")]
+        if self.ui.button(cx, ids!(selection_forward)).clicked(actions) {
+            if let Some(first) = rows.first() {
+                let ids = rows.iter().map(|row| row.message.id.clone()).collect();
+                self.open_forward_picker(cx, first.message.channel.clone(), ids);
+            }
+            return true;
+        }
+        if self.ui.button(cx, ids!(selection_delete)).clicked(actions) {
+            let mut failed = false;
+            let own: Vec<_> = rows.into_iter().filter(|row| self.chat.owned(&row.message.author) && row.deleted_at_ms.is_none()).collect();
+            for row in own {
+                let id = row.message.id.clone();
+                if self.chat.send(Request::Delete(id.clone(), row.message.channel)) {
+                    self.chat.saving.insert(id.clone());
+                    if matches!(&self.chat.compose, Some(Compose::Edit(target) | Compose::Reply(target)) if *target == id) {
+                        self.cancel_compose(cx);
+                    }
+                } else {
+                    failed = true;
+                }
+            }
+            if failed {
+                self.status(cx, "Не все удаления поставлены в очередь");
+            }
+            self.clear_selection(cx);
+            self.refresh_chat(cx);
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn clear_message_pointer(&mut self, cx: &mut Cx) {
         self.chat.message_areas.clear();
+        self.clear_selection(cx);
         self.dismiss_message_menu(cx);
         self.close_edit_history(cx);
         #[cfg(feature = "telegram")]
@@ -285,6 +384,7 @@ impl App {
         let delete = self.ui.button(cx, ids!(menu_delete)).clicked(actions);
         let pin = self.ui.button(cx, ids!(menu_pin)).clicked(actions);
         let forward = self.ui.button(cx, ids!(menu_forward)).clicked(actions);
+        let select = self.ui.button(cx, ids!(menu_select)).clicked(actions);
         #[cfg(feature = "telegram")]
         let reaction = QUICK_REACTIONS
             .into_iter()
@@ -300,6 +400,7 @@ impl App {
             || delete
             || pin
             || forward
+            || select
             || reaction.is_some())
         {
             return false;
@@ -315,6 +416,10 @@ impl App {
         #[cfg(feature = "telegram")]
         if let Some(emoji) = reaction {
             self.toggle_reaction(cx, &row, emoji);
+            return true;
+        }
+        if select {
+            self.toggle_selected(cx, row.message.id);
             return true;
         }
         let translate = translate && self.chat.can_translate(&row);
@@ -384,7 +489,7 @@ impl App {
                         },
                     );
                 } else {
-                    self.open_forward_picker(cx, channel, id);
+                    self.open_forward_picker(cx, channel, vec![id]);
                 }
             }
             return true;
@@ -430,7 +535,7 @@ impl App {
     }
 
     #[cfg(feature = "telegram")]
-    pub(crate) fn open_forward_picker(&mut self, cx: &mut Cx, source: EntityId, message: EntityId) {
+    pub(crate) fn open_forward_picker(&mut self, cx: &mut Cx, source: EntityId, messages: Vec<EntityId>) {
         let dialogs: Vec<_> = self
             .chat
             .snapshot
@@ -446,7 +551,7 @@ impl App {
         self.close_edit_history(cx);
         self.chat.forward_picker = Some(ForwardPicker {
             source,
-            message,
+            messages,
             all: dialogs.clone(),
             dialogs,
         });

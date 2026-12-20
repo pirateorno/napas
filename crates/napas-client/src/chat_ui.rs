@@ -158,7 +158,7 @@ struct MessageMenu {
 #[cfg(feature = "telegram")]
 struct ForwardPicker {
     source: EntityId,
-    message: EntityId,
+    messages: Vec<EntityId>,
     /// Every writable dialog; `dialogs` is the part matching the search.
     all: Vec<(EntityId, String)>,
     dialogs: Vec<(EntityId, String)>,
@@ -177,7 +177,7 @@ impl ForwardPicker {
 fn forward_search_ignores_case_and_an_empty_query_shows_all() {
     let id = |n: u64| EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: format!("chat:{n}") };
     let all = vec![(id(1), "Мама".to_owned()), (id(2), "Работа".to_owned())];
-    let mut picker = ForwardPicker { source: id(1), message: id(9), all: all.clone(), dialogs: all.clone() };
+    let mut picker = ForwardPicker { source: id(1), messages: vec![id(9)], all: all.clone(), dialogs: all.clone() };
     picker.search(" мам ");
     assert_eq!(picker.dialogs, all[..1]);
     picker.search("");
@@ -510,6 +510,8 @@ pub struct ChatUi {
     older_history: OlderHistory,
     anchor: Option<EntityId>,
     message_areas: Vec<(EntityId, Area)>,
+    /// Messages picked with «Выбрать»; a click toggles one while any is picked.
+    selected: HashSet<EntityId>,
     message_menu: Option<MessageMenu>,
     #[cfg(feature = "telegram")]
     pinned: Option<ChatMessage>,

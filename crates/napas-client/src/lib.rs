@@ -1794,6 +1794,15 @@ script_mod! {
                                         width: Fill, height: Fit, flow: Down, spacing: 4
                                         padding: Inset{ left: 20, right: 20, top: 4 }
                                         status := SmallLabel{ width: Fill, visible: false }
+                                        selection_bar := GlassIsland{
+                                            visible: false, width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                            padding: Inset{ left: 12, right: 8, top: 6, bottom: 6 }, spacing: 4
+                                            selection_count := StrongLabel{ width: Fill, text: "Выбрано: 0" }
+                                            selection_copy := ChatAction{ text: "Копировать" }
+                                            selection_forward := ChatAction{ text: "Переслать" }
+                                            selection_delete := ChatAction{ text: "Удалить" }
+                                            selection_cancel := ChatAction{ text: "Отмена" }
+                                        }
                                         forward_picker := GlassIsland{
                                             visible: false, width: Fill, height: 248, flow: Down
                                             padding: 12, spacing: 4
@@ -2388,6 +2397,7 @@ script_mod! {
                                     menu_reply := MessageMenuItem{ text: "Ответить", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
                                     menu_copy := MessageMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
                                     menu_forward := MessageMenuItem{ text: "Переслать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
+                                    menu_select := MessageMenuItem{ text: "Выбрать", draw_icon +: { svg: crate_resource("self:resources/icons/check.svg") } }
                                     menu_pin := MessageMenuItem{ text: "Закрепить", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pin.svg") } }
                                     menu_edit := MessageMenuItem{ text: "Изменить", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
                                     menu_translate := MessageMenuItem{ text: "Перевести", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/languages.svg") } }
@@ -3895,6 +3905,24 @@ mod tests {
                 if from_channel == channel_id && messages == [server.message.id.clone()] && to_channel == broadcast_id
         ));
         assert!(!app.ui.view(&cx, ids!(forward_picker)).visible());
+
+        // «Выбрать» picks the message, the bar forwards every picked one.
+        app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
+        let select = app.ui.widget(&cx, ids!(menu_select));
+        click(&mut app, &mut cx, select, None);
+        assert!(app.ui.view(&cx, ids!(selection_bar)).visible());
+        assert_eq!(app.ui.label(&cx, ids!(selection_count)).text(), "Выбрано: 1");
+        let forward = app.ui.widget(&cx, ids!(selection_forward));
+        click(&mut app, &mut cx, forward, None);
+        assert!(app.ui.view(&cx, ids!(forward_picker)).visible());
+        let target = dialogs.item(&mut cx, 0, id!(ForwardDialog));
+        let target_button = target.widget(&cx, ids!(forward_to));
+        click(&mut app, &mut cx, target_button, Some((dialogs.widget_uid(), target.widget_uid())));
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::Forward { messages, .. }) if messages == [server.message.id.clone()]
+        ));
+        assert!(!app.ui.view(&cx, ids!(selection_bar)).visible(), "a forward ends the selection");
+
         deliver(
             &mut app,
             &mut cx,
@@ -4244,7 +4272,7 @@ mod tests {
                 .unwrap()
                 .walk
                 .abs_pos,
-            Some(dvec2(668.0, 532.0))
+            Some(dvec2(668.0, 496.0))
         );
         assert!(!app.ui.button(&cx, ids!(menu_edit)).visible());
         assert!(!app.ui.button(&cx, ids!(menu_delete)).visible());

@@ -451,7 +451,7 @@ impl App {
                             .chat
                             .forward_picker
                             .as_ref()
-                            .is_some_and(|picker| picker.message == id && picker.source == channel)
+                            .is_some_and(|picker| picker.messages.contains(&id) && picker.source == channel)
                     {
                         self.close_forward_picker(cx);
                     }

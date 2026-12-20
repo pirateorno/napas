@@ -169,7 +169,7 @@ impl App {
             self.close_edit_history(cx);
             return;
         }
-        if self.message_menu_action(cx, actions) {
+        if self.selection_actions(cx, actions) || self.message_menu_action(cx, actions) {
             return;
         }
         #[cfg(all(windows, feature = "telegram"))]
@@ -406,7 +406,7 @@ impl App {
             && widget.button(cx, ids!(share_post)).clicked(actions)
             && row.deleted_at_ms.is_none()
         {
-            self.open_forward_picker(cx, row.message.channel, row.message.id);
+            self.open_forward_picker(cx, row.message.channel, vec![row.message.id]);
             return true;
         }
         #[cfg(feature = "telegram")]
@@ -548,12 +548,13 @@ impl App {
                     cx,
                     Request::Forward {
                         from_channel: picker.source.clone(),
-                        messages: vec![picker.message.clone()],
+                        messages: picker.messages.clone(),
                         to_channel: destination.clone(),
                         drop_author,
                     },
                 ) {
                     self.close_forward_picker(cx);
+                    self.clear_selection(cx);
                 }
                 return true;
             }

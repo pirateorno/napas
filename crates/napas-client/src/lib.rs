@@ -2856,12 +2856,20 @@ pub fn run() {
     main();
 }
 
-/// Appends where and when each panic happened to `crashes.log` in the profile. Only the code
-/// location: the panic text may quote message bodies or names, and the log is not encrypted.
+/// Appends each panic to `crashes.log` in the profile: time, thread, code place and version in
+/// the clear, the panic text sealed by the vault (it may quote messages or names). With the vault
+/// closed the text is left out, never written in the clear. Read it with [`read_crash_log`].
 fn log_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let line = crash_line(napas_discord::local::unix_millis(), info.location());
+        let text = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|text| text.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let sealed = napas_core::vault::seal(text.as_bytes()).ok();
+        let line = crash_line(napas_discord::local::unix_millis(), info.location(), sealed.as_deref());
         let path = chat_worker::profile().join("crashes.log");
         // Kept short: a file over 64 KiB starts over.
         let append = std::fs::metadata(&path).is_ok_and(|meta| meta.len() < 64 * 1024);
@@ -2874,10 +2882,36 @@ fn log_panics() {
     }));
 }
 
-fn crash_line(unix_ms: i64, location: Option<&std::panic::Location<'_>>) -> String {
+/// One line of `crashes.log`; the sealed panic text, if any, is the hex after ` | `.
+fn crash_line(unix_ms: i64, location: Option<&std::panic::Location<'_>>, sealed: Option<&[u8]>) -> String {
     let thread = std::thread::current();
     let place = location.map_or_else(|| "?".into(), |at| format!("{}:{}", at.file(), at.line()));
-    format!("{unix_ms} panic in thread {} at {place} (v{})", thread.name().unwrap_or("?"), env!("CARGO_PKG_VERSION"))
+    let mut line = format!("{unix_ms} panic in thread {} at {place} (v{})", thread.name().unwrap_or("?"), env!("CARGO_PKG_VERSION"));
+    if let Some(sealed) = sealed {
+        line.push_str(" | ");
+        line.extend(sealed.iter().map(|byte| format!("{byte:02x}")));
+    }
+    line
+}
+
+/// `crashes.log` with each sealed panic text opened by the active vault key.
+#[allow(dead_code)] // For debugging from a test or a debug build.
+pub(crate) fn read_crash_log(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.split_once(" | ") {
+            Some((head, hex)) => {
+                let bytes: Option<Vec<u8>> = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| hex.get(i..i + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok()))
+                    .collect();
+                let plain = bytes.and_then(|bytes| napas_core::vault::unseal(bytes).ok());
+                let plain = plain.map_or_else(|| "<не открыть: другой сейф или повреждено>".into(), |plain| String::from_utf8_lossy(&plain).into_owned());
+                format!("{head}: {plain}")
+            }
+            None => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[derive(Script, ScriptHook)]
@@ -3013,11 +3047,15 @@ mod tests {
 
     #[test]
     #[track_caller]
-    fn a_crash_line_names_only_the_code_place() {
-        let line = crash_line(42, Some(std::panic::Location::caller()));
+    fn a_crash_line_keeps_the_panic_text_only_sealed() {
+        let line = crash_line(42, Some(std::panic::Location::caller()), None);
         assert!(line.starts_with("42 panic in thread "), "{line}");
         assert!(line.contains("lib.rs:"), "{line}");
-        assert!(crash_line(1, None).contains(" at ? "));
+        assert!(!line.contains(" | "), "a closed vault writes no text");
+        let line = crash_line(1, None, Some(&[0xab, 0x01]));
+        assert!(line.contains(" at ? ") && line.ends_with(" | ab01"), "{line}");
+        assert!(read_crash_log("1 panic | zz").contains("<не открыть"), "broken hex stays closed");
+        assert_eq!(read_crash_log("1 panic at x"), "1 panic at x");
     }
 
     fn wait_for(app: &mut App, cx: &mut Cx, ready: impl Fn(&App, &Cx) -> bool) {

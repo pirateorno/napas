@@ -1632,6 +1632,7 @@ script_mod! {
                                                     width: Fill, height: Fit, visible: false
                                                     post_author := SmallLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT) } }
                                                 }
+                                                forwarded := SmallLabel{ visible: false, width: Fill, draw_text +: { color: (C_ACCENT_TEXT), text_style: theme.font_bold { font_size: 10 } } }
                                                 quote := MessageQuote{}
                                                 media := MessageMedia{}
                                                 message_body := View{
@@ -1720,6 +1721,7 @@ script_mod! {
                                             width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 1.0 }
                                             bubble := LocalBubble{
                                                 spacing: 4
+                                                forwarded := SmallLabel{ visible: false, width: Fill, draw_text +: { color: (C_ACCENT_TEXT), text_style: theme.font_bold { font_size: 10 } } }
                                                 quote := MessageQuote{}
                                                 media := MessageMedia{}
                                                 message_body := View{

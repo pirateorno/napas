@@ -626,6 +626,11 @@ impl App {
             let quote_width = reply_preview.as_ref().map_or(0.0, |(author, text)| {
                 (f64::from(label_width(text).max(label_width(author))) + 22.0).clamp(112.0, 336.0)
             });
+            let forward_line = self.chat.forward_line(row);
+            // The «Переслано от» line widens the bubble like a quote does.
+            let quote_width = forward_line.as_deref().map_or(quote_width, |line| {
+                quote_width.max((f64::from(label_width(line)) + 4.0).min(336.0))
+            });
             let compact = (mosaic || photo.is_some())
                 && !display_body
                 && link.is_none()
@@ -1027,6 +1032,13 @@ impl App {
                     script_apply_eval!(cx,target,{draw_text +: { color: #(color) }});
                 }
                 label.set_text(cx, &details);
+            }
+            let forward = forward_line;
+            let target = item.widget(cx, ids!(forwarded));
+            set_visibility(cx, target.clone(), forward.is_some());
+            if let Some(line) = &forward {
+                let budget = (bubble_width - 22.0).max(0.0) as u32;
+                set_content(cx, target, &shorten_label(line, budget));
             }
             let target = item.widget(cx, ids!(quote));
             set_visibility(cx, target, reply_preview.is_some());

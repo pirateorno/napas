@@ -325,6 +325,40 @@ fn visible_avatars_are_queued_together_without_duplicates_or_empty_photos() {
 
 #[cfg(all(test, feature = "telegram"))]
 #[test]
+fn forwarded_messages_name_their_origin() {
+    use napas_core::model::{Forwarded, ServiceId, UnifiedMessage, UnifiedUser};
+    let id = |remote: &str| EntityId { service: ServiceId("telegram".into()), remote: remote.into() };
+    let mut chat = ChatUi::default();
+    // The first user is the account itself.
+    chat.snapshot.users.push(UnifiedUser { id: id("1"), display_name: "Я".into(), avatar_url: None });
+    chat.snapshot.users.push(UnifiedUser { id: id("7"), display_name: "Илья".into(), avatar_url: None });
+    let row = |forwarded| ChatMessage {
+        grouped_id: None,
+        voice_waveform: None,
+        voice_duration: None,
+        message: UnifiedMessage { id: id("m"), channel: id("c"), author: id("a"), sent_at_unix_ms: 0, body: String::new(), attachments: vec![] },
+        reply_to: None,
+        reply_preview: None,
+        edited_at_ms: None,
+        deleted_at_ms: None,
+        has_edits: false,
+        reactions: vec![],
+        comments: None,
+        extras: napas_core::model::MessageExtras { forwarded, ..Default::default() },
+    };
+    assert_eq!(chat.forward_line(&row(None)), None);
+    let from = |name: Option<&str>, peer: Option<&str>| {
+        chat.forward_line(&row(Some(Forwarded { name: name.map(Into::into), peer: peer.map(Into::into) }))).unwrap()
+    };
+    assert_eq!(from(None, Some("7")), "Переслано от Илья");
+    assert_eq!(from(Some("Анна"), None), "Переслано от Анна");
+    assert_eq!(from(Some("Анна"), Some("7")), "Переслано от Илья (Анна)");
+    assert_eq!(from(None, None), "Переслано от скрытого пользователя");
+    assert_eq!(from(None, Some("1")), "Переслано от Вас");
+}
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
 fn preview_cache_bounds_misses_and_counts_duplicate_responses_once() {
     let id = |remote: &str| EntityId {
         service: napas_core::model::ServiceId("telegram".into()),
@@ -1128,6 +1162,20 @@ impl ChatUi {
                     | "[Файл]"
                     | "[GIF]"
             )
+    }
+
+    /// «Переслано от …» above a forwarded message's text.
+    fn forward_line(&self, row: &ChatMessage) -> Option<String> {
+        let origin = row.extras.forwarded.as_ref()?;
+        let peer = origin.peer.as_ref().map(|remote| EntityId { service: row.message.channel.service.clone(), remote: remote.clone() });
+        let from = match (peer, &origin.name) {
+            (Some(peer), Some(signature)) => format!("{} ({signature})", self.user_name(&peer)),
+            (Some(peer), None) if self.owned(&peer) => "Вас".to_owned(),
+            (Some(peer), None) => self.user_name(&peer).to_owned(),
+            (None, Some(name)) => name.clone(),
+            (None, None) => "скрытого пользователя".to_owned(),
+        };
+        Some(format!("Переслано от {from}"))
     }
 
     fn reply_quote(&self, row: &ChatMessage) -> Option<(&str, String)> {

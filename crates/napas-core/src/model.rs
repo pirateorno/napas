@@ -156,11 +156,23 @@ pub struct MessageExtras {
     /// Inline keyboard rows under the message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<Vec<MessageButton>>,
+    /// Where a forwarded message came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded: Option<Forwarded>,
+}
+
+/// The «Переслано от» header: a name when the origin hides its account, otherwise its peer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Forwarded {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
 }
 
 impl MessageExtras {
     pub fn is_empty(&self) -> bool {
-        self.poll.is_none() && self.buttons.is_empty()
+        self.poll.is_none() && self.buttons.is_empty() && self.forwarded.is_none()
     }
 }
 

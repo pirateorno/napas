@@ -426,7 +426,12 @@ pub(crate) fn message_extras(message: &Message) -> napas_core::model::MessageExt
             .collect(),
         _ => Vec::new(),
     };
-    MessageExtras { poll, buttons }
+    let forwarded = raw.fwd_from.as_ref().map(|tl::enums::MessageFwdHeader::Header(header)| napas_core::model::Forwarded {
+        // A channel post signed by its author reads «Channel (Author)» in Telegram.
+        name: header.from_name.clone().or_else(|| header.post_author.clone()),
+        peer: header.from_id.clone().map(|peer| peer_id(PeerId::from(peer)).remote),
+    });
+    MessageExtras { poll, buttons, forwarded }
 }
 
 pub(crate) fn poll_model(media: &tl::types::MessageMediaPoll) -> napas_core::model::Poll {

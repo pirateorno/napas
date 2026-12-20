@@ -100,6 +100,15 @@ impl App {
                 return true;
             }
         }
+        if self.ui.button(cx, ids!(folder_read)).clicked(actions) {
+            let unread = self.chat.unread_in_folder(TelegramFolder::Custom(id));
+            if unread.is_empty() {
+                self.status(cx, "В папке нет непрочитанных");
+            } else {
+                self.queue_telegram_action(cx, Request::MarkFolderRead(unread));
+            }
+            return true;
+        }
         let change = if self.ui.button(cx, ids!(folder_rename)).clicked(actions) {
             FolderEdit::Rename(id, old, self.ui.text_input(cx, ids!(folder_title)).text())
         } else if self.ui.button(cx, ids!(folder_delete)).clicked(actions) {

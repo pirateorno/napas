@@ -2549,6 +2549,7 @@ script_mod! {
                                                 folder_editor := View{
                                                     width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }, visible: false
                                                     folder_title := SearchInput{ width: Fill, empty_text: "Название" }
+                                                    folder_read := IconAction{ text: "Прочитать всё", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
                                                     folder_rename := IconAction{ text: "Переименовать", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
                                                     folder_up := IconAction{ text: "Выше", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-up.svg") } }
                                                     folder_down := IconAction{ text: "Ниже", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }

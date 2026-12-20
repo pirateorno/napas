@@ -165,6 +165,7 @@ impl Live {
             | Request::ClearMentions(..)
             | Request::MarkRead(..)
             | Request::MarkUnread(..)
+            | Request::MarkFolderRead(..)
             | Request::ClearHistory(..)
             | Request::Presence(..)
             | Request::MuteChat(..)

@@ -712,6 +712,17 @@ impl ChatUi {
         }
     }
 
+    /// Unread chats of `folder`, for «Прочитать всё».
+    #[cfg(feature = "telegram")]
+    fn unread_in_folder(&self, folder: TelegramFolder) -> Vec<EntityId> {
+        self.snapshot
+            .channels
+            .iter()
+            .filter(|channel| self.has_unread(&channel.id) && self.in_folder(folder, channel, true))
+            .map(|channel| channel.id.clone())
+            .collect()
+    }
+
     #[cfg(feature = "telegram")]
     fn folder_neighbor(&self, id: i32, up: bool) -> Option<(i32, i32)> {
         self.folders

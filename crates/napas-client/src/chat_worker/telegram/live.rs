@@ -277,6 +277,24 @@ impl Live {
                 }
                 Err(error) => action_error("отметить прочитанным", error.as_ref()),
             },
+            Request::MarkFolderRead(channels) => {
+                let mut failed = 0;
+                for channel in channels {
+                    match rpc(self.client.mark_as_read(&channel)).await {
+                        Ok(()) => {
+                            let mut read = self.read_state(&channel);
+                            read.unread_count = Some(0);
+                            read.mention_count = 0;
+                            if self.record_read(read.clone()).is_err() {
+                                failed += 1;
+                            }
+                            publish(output, Response::Read(read));
+                        }
+                        Err(_) => failed += 1,
+                    }
+                }
+                Response::Status(if failed == 0 { "Папка прочитана".into() } else { format!("Не удалось отметить чатов: {failed}") })
+            }
             Request::MarkUnread(channel) => match rpc(self.client.mark_unread(&channel)).await {
                 Ok(()) => {
                     let mut read = self.read_state(&channel);

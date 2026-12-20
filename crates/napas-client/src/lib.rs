@@ -1981,7 +1981,8 @@ script_mod! {
                                 stickers_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                             }
                             emoji_panel := View{
-                                visible: false, width: Fill, height: Fill
+                                visible: false, width: Fill, height: Fill, flow: Down, spacing: 6
+                                emoji_search := PillInput{ width: Fill, height: 32, empty_text: "Поиск эмодзи: огонь, сердце, smile" }
                                 emoji_grid := PortalList{
                                     width: Fill, height: Fill
                                     EmojiRow := View{

@@ -7,7 +7,52 @@ enum GridRow {
     Tiles(std::ops::Range<usize>),
 }
 
-const EMOJI: &str = "😀😃😄😁😆😅😂🤣😊😇🙂🙃😉😌😍🥰😘😗😙😚😋😛😝😜🤪🤨🧐🤓😎🥸🤩🥳😏😒😞😔😟😕🙁😣😖😫😩🥺😢😭😤😠😡🤬🤯😳🥵🥶😱😨😰😥😓🤗🤔🫣🤭🤫🤥😶😐😑😬🙄😯😦😧😮😲🥱😴🤤😪😵🤐🥴🤢🤮🤧😷🤒🤕🤑🤠😈👿🤡💩👻💀👽🤖🎃😺😸😹😻😼😽🙀😿😾👋🤚🖐✋👌🤌🤏🤞🤟🤘🤙👈👉👆👇👍👎✊👊🤛🤜👏🙌👐🤲🤝🙏💪🫶👀🧠💋💘💝💖💗💓💞💕💟❤🧡💛💚💙💜🖤🤍🤎💔🔥✨🌟🎉🎊🎁💯💢💥💫💦💨🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🙈🙉🙊🐔🐧🐦🐤🦄🐝🌻🌹🌈🌞🌙🍎🍉🍒🍓🍕🍔🍟🍿🎂🍻🥂🎮🚀🚗✈🏠🏆⚽🎵💎✅❌❓";
+/// Each line: the emoji, then the words it is found by (Russian and English).
+const EMOJI_NAMES: &str = include_str!("../../resources/emoji_names.txt");
+/// How many recently used emoji lead the grid.
+const RECENT: usize = 14;
+
+fn all_emoji() -> impl Iterator<Item = (&'static str, &'static str)> {
+    EMOJI_NAMES.lines().filter_map(|line| line.split_once(' '))
+}
+
+/// Emoji whose words start with every word of `query`; all of them for an empty query.
+fn search_emoji(query: &str) -> Vec<String> {
+    let query = query.trim().to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    all_emoji()
+        .filter(|(_, names)| words.iter().all(|word| names.split(' ').any(|name| name.starts_with(word))))
+        .map(|(emoji, _)| emoji.to_owned())
+        .collect()
+}
+
+fn recent_file() -> std::path::PathBuf {
+    crate::chat_worker::profile().join("emoji-recent")
+}
+
+/// Recently used emoji, newest first; sealed like the rest of the profile.
+pub(super) fn load_recent() -> Vec<String> {
+    let text = std::fs::read(recent_file())
+        .ok()
+        .and_then(|bytes| napas_core::vault::unseal(bytes).ok())
+        .and_then(|plain| String::from_utf8(plain).ok())
+        .unwrap_or_default();
+    text.split('\n').filter(|emoji| !emoji.is_empty()).take(RECENT).map(str::to_owned).collect()
+}
+
+fn remember(recent: &mut Vec<String>, emoji: &str) {
+    recent.retain(|old| old != emoji);
+    recent.insert(0, emoji.to_owned());
+    recent.truncate(RECENT);
+}
+
+fn save_recent(recent: &[String]) {
+    // Best effort: losing the recent row is harmless.
+    if let Ok(sealed) = napas_core::vault::seal(recent.join("\n").as_bytes()) {
+        let _ = std::fs::write(recent_file(), sealed);
+    }
+}
+
 const KEYS: [&[LiveId]; 7] = [
     ids!(emoji_0),
     ids!(emoji_1),
@@ -40,6 +85,9 @@ pub(super) struct Picker {
     pending: HashSet<i64>,
     previews: HashMap<i64, Option<Texture>>,
     order: std::collections::VecDeque<i64>,
+    /// The emoji grid: the recent ones then the search results.
+    emoji: Vec<String>,
+    recent: Option<Vec<String>>,
 }
 
 impl Picker {
@@ -53,6 +101,7 @@ impl Picker {
             revision: self.revision + 1,
             previews,
             order,
+            recent: self.recent.take(),
             ..Default::default()
         }
     }
@@ -68,6 +117,17 @@ impl Picker {
             self.rows.push(GridRow::Tiles(start..end.min(start + 3)));
         }
     }
+    /// Fills the grid: recent emoji first unless searching.
+    fn search(&mut self, query: &str) {
+        let recent = self.recent.get_or_insert_with(load_recent);
+        let mut found = search_emoji(query);
+        if query.trim().is_empty() {
+            found.retain(|emoji| !recent.contains(emoji));
+            found.splice(0..0, recent.iter().cloned());
+        }
+        self.emoji = found;
+    }
+
     fn accepts(&self, revision: u64) -> bool {
         self.open && self.revision == revision
     }
@@ -75,14 +135,14 @@ impl Picker {
 
 impl App {
     pub(super) fn draw_emoji(&self, cx: &mut Cx2d, scope: &mut Scope, list: &mut PortalList) {
-        let symbols: Vec<_> = EMOJI.chars().collect();
+        let symbols = &self.chat.picker.emoji;
         list.set_item_range(cx, 0, symbols.len().div_ceil(KEYS.len()));
         while let Some(i) = list.next_visible_item(cx) {
             let row = list.item(cx, i, id!(EmojiRow));
             for (j, key) in KEYS.iter().enumerate() {
                 let button = row.button(cx, key);
                 let symbol = symbols.get(i * KEYS.len() + j);
-                button.set_text(cx, &symbol.map(char::to_string).unwrap_or_default());
+                button.set_text(cx, symbol.map_or("", String::as_str));
                 button.set_enabled(cx, symbol.is_some());
             }
             row.draw_all(cx, scope);
@@ -113,7 +173,11 @@ impl App {
         }
         self.refresh_chat(cx);
         let (title, request) = match tab {
-            Tab::Emoji => return,
+            Tab::Emoji => {
+                self.ui.text_input(cx, ids!(emoji_search)).set_text(cx, "");
+                self.chat.picker.search("");
+                return;
+            }
             Tab::Packs => ("Стикеры", Request::StickerPacks(rev)),
             Tab::Gifs => ("Сохранённые GIF", Request::SavedGifs(rev)),
         };
@@ -360,6 +424,12 @@ impl App {
             }
         }
         if picker.tab == Tab::Emoji {
+            if let Some(query) = self.ui.text_input(cx, ids!(emoji_search)).changed(actions) {
+                self.chat.picker.search(&query);
+                self.ui.portal_list(cx, ids!(emoji_grid)).set_first_id_and_scroll(0, 0.0);
+                self.refresh_chat(cx);
+                return true;
+            }
             for (_, row) in self
                 .ui
                 .portal_list(cx, ids!(emoji_grid))
@@ -373,6 +443,12 @@ impl App {
                         let selection = draft.selection();
                         let mut cursor = selection.start();
                         let symbol = button.text();
+                        if symbol.is_empty() {
+                            return true;
+                        }
+                        let recent = self.chat.picker.recent.get_or_insert_with(load_recent);
+                        remember(recent, &symbol);
+                        save_recent(recent);
                         text.replace_range(cursor.index..selection.end().index, &symbol);
                         cursor.index += symbol.len();
                         draft.set_text(cx, &text);
@@ -434,4 +510,24 @@ fn partial_row_does_not_steal_next_pack() {
     assert!(matches!(&p.rows[9],GridRow::Tiles(r) if r.clone()==(27..28)));
     assert!(matches!(p.rows[10], GridRow::Heading(1)));
     assert!(matches!(&p.rows[11],GridRow::Tiles(r) if r.clone()==(28..31)));
+}
+
+#[test]
+fn emoji_search_matches_word_starts_in_both_languages() {
+    assert_eq!(search_emoji("огон"), ["🔥"]);
+    assert_eq!(search_emoji("FIRE"), ["🔥"]);
+    assert!(search_emoji("сердце синее").contains(&"💙".to_owned()));
+    assert!(search_emoji("").len() > 200);
+    assert!(search_emoji("нет-такого").is_empty());
+}
+
+#[test]
+fn recent_emoji_move_to_the_front_without_duplicates() {
+    let mut recent = vec!["👍".to_owned(), "🔥".to_owned()];
+    remember(&mut recent, "🔥");
+    assert_eq!(recent, ["🔥", "👍"]);
+    for i in 0..20 {
+        remember(&mut recent, &i.to_string());
+    }
+    assert_eq!(recent.len(), RECENT);
 }

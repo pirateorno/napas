@@ -1615,6 +1615,8 @@ script_mod! {
                                     }
                                     message_lane := View{
                                         width: Fill, height: Fit, flow: Right, spacing: 8
+                                        // The selection tint (rows.rs); transparent otherwise.
+                                        show_bg: true, draw_bg +: { color: #0000 }
                                         padding: Inset{ left: 20, top: 4, bottom: 4, right: 20 }
                                         avatar_slot := View{
                                             width: 32, height: Fit
@@ -1712,6 +1714,7 @@ script_mod! {
                                     }
                                     message_lane := View{
                                         width: Fill, height: Fit, flow: Right, align: Align{ x: 1.0 }
+                                        show_bg: true, draw_bg +: { color: #0000 }
                                         padding: Inset{ left: 20, top: 4, bottom: 4, right: 20 }
                                         own_slot := View{
                                             visible: false, width: 32, height: Fit

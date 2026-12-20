@@ -433,11 +433,11 @@ impl App {
             {
                 let mut lane = item.widget(cx, ids!(message_lane));
                 let tint = if self.chat.selected.contains(&message.id) {
-                    crate::skin::rgba(0x358ad540, 0x358ad530, 0x00008040, 0x00008030, 0x3c7fb140, 0x3c7fb130)
+                    crate::skin::rgba(0x358ad566, 0x358ad552, 0x0000806e, 0x00008052, 0x3c7fb166, 0x3c7fb152)
                 } else {
                     vec4(0.0, 0.0, 0.0, 0.0)
                 };
-                script_apply_eval!(cx, lane, { show_bg: true, draw_bg +: { color: #(tint) } });
+                script_apply_eval!(cx, lane, { draw_bg +: { color: #(tint) } });
             }
             if let Some(mut view) = item.view(cx, ids!(message_lane)).borrow_mut() {
                 view.layout.align.x = if local && !telegram { 1.0 } else { 0.0 };

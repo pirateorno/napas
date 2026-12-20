@@ -150,6 +150,14 @@ enum Compose {
     Edit(EntityId),
 }
 
+struct RightPress {
+    message: EntityId,
+    at: DVec2,
+    /// The selection before the drag, kept while the dragged range changes.
+    base: HashSet<EntityId>,
+    dragging: bool,
+}
+
 struct MessageMenu {
     message: EntityId,
     bounds: Rect,
@@ -546,6 +554,8 @@ pub struct ChatUi {
     message_areas: Vec<(EntityId, Area)>,
     /// Messages picked with «Выбрать»; a click toggles one while any is picked.
     selected: HashSet<EntityId>,
+    /// A right press on a message: a click opens its menu on release, a drag selects.
+    right_press: Option<RightPress>,
     message_menu: Option<MessageMenu>,
     #[cfg(feature = "telegram")]
     pinned: Option<ChatMessage>,

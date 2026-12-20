@@ -81,11 +81,42 @@ impl App {
                 else {
                     return false;
                 };
-                let workspace = self.ui.view(cx, ids!(workspace)).area();
-                if !workspace.is_valid(cx) {
-                    return false;
+                self.chat.right_press = Some(RightPress {
+                    message,
+                    at: mouse.abs,
+                    base: self.chat.selected.clone(),
+                    dragging: false,
+                });
+                true
+            }
+            Event::MouseMove(mouse) if self.chat.right_press.is_some() => {
+                let press = self.chat.right_press.as_mut().unwrap();
+                if !press.dragging && (mouse.abs - press.at).length() < 6.0 {
+                    return true;
                 }
-                self.show_message_menu(cx, &message, mouse.abs, workspace.clipped_rect(cx));
+                press.dragging = true;
+                let under = self.chat.message_areas.iter().find_map(|(id, area)| {
+                    area_contains(cx, *area, mouse.abs).then(|| id.clone())
+                });
+                if let Some(under) = under {
+                    let press = self.chat.right_press.as_ref().unwrap();
+                    let selected = drag_range(&self.chat.rows, &press.message, &under, &press.base);
+                    if selected != self.chat.selected {
+                        self.chat.selected = selected;
+                        self.refresh_selection(cx);
+                        self.refresh_chat(cx);
+                    }
+                }
+                true
+            }
+            Event::MouseUp(mouse) if mouse.button.is_secondary() && self.chat.right_press.is_some() => {
+                let press = self.chat.right_press.take().unwrap();
+                if !press.dragging {
+                    let workspace = self.ui.view(cx, ids!(workspace)).area();
+                    if workspace.is_valid(cx) {
+                        self.show_message_menu(cx, &press.message, press.at, workspace.clipped_rect(cx));
+                    }
+                }
                 true
             }
             Event::KeyDown(key) if key.key_code == KeyCode::Escape => {
@@ -647,4 +678,42 @@ pub(crate) fn message_menu_bounds(workspace: Rect, cursor: DVec2, requested: DVe
         ),
         size,
     }
+}
+
+/// The selection while a right drag runs from `from` to `to`: what was picked before plus
+/// every message between them in chat order.
+fn drag_range(rows: &[ChatMessage], from: &EntityId, to: &EntityId, base: &HashSet<EntityId>) -> HashSet<EntityId> {
+    let index = |id: &EntityId| rows.iter().position(|row| &row.message.id == id);
+    let mut selected = base.clone();
+    if let (Some(a), Some(b)) = (index(from), index(to)) {
+        selected.extend(rows[a.min(b)..=a.max(b)].iter().map(|row| row.message.id.clone()));
+    }
+    selected
+}
+
+#[cfg(test)]
+#[test]
+fn a_right_drag_selects_the_range_on_top_of_the_earlier_pick() {
+    use napas_core::model::{ServiceId, UnifiedMessage};
+    let id = |n: usize| EntityId { service: ServiceId("telegram".into()), remote: format!("m{n}") };
+    let rows: Vec<_> = (0..5)
+        .map(|n| ChatMessage {
+            grouped_id: None,
+            voice_waveform: None,
+            voice_duration: None,
+            message: UnifiedMessage { id: id(n), channel: id(99), author: id(98), sent_at_unix_ms: 0, body: String::new(), attachments: vec![] },
+            reply_to: None,
+            reply_preview: None,
+            edited_at_ms: None,
+            deleted_at_ms: None,
+            has_edits: false,
+            reactions: vec![],
+            comments: None,
+            extras: Default::default(),
+        })
+        .collect();
+    let base = HashSet::from([id(0)]);
+    // Upwards from 3 to 2, then the drag shrinks back to 3 only.
+    assert_eq!(drag_range(&rows, &id(3), &id(2), &base), HashSet::from([id(0), id(2), id(3)]));
+    assert_eq!(drag_range(&rows, &id(3), &id(3), &base), HashSet::from([id(0), id(3)]));
 }

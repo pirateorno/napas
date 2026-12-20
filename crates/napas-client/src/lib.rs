@@ -1950,7 +1950,8 @@ script_mod! {
                                             draw_bg +: { tint: (C_SURFACE_RAISED), transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
                                             attach_file := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/paperclip.svg") } }
                                             draft := TextInput{
-                                                width: Fill, height: 40, margin: 0
+                                                width: Fill, height: Fit{ min: FitBound.Abs(40), max: FitBound.Abs(160) }, margin: 0
+                                                is_multiline: true, submit_on_enter: true
                                                 keep_focus_on_submit: true
                                                 padding: Inset{ left: 8, right: 8, top: 12, bottom: 12 }
                                                 empty_text: "Сообщение…"

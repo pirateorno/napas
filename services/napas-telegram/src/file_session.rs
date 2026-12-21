@@ -287,7 +287,9 @@ impl State {
         if !self.deferred.is_empty() {
             let known: HashSet<_> = updates.channels.iter().map(|c| c.id).collect();
             let skipped = self.deferred.drain(..).filter(|c| !known.contains(&c.id));
-            updates.channels.splice(..0, skipped);
+            // Skipped ones go last: the next quick reconnect catches up the tail, so every channel
+            // gets its turn instead of the same 16 each time.
+            updates.channels.extend(skipped);
         }
         self.updates = updates;
     }
@@ -317,6 +319,9 @@ mod tests {
         assert_eq!(kept, (24..40).collect::<Vec<_>>());
         quick.channels.push(ChannelState { id: 3, pts: 7 });
         session.sync_updates(quick);
+        // The next quick reconnect takes the channels skipped last time.
+        let next = session.clone().catch_up_state(100 + LONG_OFFLINE_SECONDS - 1);
+        assert_eq!(next.channels.iter().map(|c| c.id).collect::<Vec<_>>(), (8..24).collect::<Vec<_>>());
         let full = session.catch_up_state(100 + LONG_OFFLINE_SECONDS);
         assert_eq!(full.channels.len(), 40);
         assert_eq!(full.channels.iter().find(|c| c.id == 3).unwrap().pts, 7);

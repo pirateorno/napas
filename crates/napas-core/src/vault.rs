@@ -50,7 +50,10 @@ impl Key {
         for slot in [&DATA_KEY, &DATABASE_KEY] {
             // Keeps the keys' page in RAM: never written to pagefile.sys (hiberfil.sys can still hold it).
             let address = (slot as *const RwLock<_>).cast::<std::ffi::c_void>();
-            unsafe { windows_sys::Win32::System::Memory::VirtualLock(address, size_of_val(slot)) };
+            // Fails past the working-set quota; the key still works, only the pagefile guard is lost.
+            if unsafe { windows_sys::Win32::System::Memory::VirtualLock(address, size_of_val(slot)) } == 0 {
+                eprintln!("vault: key page not locked in RAM ({})", std::io::Error::last_os_error());
+            }
         }
     }
 

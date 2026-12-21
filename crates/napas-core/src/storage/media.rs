@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, FileTimes},
-    io::{self, Read, Seek, Write},
+    io::{self, Read, Write},
     path::PathBuf,
     time::SystemTime,
 };
@@ -53,7 +53,9 @@ impl MediaCache {
         Ok(cache)
     }
 
-    pub fn get(&mut self, key: u128) -> io::Result<Option<impl Read + Seek + use<>>> {
+    /// Opens a cached file and marks it used. Cheap: reading and decrypting happen on the first
+    /// `read` of the result, so callers do them off their event loop (`spawn_blocking`).
+    pub fn get(&mut self, key: u128) -> io::Result<Option<impl Read + Send + use<>>> {
         let file = match File::options().read(true).write(true).open(self.path(key)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -70,12 +72,8 @@ impl MediaCache {
         if length > self.budget {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "файл кэша больше бюджета"));
         }
-        let mut raw = Vec::with_capacity(length as usize);
-        (&file).take(self.budget).read_to_end(&mut raw)?;
-        let bytes = raw.len() as u64;
-        self.insert(key, bytes);
-        // Decrypted only in RAM: media never reaches the disk in plaintext once the vault is open.
-        Ok(Some(io::Cursor::new(crate::vault::unseal(raw)?)))
+        self.insert(key, length);
+        Ok(Some(Sealed { file: Some((file, self.budget)), plain: io::Cursor::new(Vec::new()) }))
     }
 
     pub fn put(&mut self, key: u128, bytes: &[u8]) -> io::Result<bool> {
@@ -162,6 +160,24 @@ fn parse_name(name: &str) -> Option<u128> {
     (key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| u128::from_str_radix(key, 16).ok())
         .flatten()
+}
+
+/// A cache file read and decrypted on first use: in RAM only, media never reaches the disk in
+/// plaintext once the vault is open.
+struct Sealed {
+    file: Option<(File, u64)>,
+    plain: io::Cursor<Vec<u8>>,
+}
+
+impl Read for Sealed {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if let Some((file, budget)) = self.file.take() {
+            let mut raw = Vec::new();
+            file.take(budget).read_to_end(&mut raw)?;
+            self.plain = io::Cursor::new(crate::vault::unseal(raw)?);
+        }
+        self.plain.read(buffer)
+    }
 }
 
 #[cfg(test)]

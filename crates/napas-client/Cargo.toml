@@ -33,7 +33,7 @@ makepad-video = { workspace = true, optional = true }
 napas-core.workspace = true
 napas-discord = { path = "../../services/napas-discord", default-features = false }
 napas-telegram = { path = "../../services/napas-telegram", optional = true }
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 zeroize = "1"
 zxcvbn = "3.1.2"
 tempfile.workspace = true

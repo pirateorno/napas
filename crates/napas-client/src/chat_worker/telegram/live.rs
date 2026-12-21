@@ -256,6 +256,9 @@ impl Live {
                 let result = (|| {
                     if let Some(watch) = watch {
                         self.store.set_presence_watched(&user, watch)?;
+                        if !watch {
+                            self.store.forget_presence(&user)?;
+                        }
                     }
                     let watched = self.store.presence_watched(&user.service)?.contains(&user);
                     Ok::<_, napas_core::storage::StorageError>((watched, self.store.presence_log(&user, now - 86_400, now)?))
@@ -1065,6 +1068,11 @@ impl Live {
     /// Presence tracker: every status Telegram pushes (it pushes them for the accounts this
     /// one talks to) lands in presence_log as online intervals.
     pub(super) fn record_presence(&self, user: &EntityId, presence: UserPresence) {
+        // Only accounts the user chose to watch are logged; statuses Telegram pushes for
+        // everyone else are shown but never kept.
+        if !self.store.is_presence_watched(user).unwrap_or(false) {
+            return;
+        }
         let now = napas_discord::local::unix_millis() / 1000;
         let result = match presence {
             UserPresence::OnlineUntil(_) => {
@@ -1097,7 +1105,9 @@ impl Live {
             if let UserPresence::OnlineUntil(until) = *presence
                 && i64::from(until) < now
             {
-                if let Err(error) = self.store.presence_offline(user, i64::from(until)) {
+                if self.store.is_presence_watched(user).unwrap_or(false)
+                    && let Err(error) = self.store.presence_offline(user, i64::from(until))
+                {
                     eprintln!("presence log: {error}");
                 }
                 *presence = UserPresence::OfflineSince(until);
@@ -1183,7 +1193,7 @@ impl Live {
                 users.extend(message.author);
                 (message.chat, message.reactions_partial)
             }))?;
-        users.retain(|user| upsert_user(&mut self.snapshot, user));
+        merge_users(&mut self.snapshot, &mut users);
         if !users.is_empty() {
             self.store
                 .replace_client_state(&service(), &self.snapshot)?;
@@ -1338,21 +1348,47 @@ impl Live {
     }
 }
 
-pub(super) fn upsert_user(snapshot: &mut StateSnapshot, user: &UnifiedUser) -> bool {
-    if let Some(existing) = snapshot.users.iter_mut().find(|entry| entry.id == user.id) {
-        if existing == user {
-            return false;
+/// Merges `users` into the snapshot; `users` keeps only the new or changed ones. One index for
+/// the whole batch instead of a scan per user, and one eviction at the end.
+pub(super) fn merge_users(snapshot: &mut StateSnapshot, users: &mut Vec<UnifiedUser>) {
+    let mut index: HashMap<EntityId, usize> =
+        snapshot.users.iter().enumerate().map(|(at, user)| (user.id.clone(), at)).collect();
+    users.retain(|user| match index.get(&user.id) {
+        Some(&at) if snapshot.users[at] == *user => false,
+        Some(&at) => {
+            snapshot.users[at] = user.clone();
+            true
         }
-        *existing = user.clone();
-    } else {
-        // Oldest first out: big groups would otherwise grow the snapshot toward its 16 MiB cap.
-        // The account itself is entry 0 and stays.
-        if snapshot.users.len() >= MAX_USERS {
-            snapshot.users.remove(1.min(snapshot.users.len() - 1));
+        None => {
+            index.insert(user.id.clone(), snapshot.users.len());
+            snapshot.users.push(user.clone());
+            true
         }
-        snapshot.users.push(user.clone());
+    });
+    // Oldest first out: big groups would otherwise grow the snapshot toward its 16 MiB cap.
+    // The account itself is entry 0 and stays.
+    let excess = snapshot.users.len().saturating_sub(MAX_USERS);
+    if excess > 0 {
+        snapshot.users.drain(1..1 + excess);
     }
-    true
 }
 
 const MAX_USERS: usize = 5000;
+
+#[test]
+fn merging_users_updates_in_place_and_evicts_the_oldest_but_the_account() {
+    let user = |remote: usize, name: &str| UnifiedUser {
+        id: EntityId { service: ServiceId("telegram".into()), remote: remote.to_string() },
+        display_name: name.into(),
+        avatar_url: None,
+    };
+    let mut snapshot = StateSnapshot { users: (0..MAX_USERS).map(|at| user(at, "a")).collect(), ..Default::default() };
+    let mut batch = vec![user(3, "a"), user(4, "b"), user(MAX_USERS, "new"), user(MAX_USERS + 1, "new")];
+    merge_users(&mut snapshot, &mut batch);
+    assert_eq!(batch.len(), 3, "the unchanged user is dropped from the batch");
+    assert_eq!(snapshot.users.len(), MAX_USERS);
+    assert_eq!(snapshot.users[0].id.remote, "0", "the account stays first");
+    assert_eq!(snapshot.users[1].id.remote, "3", "users 1 and 2 were the oldest");
+    assert_eq!(snapshot.users[2].display_name, "b");
+    assert_eq!(snapshot.users.last().unwrap().id.remote, (MAX_USERS + 1).to_string());
+}

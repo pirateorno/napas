@@ -84,6 +84,21 @@ impl StorageEngine {
         Ok(())
     }
 
+    /// Whether `user` is on the watch list: only then is their presence logged.
+    pub fn is_presence_watched(&self, user: &EntityId) -> Result<bool, StorageError> {
+        let mut statement = self
+            .messages
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM presence_watch WHERE service = ?1 AND user_id = ?2)")?;
+        Ok(statement.query_row(params![user.service.0, user.remote], |row| row.get(0))?)
+    }
+
+    /// Deletes the whole log of `user` (unwatched: nothing of theirs is kept).
+    pub fn forget_presence(&self, user: &EntityId) -> Result<(), StorageError> {
+        self.messages
+            .execute("DELETE FROM presence_log WHERE service = ?1 AND user_id = ?2", params![user.service.0, user.remote])?;
+        Ok(())
+    }
+
     pub fn presence_watched(&self, service: &ServiceId) -> Result<Vec<EntityId>, StorageError> {
         let mut statement =
             self.messages.prepare_cached("SELECT user_id FROM presence_watch WHERE service = ?1")?;
@@ -134,5 +149,8 @@ mod tests {
         assert_eq!(engine.prune_presence(1000, 0).unwrap(), 0);
         assert_eq!(engine.prune_presence(1000, 1000).unwrap(), 1);
         assert_eq!(engine.presence_log(&user, 0, 1000).unwrap(), vec![OnlineSpan { from: 400, to: None }]);
+        assert!(engine.is_presence_watched(&user).unwrap());
+        engine.forget_presence(&user).unwrap();
+        assert!(engine.presence_log(&user, 0, 1000).unwrap().is_empty());
     }
 }

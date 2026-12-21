@@ -30,6 +30,7 @@ pub(super) struct Music {
     lyrics: Option<(String, String, napas_spotify::Lyrics)>,
     /// The Dynamic Island switch in the «Музыка» tab; on until the profile says otherwise.
     pub(super) island_off: bool,
+    pub(super) lyrics_off: bool,
     /// A volume just set here: Spotify's own reply lags behind it a little.
     volume_set: Option<(u8, std::time::Instant)>,
     /// The volume bar under the mouse button.
@@ -146,6 +147,9 @@ impl App {
                 SpotifyUpdate::Island(on) => {
                     music.island_off = !on;
                 }
+                SpotifyUpdate::LyricsOn(on) => {
+                    music.lyrics_off = !on;
+                }
                 SpotifyUpdate::Lyrics(track, artist, lines) => {
                     music.lyrics = Some((track, artist, lines.unwrap_or_default()));
                 }
@@ -240,7 +244,7 @@ impl App {
             place.widget(cx, ids!(music_play)).set_visible(cx, !playing);
             place.widget(cx, ids!(music_pause)).set_visible(cx, playing);
         }
-        for (toggle, on) in [(ids!(spotify_enabled), on), (ids!(island_enabled), !music.island_off)] {
+        for (toggle, on) in [(ids!(spotify_enabled), on), (ids!(island_enabled), !music.island_off), (ids!(lyrics_enabled), !music.lyrics_off)] {
             let toggle = self.ui.check_box(cx, toggle);
             if toggle.active(cx) != on {
                 toggle.set_active(cx, on, Animate::No);
@@ -351,6 +355,16 @@ impl App {
             }
             self.refresh_music(cx);
             self.update_island(cx);
+            return true;
+        }
+        if let Some(on) = self.ui.check_box(cx, ids!(lyrics_enabled)).changed(actions) {
+            let music = &mut self.chat.music;
+            music.lyrics_off = !on;
+            if !on {
+                music.lyrics = None;
+            }
+            music.send(SpotifyRequest::Lyrics(on));
+            self.refresh_music(cx);
             return true;
         }
         if let Some(on) = self.ui.check_box(cx, ids!(island_enabled)).changed(actions) {

@@ -38,6 +38,25 @@ pub(crate) fn unwind(link: String, proxy: Option<String>, output: ToUISender<Unw
     }
 }
 
+/// System DNS that drops local addresses; a name with only local ones fails to resolve.
+struct PublicOnly;
+
+impl wreq::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: wreq::dns::Name) -> wreq::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<_> = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .filter(|addr| !links::local_ip(addr.ip()))
+                .collect();
+            if addrs.is_empty() {
+                return Err(format!("{host} ведёт в локальную сеть: не открываю").into());
+            }
+            Ok(Box::new(addrs.into_iter()) as wreq::dns::Addrs)
+        })
+    }
+}
+
 async fn chain(link: &str, proxy: Option<&str>) -> Result<Vec<Hop>, String> {
     let mut builder = wreq::Client::builder()
         .redirect(wreq::redirect::Policy::none())
@@ -47,6 +66,10 @@ async fn chain(link: &str, proxy: Option<&str>) -> Result<Vec<Hop>, String> {
         // socks5h: the proxy resolves names too, so not even DNS leaves past it.
         let proxy = proxy.replacen("socks5://", "socks5h://", 1);
         builder = builder.proxy(wreq::Proxy::all(proxy.as_str()).map_err(|error| format!("Прокси: {error}"))?);
+    } else if !cfg!(test) {
+        // Direct: the address actually connected to is checked, on every hop, so a public name
+        // pointing at 127.0.0.1 or the LAN never gets a request.
+        builder = builder.dns_resolver(PublicOnly);
     }
     let client = builder.build().map_err(|error| format!("Сеть: {error}"))?;
     let mut hops = Vec::new();

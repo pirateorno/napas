@@ -142,20 +142,27 @@ impl StorageEngine {
     }
 
     pub fn chat_message(&self, id: &EntityId) -> Result<Option<ChatMessage>, StorageError> {
-        let row = self
-            .messages
-            .query_row(
+        Ok(self.chat_messages(std::slice::from_ref(id))?.pop())
+    }
+
+    /// Rows of `ids` in the same order; missing ones are skipped. One compiled statement for the
+    /// whole page instead of one per message.
+    pub fn chat_messages(&self, ids: &[EntityId]) -> Result<Vec<ChatMessage>, StorageError> {
+        let mut statement = self.messages.prepare_cached(
                 "SELECT m.record, m.reply_to, m.edited_at_ms, substr(o.body, 1, 160), m.deleted_at_ms,
                     EXISTS (SELECT 1 FROM message_edits e WHERE e.service = m.service AND e.message_id = m.id),
                     m.reactions_json,m.grouped_id,m.voice_waveform,m.comments,m.voice_duration,m.extras_json
              FROM messages m LEFT JOIN messages o ON o.service = m.service AND o.id = m.reply_to
                 AND o.channel_service = m.channel_service AND o.channel_id = m.channel_id
              WHERE m.service = ?1 AND m.id = ?2",
-                params![id.service.0, id.remote],
-                read_chat,
-            )
-            .optional()?;
-        row.transpose()
+        )?;
+        let mut rows = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(row) = statement.query_row(params![id.service.0, id.remote], read_chat).optional()? {
+                rows.push(row?);
+            }
+        }
+        Ok(rows)
     }
 
     /// Loads a bounded page in display order. An anchor loads history through that message.

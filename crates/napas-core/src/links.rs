@@ -60,16 +60,30 @@ pub fn warnings(link: &str) -> Vec<&'static str> {
 pub fn local_host(link: &str) -> bool {
     let Ok(url) = Url::parse(link) else { return true };
     match url.host() {
-        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
-        Some(Host::Ipv6(ip)) => {
-            ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()
-                || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback() || ip.is_private() || ip.is_link_local())
-        }
+        Some(Host::Ipv4(ip)) => local_ip(ip.into()),
+        Some(Host::Ipv6(ip)) => local_ip(ip.into()),
         Some(Host::Domain(domain)) => {
             let domain = domain.trim_end_matches('.').to_ascii_lowercase();
             domain == "localhost" || domain.ends_with(".localhost") || domain.ends_with(".local")
         }
         None => true,
+    }
+}
+
+/// An address in this machine or its local network: one filter for the URL host and for the
+/// address a name resolves to, IPv4 and IPv6 alike (an IPv4-mapped IPv6 is judged as IPv4).
+pub fn local_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+                // 100.64.0.0/10: carrier-grade NAT and VPN overlays (Tailscale).
+                || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64)
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => local_ip(ip.into()),
+            None => ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        },
     }
 }
 
@@ -96,6 +110,11 @@ mod tests {
         }
         assert!(!local_host("https://example.com/"));
         assert!(!local_host("http://8.8.8.8/"));
+        // The same filter for IPv6 forms of local IPv4 and for carrier-grade NAT.
+        for link in ["http://[::ffff:0.0.0.0]/", "http://[::ffff:10.0.0.1]/", "http://100.100.1.1/", "http://[fd00::1]/"] {
+            assert!(local_host(link), "{link}");
+        }
+        assert!(!local_ip("100.128.0.1".parse().unwrap()));
         assert_eq!(redirect_target("https://a.com/", "https://user:pw@b.com/"), None);
     }
 

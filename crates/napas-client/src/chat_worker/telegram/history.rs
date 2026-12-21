@@ -268,13 +268,7 @@ impl Actor {
                         .map(|message| message.chat.message.id.clone())
                         .collect();
                     live.cache_history(messages, Some(&self.output))?;
-                    let mut rows = Vec::with_capacity(ids.len());
-                    for id in ids {
-                        if let Some(row) = live.store.chat_message(&id)? {
-                            rows.push(row);
-                        }
-                    }
-                    Ok((rows, has_more))
+                    Ok((live.store.chat_messages(&ids)?, has_more))
                 });
                 self.emit(Response::OlderHistory(revision, before, page));
             }

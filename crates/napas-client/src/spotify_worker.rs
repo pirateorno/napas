@@ -22,6 +22,8 @@ pub(crate) enum SpotifyRequest {
     Command(Command),
     /// Turns the Dynamic Island on or off; kept in the profile.
     Island(bool),
+    /// Turns LRCLIB lyrics on or off; off, no track data leaves for lrclib.net.
+    Lyrics(bool),
 }
 
 pub(crate) enum SpotifyUpdate {
@@ -36,6 +38,8 @@ pub(crate) enum SpotifyUpdate {
     Error(String),
     /// Whether the Dynamic Island is on, read from the profile at start.
     Island(bool),
+    /// Whether lyrics are looked up (the saved switch).
+    LyricsOn(bool),
 }
 
 pub(crate) fn start(output: ToUISender<SpotifyUpdate>) -> SyncSender<SpotifyRequest> {
@@ -65,7 +69,9 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
         Ok(runtime) => runtime,
         Err(error) => return send(SpotifyUpdate::Error(error.to_string())),
     };
-    send(SpotifyUpdate::Island(!island_off().exists()));
+    send(SpotifyUpdate::Island(!flag(ISLAND_OFF).exists()));
+    let mut lyrics_on = !flag(LYRICS_OFF).exists();
+    send(SpotifyUpdate::LyricsOn(lyrics_on));
     // Shared by every Persona: no Persona proxy applies to it.
     let mut spotify = match Spotify::with_proxy(None) {
         Ok(spotify) => spotify,
@@ -74,8 +80,10 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
             send(SpotifyUpdate::Error(error.to_string()));
             // Without Spotify the island switch still has to be kept.
             for request in requests {
-                if let SpotifyRequest::Island(on) = request {
-                    save_island(on);
+                match request {
+                    SpotifyRequest::Island(on) => save_flag(ISLAND_OFF, on),
+                    SpotifyRequest::Lyrics(on) => save_flag(LYRICS_OFF, on),
+                    _ => {}
                 }
             }
             return;
@@ -123,7 +131,8 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                         tokio::time::sleep(Duration::from_millis(200)).await;
                         match requests.try_recv() {
                             Ok(SpotifyRequest::Logout) => return Stop::Cancelled,
-                            Ok(SpotifyRequest::Island(on)) => save_island(on),
+                            Ok(SpotifyRequest::Island(on)) => save_flag(ISLAND_OFF, on),
+                            Ok(SpotifyRequest::Lyrics(on)) => save_flag(LYRICS_OFF, on),
                             Ok(_) | Err(TryRecvError::Empty) => {}
                             Err(TryRecvError::Disconnected) => return Stop::Closed,
                         }
@@ -155,7 +164,12 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                     send(SpotifyUpdate::Error(error.to_string()));
                 }
             }
-            Some(SpotifyRequest::Island(on)) => save_island(on),
+            Some(SpotifyRequest::Island(on)) => save_flag(ISLAND_OFF, on),
+            Some(SpotifyRequest::Lyrics(on)) => {
+                save_flag(LYRICS_OFF, on);
+                lyrics_on = on;
+                lyrics_for = None;
+            }
             None => {}
         }
         if !signed_in {
@@ -175,7 +189,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                     send(SpotifyUpdate::Cover(url.clone(), image));
                     cover = Some(url);
                 }
-                if let Some(now) = now.as_ref() {
+                if let Some(now) = now.as_ref().filter(|_| lyrics_on) {
                     let key = (now.track.clone(), now.artist.clone());
                     if lyrics_for.as_ref() != Some(&key) {
                         // No lyrics is not an error worth showing: the line just stays empty.
@@ -207,19 +221,22 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
     }
 }
 
-/// The island is on unless this file exists.
-fn island_off() -> std::path::PathBuf {
-    crate::chat_worker::profile().join("island-off")
+/// A feature is on unless its file exists in the profile root.
+const ISLAND_OFF: &str = "island-off";
+const LYRICS_OFF: &str = "lyrics-off";
+
+fn flag(name: &str) -> std::path::PathBuf {
+    crate::chat_worker::profile().join(name)
 }
 
-fn save_island(on: bool) {
-    let path = island_off();
+fn save_flag(name: &str, on: bool) {
+    let path = flag(name);
     let saved = if on {
         std::fs::remove_file(&path).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
     } else {
         path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, b""))
     };
     if let Err(error) = saved {
-        eprintln!("napas-spotify: island switch not saved: {error}");
+        eprintln!("napas-spotify: switch {name} not saved: {error}");
     }
 }

@@ -950,6 +950,8 @@ impl App {
             list.set_first_id_and_scroll_in_place(first + added, offset);
             self.chat.older_history.near_start = false;
         }
+        // Moves the loaded rows once per page: at the 5000-row cap that is one memmove of a few
+        // MB, far below a frame, so no deque.
         older.append(&mut self.chat.rows);
         self.chat.rows = older;
         list.redraw(cx);

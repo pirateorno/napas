@@ -4,7 +4,7 @@
 use napas_core::model::UnifiedMessage;
 use napas_telegram::{ForumTopic, split_topic};
 
-use super::{live::upsert_user, *};
+use super::{live::merge_users, *};
 
 /// Whether a stored message's chat belongs to the chat an update names:
 /// Telegram names a forum where Napas files the message under one of its topics.
@@ -36,7 +36,7 @@ impl Live {
         self.topics.insert(forum.clone(), topics);
         self.list_topics(forum, true)?;
         let mut users = users;
-        users.retain(|user| upsert_user(&mut self.snapshot, user));
+        merge_users(&mut self.snapshot, &mut users);
         self.store
             .replace_client_state(&service(), &self.snapshot)?;
         if !users.is_empty() {

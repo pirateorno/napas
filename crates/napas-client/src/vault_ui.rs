@@ -78,6 +78,11 @@ impl App {
         self.ui.button(cx, ids!(vault_pin_toggle)).set_text(cx, if on { "Отключить PIN" } else { "Включить PIN" });
     }
 
+    /// Runs a vault job (Argon2id, TPM) off the UI thread, so locks and the panic key stay instant.
+    fn spawn_vault_job(&mut self, label: LiveId, job: impl FnOnce() -> String + Send + 'static) {
+        self.pin_job = Some((label, std::thread::spawn(job)));
+    }
+
     /// Creating a TPM key takes a second or two, so it runs off the UI thread.
     #[cfg(windows)]
     fn toggle_pin(&mut self, cx: &mut Cx) {
@@ -86,10 +91,11 @@ impl App {
         }
         let profile = chat_worker::profile();
         let status = if vault::has_pin(&profile) {
-            match vault::disable_pin(&profile) {
+            self.spawn_vault_job(id!(vault_pin_status), move || match vault::disable_pin(&profile) {
                 Ok(()) => "PIN отключён".to_owned(),
                 Err(error) => error.to_string(),
-            }
+            });
+            "Отключаем PIN…".to_owned()
         } else {
             let pin = Zeroizing::new(self.ui.text_input(cx, ids!(vault_pin)).text());
             if !is_pin(&pin) {
@@ -97,7 +103,10 @@ impl App {
             } else if let Some(key) = self.vault.clone() {
                 self.ui.text_input(cx, ids!(vault_pin)).set_text(cx, "");
                 let pin = pin.clone();
-                self.pin_job = Some(std::thread::spawn(move || vault::enable_pin(&profile, &key, &pin)));
+                self.spawn_vault_job(id!(vault_pin_status), move || match vault::enable_pin(&profile, &key, &pin) {
+                    Ok(()) => "PIN включён: вход на этом ПК по PIN, пароль тоже работает".to_owned(),
+                    Err(error) => error.to_string(),
+                });
                 "Создаём ключ в TPM…".to_owned()
             } else {
                 return;
@@ -123,17 +132,14 @@ impl App {
                 let result = self.unlock_job.take().unwrap().join().unwrap_or_else(|_| Err("Сбой проверки пароля".to_owned()));
                 self.finish_unlock(cx, result);
             }
+            if self.pin_job.as_ref().is_some_and(|(_, job)| job.is_finished()) {
+                let (label, job) = self.pin_job.take().unwrap();
+                let status = job.join().unwrap_or_else(|_| VaultError::Corrupt.to_string());
+                self.ui.label(cx, &[label]).set_text(cx, &status);
+                self.show_pin_state(cx);
+            }
             #[cfg(windows)]
             {
-                if self.pin_job.as_ref().is_some_and(|job| job.is_finished()) {
-                    let result = self.pin_job.take().unwrap().join().unwrap_or(Err(VaultError::Corrupt));
-                    let status = match result {
-                        Ok(()) => "PIN включён: вход на этом ПК по PIN, пароль тоже работает".to_owned(),
-                        Err(error) => error.to_string(),
-                    };
-                    self.ui.label(cx, ids!(vault_pin_status)).set_text(cx, &status);
-                    self.show_pin_state(cx);
-                }
                 if self.vault.is_some() && crate::guard::should_lock(AUTO_LOCK_MS) {
                     self.lock_vault(cx);
                 }
@@ -180,18 +186,20 @@ impl App {
                     return true;
                 }
                 if self.ui.button(cx, ids!(vault_change)).clicked(actions) {
+                    if self.pin_job.is_some() {
+                        return true;
+                    }
                     let read = |id| Zeroizing::new(self.ui.text_input(cx, id).text());
                     let (old, new, again) = (read(ids!(vault_old)), read(ids!(vault_new)), read(ids!(vault_new_2)));
-                    let status = match change_password(&old, &new, &again) {
-                        Ok(()) => {
-                            for field in [ids!(vault_old), ids!(vault_new), ids!(vault_new_2)] {
-                                self.ui.text_input(cx, field).set_text(cx, "");
-                            }
-                            "Пароль изменён".to_owned()
-                        }
+                    // The fields clear at once: the passwords now live only in the job.
+                    for field in [ids!(vault_old), ids!(vault_new), ids!(vault_new_2)] {
+                        self.ui.text_input(cx, field).set_text(cx, "");
+                    }
+                    self.spawn_vault_job(id!(vault_change_status), move || match change_password(&old, &new, &again) {
+                        Ok(()) => "Пароль изменён".to_owned(),
                         Err(error) => error,
-                    };
-                    self.ui.label(cx, ids!(vault_change_status)).set_text(cx, &status);
+                    });
+                    self.ui.label(cx, ids!(vault_change_status)).set_text(cx, "Меняем пароль…");
                 } else if let Some(text) = self.ui.text_input(cx, ids!(vault_new)).changed(actions) {
                     let text = Zeroizing::new(text);
                     let hint = if text.is_empty() { String::new() } else { strength(&text).1 };
@@ -215,8 +223,9 @@ impl App {
                         return false;
                     }
                     // Argon2id (64 MiB) or the TPM takes a second: never on the UI thread.
+                    let open_only = self.session;
                     self.unlock_job = Some(std::thread::spawn(move || {
-                        open_vault(&first, &second).and_then(|key| {
+                        open_vault(&first, &second, open_only).and_then(|key| {
                             if key.matches_active() { Ok(key) } else { Err("Это другой сейф: перезапустите приложение".to_owned()) }
                         })
                     }));
@@ -262,15 +271,18 @@ impl App {
     }
 }
 
-/// Creates the vault on first run (both fields must match), otherwise unlocks it.
-fn open_vault(password: &str, confirm: &str) -> Result<vault::Key, String> {
+/// Creates the vault on first run (both fields must match), otherwise unlocks it. `open_only`:
+/// a running session never creates one, even if the file vanished after the UI's check.
+fn open_vault(password: &str, confirm: &str, open_only: bool) -> Result<vault::Key, String> {
     let profile = chat_worker::profile();
+    if open_only && !vault::exists(&profile) {
+        return Err("Файл сейфа пропал. Перезапустите приложение".into());
+    }
     if vault::exists(&profile) {
         #[cfg(windows)]
         if is_pin(password) && vault::has_pin(&profile) {
             return unlock_with_pin(&profile, password);
         }
-        // shortcut: Argon2id (~0.3 s) runs on the UI thread once per unlock; move to a thread if it stutters.
         return vault::unlock(&profile, password.as_bytes()).map_err(|error| error.to_string());
     }
     let (strong, hint) = strength(password);
@@ -295,23 +307,28 @@ fn has_pin() -> bool {
     false
 }
 
-/// Wrong PINs this run; past the limit the PIN is removed and only the password opens the vault.
-#[cfg(windows)]
-static PIN_FAILURES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Past this many wrong PINs in a row (across restarts) the PIN is removed and only the
+/// password opens the vault. The TPM's own lockout guards the key apart from this count.
 #[cfg(windows)]
 const PIN_ATTEMPTS: u32 = 5;
+/// Wrong PINs in a row, kept in the profile so a restart does not reset them.
+#[cfg(windows)]
+const PIN_FAILURES: &str = "pin-failures";
 
 #[cfg(windows)]
 fn unlock_with_pin(profile: &std::path::Path, pin: &str) -> Result<vault::Key, String> {
-    use std::sync::atomic::Ordering;
+    let counter = profile.join(PIN_FAILURES);
     match vault::unlock_pin(profile, pin) {
         Ok(key) => {
-            PIN_FAILURES.store(0, Ordering::Relaxed);
+            let _ = std::fs::remove_file(&counter);
             Ok(key)
         }
         Err(VaultError::WrongPassword) => {
-            let failures = PIN_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
-            if failures >= PIN_ATTEMPTS {
+            let failures = std::fs::read_to_string(&counter).ok().and_then(|text| text.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
+            // Unsaved, the count would reset on restart: then the PIN goes now, fail closed.
+            let saved = std::fs::write(&counter, failures.to_string()).is_ok();
+            if failures >= PIN_ATTEMPTS || !saved {
+                let _ = std::fs::remove_file(&counter);
                 match vault::disable_pin(profile) {
                     Ok(()) => Err("PIN отключён после 5 ошибок — войдите мастер-паролем".into()),
                     Err(error) => Err(format!("5 ошибок PIN, но отключить его не удалось ({error}) — войдите мастер-паролем")),

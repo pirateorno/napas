@@ -2169,6 +2169,14 @@ script_mod! {
                                 }
                                 island_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
                             }
+                            ModuleCard{
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
+                                    StrongLabel{ text: "Тексты песен" }
+                                    SmallLabel{ width: Fill, text: "Название, исполнитель и альбом трека уходят на lrclib.net" }
+                                }
+                                lyrics_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                            }
                             }
                         }
                     }
@@ -2970,7 +2978,9 @@ pub struct App {
     persona_confirm: Option<String>,
     #[cfg(windows)]
     #[rust]
-    pin_job: Option<std::thread::JoinHandle<Result<(), napas_core::vault::VaultError>>>,
+    /// A slow vault settings job (TPM key, Argon2id password change): the status label and the
+    /// text to show when it ends.
+    pin_job: Option<(LiveId, std::thread::JoinHandle<String>)>,
     #[rust]
     /// Argon2id / TPM unlock running off the UI thread.
     unlock_job: Option<std::thread::JoinHandle<Result<napas_core::vault::Key, String>>>,

@@ -128,6 +128,8 @@ async fn global_429_delays_other_routes_and_retries_from_the_json_delay() {
             r#"{"retry_after":0.25,"global":true}"#,
         )
         .await;
+        // Sends run in parallel now: a 429 holds only requests started after the client read it.
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let guilds = tokio::spawn(async move { client.guilds(None).await });
 
         let mut paths = Vec::new();

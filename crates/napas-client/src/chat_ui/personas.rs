@@ -88,7 +88,7 @@ impl App {
 
     /// Hover opens a group's people; a press outside the menus or Escape closes them.
     pub(crate) fn persona_menu_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
-        if !self.ui.view(cx, ids!(persona_groups)).visible() {
+        if self.vault.is_none() || !self.ui.view(cx, ids!(persona_groups)).visible() {
             return false;
         }
         match event {
@@ -193,7 +193,7 @@ impl App {
     /// Returns whether the actions were the switcher's or the management form's.
     pub(crate) fn persona_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         // A default list saved now would overwrite the real one.
-        if self.personas_broken {
+        if self.vault.is_none() || self.personas_broken {
             return false;
         }
         if self.ui.button(cx, ids!(persona_pick)).clicked(actions) {
@@ -377,8 +377,7 @@ impl App {
 
     /// Stops the active Persona's worker and starts it again with the current settings.
     fn restart_persona_session(&mut self, cx: &mut Cx) {
-        // Spotify restarts too: its connection must use the new Persona's proxy.
-        self.drop_chat_state(cx);
+        self.drop_chat_state(cx, true);
         self.start_session(cx);
         #[cfg(feature = "telegram")]
         self.update_island(cx);
@@ -388,7 +387,7 @@ impl App {
     /// Vault lock: every worker (chats, Discord sign-in, Spotify) and everything they decrypted
     /// goes; `start_session` brings them back after the unlock.
     pub(crate) fn end_session(&mut self, cx: &mut Cx) {
-        self.drop_chat_state(cx);
+        self.drop_chat_state(cx, false);
         #[cfg(feature = "telegram")]
         self.update_island(cx);
         self.ui.redraw(cx);
@@ -396,18 +395,33 @@ impl App {
 
     /// Replaces the chat state with a fresh one. Dropping the old state drops its worker queue:
     /// the worker and its Telegram connection stop.
-    fn drop_chat_state(&mut self, cx: &mut Cx) {
+    /// `keep_music`: Spotify is shared by all Personas, so a Persona switch keeps it; a lock does not.
+    fn drop_chat_state(&mut self, cx: &mut Cx, keep_music: bool) {
         // Queued before the worker queue drops, so the old worker stores it before it stops.
         #[cfg(feature = "telegram")]
         if self.chat.is_telegram() {
             self.save_open_draft(cx);
         }
-        // A voice note being recorded belongs to the old chat.
+        // Makepad keeps the widget tree when ChatUi is replaced.
+        self.close_persona_menu(cx);
+        self.dismiss_message_menu(cx);
         #[cfg(feature = "telegram")]
-        self.cancel_recording(cx);
-        #[cfg(feature = "telegram")]
-        self.close_lightbox(cx);
-        let old = std::mem::replace(&mut self.chat, ChatUi::default());
+        {
+            self.close_dialog_menu(cx);
+            self.close_modal(cx);
+            self.ui.view(cx, ids!(send_options)).set_visible(cx, false);
+            self.close_lightbox(cx);
+            self.cancel_recording(cx);
+            self.chat.voice.shutdown(cx);
+        }
+        #[cfg_attr(not(all(windows, feature = "telegram")), allow(unused_mut))]
+        let mut old = std::mem::replace(&mut self.chat, ChatUi::default());
+        #[cfg(not(all(windows, feature = "telegram")))]
+        let _ = keep_music;
+        #[cfg(all(windows, feature = "telegram"))]
+        if keep_music {
+            self.chat.music = std::mem::take(&mut old.music);
+        }
         #[cfg(feature = "telegram")]
         {
             self.chat.island = old.island;

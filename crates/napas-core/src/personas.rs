@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "personas.json";
 /// The Persona that owns the data that predates Personas, stored in the profile root itself.
-const MAIN: &str = "main";
+/// The original Persona: its data lives at the profile root.
+pub const MAIN: &str = "main";
 const MAX_NAME: usize = 40;
 /// Marker colors, one per group in creation order (DESIGN.md accents).
 pub const GROUP_COLORS: [u32; 6] = [0x5b8cff, 0x3ecf8e, 0xf5a524, 0xf06292, 0xa78bfa, 0x22d3ee];

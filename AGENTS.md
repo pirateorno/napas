@@ -77,7 +77,7 @@ napas/
    - `rest.rs` — REST-клиент на `wreq` с глобальным и по-маршрутным rate limiter (`X-RateLimit-*`, 429 backoff).
    - `gateway.rs` — WebSocket Gateway (`Identify`, `Heartbeat`/ACK, `zlib-stream`, `Resume`).
    - `payload.rs` — разбор JSON (`READY`, каналы, гильдии, сообщения) через `sonic-rs`.
-   - `session.rs` — `TransportConfig`, `SessionKeyring` (Windows Credential Manager / Keychain / Linux keyring) и `zeroize`.
+   - `session.rs` — `TransportConfig`, `SessionKeyring` (Windows Credential Manager / Keychain / Linux keyring) и `zeroize`. Discord живёт внутри Персоны: запись keyring `<профиль>.<id персоны>` (у `main` — прежняя), прокси Персоны (`ConfiguredTransport::with_proxy`, socks5h) для входа, REST, Gateway и `/app`, cookies устройства — на одну сессию. Spotify, наоборот, общий: Персоны и их прокси на него не действуют, смена Персоны его не перезапускает (останавливает только блокировка).
    - `local.rs` — локальные вспомогательные структуры.
    - `examples/` — `mock_discord.rs` (локальный стенд на одном порту `127.0.0.1:19090`: сервер делает `socket.peek` и сам роутит REST `/api/v10/` и WebSocket `GET /gateway`, отдельного порта 19091 нет) и `session_keyring.rs`.
    - `tests/` — `fixture.rs`, `login.rs`, `loopback.rs`, `session_config.rs`, `sample_ready.json`.

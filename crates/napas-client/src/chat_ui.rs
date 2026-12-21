@@ -42,6 +42,10 @@ mod forums;
 #[cfg(feature = "telegram")]
 mod island;
 #[cfg(all(windows, feature = "telegram"))]
+mod notifications;
+#[cfg(all(windows, feature = "telegram"))]
+mod taskbar;
+#[cfg(all(windows, feature = "telegram"))]
 mod music;
 #[cfg(feature = "telegram")]
 mod moderation;
@@ -492,6 +496,10 @@ pub struct ChatUi {
     #[cfg(feature = "telegram")]
     telegram_status_timer: Timer,
     #[cfg(feature = "telegram")]
+    telegram_connecting: bool,
+    #[cfg(feature = "telegram")]
+    pub(super) pending_read: Option<EntityId>,
+    #[cfg(feature = "telegram")]
     telegram_status_deadline: Option<i64>,
     #[cfg(feature = "telegram")]
     telegram_typing_at: i64,
@@ -560,6 +568,8 @@ pub struct ChatUi {
     #[cfg(feature = "telegram")]
     pinned: Option<ChatMessage>,
     #[cfg(feature = "telegram")]
+    comment_posts: HashMap<EntityId, UnifiedMessage>,
+    #[cfg(feature = "telegram")]
     forward_picker: Option<ForwardPicker>,
     edit_history_revision: u64,
     drafts: HashMap<EntityId, String>,
@@ -596,6 +606,10 @@ pub struct ChatUi {
     inline: inline_bots::InlineBot,
     #[cfg(feature = "telegram")]
     island: island::Island,
+    #[cfg(all(windows, feature = "telegram"))]
+    notifications: notifications::Notifications,
+    #[cfg(all(windows, feature = "telegram"))]
+    badge: taskbar::Badge,
     #[cfg(all(windows, feature = "telegram"))]
     music: music::Music,
     peer_typing: Option<EntityId>,
@@ -1270,9 +1284,8 @@ impl App {
         if self.chat.music.outgoing.is_none() {
             self.start_music(cx);
         }
-        // shortcut: the Discord session in the OS keyring is shared, so only the original Persona
-        // signs in to Discord until keyring entries are per Persona.
-        if enabled[Service::Discord.index()] && self.personas.active == "main" {
+        // Each Persona signs in to its own Discord account, through its own proxy.
+        if enabled[Service::Discord.index()] {
             self.start_login(cx);
         }
         self.show_personas(cx);

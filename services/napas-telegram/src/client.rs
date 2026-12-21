@@ -424,6 +424,15 @@ impl TelegramClient {
         }
     }
 
+    /// Check the existing MTProto transport without changing the local updates cursor.
+    pub fn check_connection(&self) -> impl Future<Output = Result<()>> + use<> {
+        let client = self.client.clone();
+        async move {
+            client.invoke(&tl::functions::updates::GetState {}).await?;
+            Ok(())
+        }
+    }
+
     /// Fetches dialogs, the latest message per dialog, and participant lists visible to the account.
     pub fn load_snapshot(&self) -> impl Future<Output = Result<StateSnapshot>> + use<> {
         let request = load_dialogs(
@@ -807,6 +816,25 @@ impl TelegramClient {
                 _ => Ok(None),
             }
         }
+    }
+
+    pub async fn read_through(&self, channel: &EntityId, message: &EntityId) -> Result<()> {
+        let peer = self.peer_ref(channel).await?;
+        let max_id = parse_message(peer.id, message)?;
+        if let Some(topic) = topic_of(channel) {
+            self.client.invoke(&tl::functions::messages::ReadDiscussion {
+                peer: peer.into(), msg_id: topic, read_max_id: max_id,
+            }).await?;
+        } else if peer.id.kind() == PeerKind::Channel {
+            self.client.invoke(&tl::functions::channels::ReadHistory {
+                channel: peer.into(), max_id,
+            }).await?;
+        } else {
+            self.client.invoke(&tl::functions::messages::ReadHistory {
+                peer: peer.into(), max_id,
+            }).await?;
+        }
+        Ok(())
     }
 
     pub fn mark_as_read(&self, channel: &EntityId) -> impl Future<Output = Result<()>> + use<> {
@@ -1328,10 +1356,16 @@ impl TelegramClient {
         Ok(reactions)
     }
 
-    /// Removes an outgoing message for both sides of the conversation.
+    /// Telegram rechecks the group's current rights when processing the deletion.
     pub async fn delete_message(&self, channel: &EntityId, message: &EntityId) -> Result<()> {
         let peer = self.peer_ref(channel).await?;
-        let message = self.own_message(peer, message).await?;
+        let message = find_message(&self.client, peer, message).await?;
+        if message.peer_id() != peer.id {
+            return Err(TelegramError::MessageNotFound);
+        }
+        if !message.outgoing() && !self.session.can_delete_messages(peer.id)? {
+            return Err(TelegramError::NotOwnMessage);
+        }
         self.client.delete_messages(peer, &[message.id()]).await?;
         // grammers' non-channel delete response advances the cursor without message IDs.
         if peer.id.kind() != PeerKind::Channel
@@ -1525,6 +1559,7 @@ async fn load_dialogs(
                     can_post: matches!(dialog.peer(), Peer::Channel(channel)
                         if channel.raw.creator || channel.admin_rights().is_some_and(|rights| rights.post_messages)),
                     can_moderate: can_moderate(dialog.peer()),
+                    can_delete_messages: can_delete_messages(dialog.peer()),
                     can_promote: can_promote(dialog.peer()),
                     photo_id: Some(match dialog.peer() {
                         Peer::User(user) => user.photo().map(|photo| photo.photo_id),
@@ -1732,6 +1767,16 @@ async fn peer_ref(session: &FileSession, channel: &EntityId) -> Result<PeerRef> 
         .await
         .map_err(|error| TelegramError::SessionStorage(Box::new(error)))?
         .ok_or(TelegramError::UnknownPeer)
+}
+
+fn can_delete_messages(peer: &Peer) -> bool {
+    let Peer::Group(group) = peer else { return false };
+    let (creator, rights) = match &group.raw {
+        tl::enums::Chat::Channel(channel) => (channel.creator, &channel.admin_rights),
+        tl::enums::Chat::Chat(chat) => (chat.creator, &chat.admin_rights),
+        _ => return false,
+    };
+    creator || rights.as_ref().is_some_and(|tl::enums::ChatAdminRights::Rights(r)| r.delete_messages)
 }
 
 /// Whether the account may remove and restrict members of a group.

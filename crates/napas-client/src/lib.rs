@@ -1562,6 +1562,13 @@ script_mod! {
                                     dialog_options_toggle := RoundAction{ text: "Ещё", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
                                 }
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
+                                comment_post := ChatAction{
+                                    visible: false, width: Fill, height: 38
+                                    align: Align{ x: 0.0, y: 0.5 }
+                                    padding: Inset{ left: 14, right: 14 }
+                                    draw_text +: { color: (C_ACCENT_TEXT) }
+                                    text: ""
+                                }
                                 pinned_bar := GlassIsland{
                                     visible: false, width: Fill, height: 40, flow: Right
                                     padding: Inset{ left: 12, right: 8 }, align: Align{ y: 0.5 }, spacing: 4
@@ -2310,6 +2317,15 @@ script_mod! {
                                 }
                                 autostart_enabled := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
                             }
+                            anonymous_card := ModuleCard{
+                                visible: false
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 4
+                                    StrongLabel{ text: "Анонимные уведомления" }
+                                    SmallLabel{ width: Fill, text: "Скрывать имя, фото и текст сообщения на острове и в уведомлениях Windows. Чтобы ответить, откройте чат." }
+                                }
+                                anonymous_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                            }
                             SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
                                 flow: Down, align: Align{ y: 0.0 }, spacing: 8
@@ -2850,6 +2866,10 @@ app_main!(App);
 #[cfg(not(target_os = "android"))]
 pub fn run() {
     log_panics();
+    #[cfg(feature = "telegram")]
+    std::thread::spawn(round::sweep_leftovers);
+    #[cfg(all(windows, feature = "telegram"))]
+    tray::register_notifications();
     #[cfg(all(windows, feature = "telegram"))]
     let _paste_hook = telegram_media::windows_paste::Hook::install();
     #[cfg(windows)]
@@ -2921,6 +2941,9 @@ pub struct App {
     ui: WidgetRef,
     #[rust]
     chat: ChatUi,
+    #[cfg(feature = "telegram")]
+    #[rust]
+    main_focused: bool,
     #[rust]
     login: LoginUi,
     #[rust]
@@ -2999,6 +3022,15 @@ impl AppMain for App {
         self::script_mod(vm)
     }
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
+        #[cfg(feature = "telegram")]
+        if let Event::WindowGotFocus(id) | Event::WindowLostFocus(id) = event
+            && Some(*id) == self.ui.window(cx, ids!(main_window)).window_id()
+        {
+            self.main_focused = matches!(event, Event::WindowGotFocus(_));
+            if self.main_focused && self.chat.pending_read.is_some() {
+                self.ui.redraw(cx);
+            }
+        }
         #[cfg(windows)]
         if matches!(event, Event::Startup) {
             initial_window(cx, &self.ui);
@@ -3290,6 +3322,10 @@ mod tests {
         );
         assert_eq!(app.ui.label(&cx, ids!(service_title)).text(), "Чаты");
         assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Илья");
+        deliver(&mut app, &mut cx, Response::TelegramConnecting(true));
+        assert_eq!(app.ui.label(&cx, ids!(channel_context)).text(), "Соединение…");
+        deliver(&mut app, &mut cx, Response::TelegramConnecting(false));
+        assert_ne!(app.ui.label(&cx, ids!(channel_context)).text(), "Соединение…");
         let Ok(Request::Open(revision, selected, None, _)) = requests.try_recv() else {
             panic!("opens a Telegram chat")
         };
@@ -4229,6 +4265,27 @@ mod tests {
             Ok(Request::Open(page, channel, Some(message), _))
                 if page > revision && channel == broadcast_id && message == update.id
         ));
+        let thread = id("-1000000000042:topic:17");
+        app.chat.snapshot.channels.push(UnifiedChannel {
+            id: thread.clone(),
+            parent: Some(broadcast_id.clone()),
+            guild: None,
+            name: "Комментарии".into(),
+            kind: ChannelKind::Thread,
+            participants: vec![],
+            position: None,
+            topic: None,
+        });
+        app.chat.rows.push(update.clone().into());
+        deliver(&mut app, &mut cx, Response::CommentsOpened(thread.clone(), update.id.clone()));
+        assert!(matches!(requests.try_recv(), Ok(Request::Open(_, peer, None, _)) if peer == thread));
+        let post = app.ui.widget(&cx, ids!(comment_post));
+        assert!(post.visible());
+        assert!(post.text().contains("Последняя новость"), "{}", post.text());
+        click(&mut app, &mut cx, post.clone(), None);
+        assert!(matches!(requests.try_recv(), Ok(Request::Open(_, peer, Some(target), _))
+            if peer == broadcast_id && target == update.id));
+        assert!(!post.visible());
         let options = app.ui.widget(&cx, ids!(dialog_options_toggle));
         click(&mut app, &mut cx, options.clone(), None);
         let remove = app.ui.widget(&cx, ids!(remove_dialog));

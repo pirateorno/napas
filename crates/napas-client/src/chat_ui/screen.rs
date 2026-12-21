@@ -79,8 +79,7 @@ impl App {
                 self.chat.reopen_service = true;
             }
             if service == Service::Discord {
-                // Same rule as `start_session`: the keyring session belongs to the original Persona.
-                if enabled && self.personas.active == "main" {
+                if enabled {
                     self.start_login(cx);
                 } else {
                     self.stop_login(cx);
@@ -328,7 +327,9 @@ impl App {
                 (false, _) => "Discord / Локальный режим",
             });
         #[cfg(feature = "telegram")]
-        let live_context = if telegram
+        let live_context = if telegram && chat.telegram_connecting {
+            Some("Соединение…".into())
+        } else if telegram
             && !searching
             && let Some(channel) = channel
             && channel.kind == ChannelKind::Announcement
@@ -400,6 +401,18 @@ impl App {
             chat.window_width - 16.0
         };
         let short_header = chat.window_width > 0.0 && header_width < 450.0;
+        #[cfg(feature = "telegram")]
+        {
+            let post = channel.filter(|_| telegram && !searching)
+                .and_then(|thread| chat.comment_posts.get(&thread.id));
+            let jump = self.ui.button(cx, ids!(comment_post));
+            jump.set_visible(cx, post.is_some());
+            if let Some(post) = post {
+                let text = format!("Исходный пост · {}", preview(&post.body));
+                let width = if chat.window_width > 0.0 { (header_width - 28.0) as u32 } else { 480 };
+                jump.set_text(cx, &shorten_label(&text, width));
+            }
+        }
         channel_icon.set_visible(cx, !short_header && !icon.is_empty());
         self.ui
             .button(cx, ids!(clear_search))

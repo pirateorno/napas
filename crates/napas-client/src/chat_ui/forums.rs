@@ -45,6 +45,7 @@ impl ChatUi {
 
     /// Forgets which forums were open, as when another account's chats arrive.
     pub(super) fn reset_forums(&mut self) {
+        self.comment_posts.clear();
         self.forums_open.clear();
         self.topics_requested.clear();
     }
@@ -85,7 +86,16 @@ impl App {
                 self.chat.topics_requested.remove(&forum);
                 self.status(cx, &format!("Не удалось загрузить темы: {error}"));
             }
-            Response::CommentsOpened(thread) => {
+            Response::CommentsOpened(thread, post) => {
+                // The thread root belongs to the discussion group. Jump back using
+                // the original channel's message ID, even for an album.
+                let Some(row) = self.chat.rows.iter().find(|row| {
+                    row.message.id == post && row.deleted_at_ms.is_none()
+                }) else {
+                    self.status(cx, "");
+                    return;
+                };
+                self.chat.comment_posts.insert(thread.clone(), row.message.clone());
                 self.status(cx, "");
                 self.open_chat(cx, thread, None);
             }

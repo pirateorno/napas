@@ -59,8 +59,6 @@ impl App {
         if self.vault.take().is_none() {
             return;
         }
-        #[cfg(feature = "telegram")]
-        self.cancel_recording(cx);
         self.end_session(cx);
         // Workers still shutting down cannot write anything now: sealing fails while locked.
         vault::deactivate();
@@ -127,11 +125,6 @@ impl App {
             }
             #[cfg(windows)]
             {
-                if crate::guard::take_panic() {
-                    // Panic: dropping the key zeroizes it, exiting frees every other secret in RAM.
-                    self.vault = None;
-                    std::process::exit(0);
-                }
                 if self.pin_job.as_ref().is_some_and(|job| job.is_finished()) {
                     let result = self.pin_job.take().unwrap().join().unwrap_or(Err(VaultError::Corrupt));
                     let status = match result {

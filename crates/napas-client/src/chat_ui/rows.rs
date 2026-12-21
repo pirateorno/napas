@@ -3,6 +3,34 @@
 use super::*;
 
 impl App {
+    #[cfg(feature = "telegram")]
+    fn read_visible_tail(&mut self, at_end: bool) {
+        let Some(id) = &self.chat.pending_read else { return };
+        if !at_end
+            || !self.main_focused
+            || self.vault_locked()
+            || self.chat.home
+            || !self.chat.is_telegram()
+            || self.chat.searching_messages()
+            || self.chat.anchor.is_some()
+            || self.personas.persona(&self.personas.active).is_none_or(|(_, p)| p.passport.ghost)
+        {
+            return;
+        }
+        let Some(channel) = &self.chat.channel else { return };
+        if !self.chat.rows.iter().rev().any(|row| {
+            &row.message.id == id && &row.message.channel == channel && row.deleted_at_ms.is_none()
+        }) {
+            return;
+        }
+        let count = self.chat.snapshot.read_states.iter()
+            .find(|read| &read.channel == channel)
+            .and_then(|read| read.unread_count).unwrap_or(0);
+        if count == 0 || self.chat.send(Request::ReadThrough(channel.clone(), id.clone(), count)) {
+            self.chat.pending_read = None;
+        }
+    }
+
     pub(crate) fn draw_chat(&mut self, cx: &mut Cx2d) {
         #[cfg(feature = "telegram")]
         {
@@ -220,6 +248,8 @@ impl App {
             }
             if let Some(mut list) = chat.borrow_mut_if_eq(&next) {
                 self.draw_rows(cx, &mut scope, &mut list);
+                #[cfg(feature = "telegram")]
+                self.read_visible_tail(list.is_at_end());
             }
             #[cfg(feature = "telegram")]
             if let Some(mut list) = tiles.borrow_mut_if_eq(&next) {
@@ -1063,6 +1093,49 @@ impl App {
             self.chat.message_areas.push((id, bubble.area()));
         }
     }
+}
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
+fn receipt_requires_a_visible_focused_unlocked_chat_without_ghost_mode() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    app.chat.outgoing = Some(tx);
+    app.chat.service = Service::Telegram;
+    app.chat.home = false;
+    let id = |remote: &str| EntityId {
+        service: napas_core::model::ServiceId("telegram".into()),
+        remote: remote.into(),
+    };
+    app.chat.channel = Some(id("5"));
+    app.chat.snapshot.read_states.push(napas_core::model::ReadState {
+        channel: id("5"), unread_count: Some(2), last_read_message: None, mention_count: 0,
+    });
+    for n in ["message:1", "message:2"] {
+        let row: ChatMessage = UnifiedMessage {
+            id: id(n), channel: id("5"), author: id("5"), body: "hello".into(),
+            sent_at_unix_ms: 1, attachments: vec![],
+        }.into();
+        app.chat.rows.push(row.clone());
+        app.chat_response(&mut cx, Response::Incoming(row));
+    }
+    app.read_visible_tail(true);
+    app.main_focused = true;
+    app.read_visible_tail(false);
+    app.session = true;
+    app.read_visible_tail(true);
+    app.session = false;
+    let persona = app.personas.active.clone();
+    app.personas.set_ghost(&persona, true).unwrap();
+    app.read_visible_tail(true);
+    app.personas.set_ghost(&persona, false).unwrap();
+    assert!(rx.try_recv().is_err());
+    app.read_visible_tail(true);
+    app.read_visible_tail(true);
+    assert!(matches!(rx.try_recv(), Ok(Request::ReadThrough(channel, last, 2))
+        if channel == id("5") && last == id("message:2")));
+    assert!(rx.try_recv().is_err());
 }
 
 pub(crate) fn spoiler_id(message: &UnifiedMessage) -> Option<i64> {

@@ -84,6 +84,12 @@ impl LocalSession {
         Ok(session)
     }
 
+    /// Drops cached remote history through the store's one owner (see `StorageEngine::clear_remote_cache`).
+    #[cfg(feature = "transport")]
+    pub fn clear_remote_cache(&mut self) -> Result<(), LocalError> {
+        Ok(self.store.clear_remote_cache()?)
+    }
+
     #[cfg(feature = "transport")]
     pub fn cache_remote(
         &mut self,

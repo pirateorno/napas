@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::{path::{Path, PathBuf}, time::Duration};
 
 use makepad_widgets::ToUISender;
 use napas_core::{
@@ -15,6 +15,8 @@ use super::{Request, Response};
 
 pub(super) struct Live {
     pub(super) cache: LocalSession,
+    /// `accounts/<endpoint>/<user>`: the store `cache` owns.
+    pub(super) path: PathBuf,
     client: DiscordClient,
     runtime: Runtime,
     incoming: mpsc::Receiver<GatewayEvent>,
@@ -48,6 +50,7 @@ impl Live {
         let gateway = runtime.spawn(async move { gateway.run_gateway(send).await });
         Ok(Self {
             cache,
+            path,
             client,
             runtime,
             incoming,
@@ -164,6 +167,7 @@ impl Live {
             | Request::UnpinAll(..)
             | Request::ClearMentions(..)
             | Request::MarkRead(..)
+            | Request::ReadThrough(..)
             | Request::MarkUnread(..)
             | Request::MarkFolderRead(..)
             | Request::ClearHistory(..)

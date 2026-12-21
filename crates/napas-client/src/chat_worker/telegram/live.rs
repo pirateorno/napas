@@ -265,6 +265,28 @@ impl Live {
                     Err(error) => Response::Status(format!("Журнал онлайна: {error}")),
                 }
             }
+            Request::ReadThrough(channel, id, count) => {
+                if self.ghost || self.channel.as_ref() != Some(&channel) {
+                    return;
+                }
+                let mut read = self.read_state(&channel);
+                // A newer arrival queues its own receipt when it reaches the viewport.
+                if read.unread_count != Some(count) {
+                    return;
+                }
+                let result: ChatResult<ReadState> = async {
+                    tokio::time::timeout(Duration::from_secs(2), self.client.read_through(&channel, &id)).await??;
+                    self.topic_read(&channel, count, output)?;
+                    read.last_read_message = Some(id);
+                    read.unread_count = Some(0);
+                    self.record_read(read.clone())?;
+                    Ok(read)
+                }.await;
+                match result {
+                    Ok(read) => Response::Read(read),
+                    Err(error) => action_error("отметить прочитанным", error.as_ref()),
+                }
+            }
             Request::MarkRead(channel) => match rpc(self.client.mark_as_read(&channel)).await {
                 Ok(()) => {
                     let mut read = self.read_state(&channel);
@@ -1067,8 +1089,25 @@ impl Live {
         }
     }
 
+    /// "Online until" that passed without a refresh is a session that ended at that time:
+    /// Telegram sends no event for it, so without this the log keeps it open ("и сейчас").
+    fn expire_presence(&mut self) {
+        let now = napas_discord::local::unix_millis() / 1000;
+        for (user, presence) in &mut self.presence {
+            if let UserPresence::OnlineUntil(until) = *presence
+                && i64::from(until) < now
+            {
+                if let Err(error) = self.store.presence_offline(user, i64::from(until)) {
+                    eprintln!("presence log: {error}");
+                }
+                *presence = UserPresence::OfflineSince(until);
+            }
+        }
+    }
+
     /// Polls the watched accounts' statuses: Telegram pushes them only for some contacts.
     pub(super) async fn poll_presence(&mut self) {
+        self.expire_presence();
         let Ok(watched) = self.store.presence_watched(&ServiceId("telegram".into())) else { return };
         if watched.is_empty() {
             return;
@@ -1198,13 +1237,14 @@ impl Live {
                         Response::Saved(id.clone(), channel.clone(), Ok(Some(saved.clone()))),
                     );
                 }
-                if existing.is_none()
+                if new_message && existing.is_none()
                     && row.edited_at_ms.is_none()
                     && row.message.author != self.client.account().id
-                    && self.channel.as_ref() != Some(channel)
                 {
                     // A topic's message also counts for its forum in the chat list.
-                    let forum = napas_telegram::split_topic(channel).map(|(forum, _)| forum);
+                    let forum = napas_telegram::split_topic(channel)
+                        .filter(|_| !self.is_comments(channel))
+                        .map(|(forum, _)| forum);
                     for unread in std::iter::once(channel).chain(forum.as_ref()) {
                         if !self.has_channel(unread) {
                             continue;

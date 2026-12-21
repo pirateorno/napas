@@ -25,8 +25,8 @@ impl Actor {
                 let send = live.client.send_sticker(&row, sticker);
                 self.uploads
                     .insert(row.message.id.clone(), row.message.channel.clone());
-                self.media
-                    .spawn(async move { MediaResult::Sent(Box::new((row, rpc(send).await))) });
+                let owner = Owner::Upload(row.message.id.clone());
+                self.spawn_owned(owner, async move { MediaResult::Sent(Box::new((row, rpc(send).await, None))) });
             }
             Request::Schedule(row, None, at) => {
                 let (id, channel) = (row.message.id, row.message.channel);
@@ -34,8 +34,9 @@ impl Actor {
                     live.client
                         .schedule_text(channel.clone(), row.message.body, row.reply_to, at);
                 self.uploads.insert(id.clone(), channel.clone());
-                self.media
-                    .spawn(async move { MediaResult::Scheduled(id, channel, rpc(send).await) });
+                self.spawn_owned(Owner::Upload(id.clone()), async move {
+                    MediaResult::Scheduled(id, channel, rpc(send).await)
+                });
             }
             request @ (Request::Quiet(_, Some(_))
             | Request::SendMedia(..)
@@ -74,7 +75,7 @@ impl Actor {
                 }
                 // Decoding and re-encoding photos takes up to seconds per file and
                 // must not stall Telegram updates and other requests on this actor.
-                self.media.spawn(async move {
+                self.spawn_owned(Owner::Upload(upload.row.message.id.clone()), async move {
                     let mut upload = upload;
                     let files = std::mem::take(&mut upload.files);
                     let prepared = tokio::task::spawn_blocking(move || {
@@ -134,7 +135,7 @@ impl Actor {
             Request::SendVoice(row, samples, rate) => {
                 self.uploads
                     .insert(row.message.id.clone(), row.message.channel.clone());
-                self.media.spawn(async move {
+                self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
                     let note = tokio::task::spawn_blocking(move || {
                         crate::voice::prepare_note(&samples, rate)
                     })
@@ -147,7 +148,7 @@ impl Actor {
             Request::SendRound(row, encoder, samples, rate) => {
                 self.uploads
                     .insert(row.message.id.clone(), row.message.channel.clone());
-                self.media.spawn(async move {
+                self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
                     let round = tokio::task::spawn_blocking(move || {
                         encoder
                             .finish(samples, rate)
@@ -195,11 +196,36 @@ impl Actor {
                 let download = live
                     .client
                     .download_file(&channel, &id, path.clone(), revealed);
-                self.media.spawn(async move {
+                self.spawn_owned(Owner::Download(path.clone()), async move {
                     MediaResult::Downloaded(id, path, transfer(download).await)
                 });
             }
             _ => unreachable!(),
+        }
+    }
+
+    /// Spawns a media task that holds an `uploads`/`downloads` entry, so a panic can release it.
+    pub(super) fn spawn_owned(&mut self, owner: Owner, task: impl Future<Output = MediaResult> + Send + 'static) {
+        let id = self.media.spawn(task).id();
+        self.media_owners.insert(id, owner);
+    }
+
+    /// A media task panicked: frees what it held and tells the UI, so a retry works.
+    pub(super) fn media_panicked(&mut self, task: tokio::task::Id) {
+        match self.media_owners.remove(&task) {
+            Some(Owner::Upload(id)) => {
+                if let Some(channel) = self.uploads.remove(&id) {
+                    self.emit(Response::Saved(id, channel, Err("Сбой отправки, повторите".into())));
+                }
+            }
+            #[cfg_attr(target_os = "android", allow(unused_variables))]
+            Some(Owner::Download(path)) => {
+                #[cfg(not(target_os = "android"))]
+                if let Some(id) = self.downloads.remove(&path) {
+                    self.emit(Response::FileSaved(id, Err("Сбой скачивания, повторите".into())));
+                }
+            }
+            None => self.emit(Response::Status("Сбой обработки медиа".into())),
         }
     }
 
@@ -225,8 +251,8 @@ impl Actor {
         } = upload;
         if files.len() > 1 {
             let send = live.client.send_album(&row, files, as_photo);
-            self.media
-                .spawn(async move { MediaResult::Album(Box::new((row, transfer(send).await))) });
+            let owner = Owner::Upload(row.message.id.clone());
+            self.spawn_owned(owner, async move { MediaResult::Album(Box::new((row, transfer(send).await))) });
             return;
         }
         let Some((source, filename)) = files.pop() else {
@@ -248,12 +274,12 @@ impl Actor {
             schedule,
             silent,
         );
-        self.media.spawn(async move {
+        self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
             let result = transfer(send).await;
             if schedule.is_some() {
                 MediaResult::Scheduled(row.message.id, row.message.channel, result.map(drop))
             } else {
-                MediaResult::Sent(Box::new((row, result)))
+                MediaResult::Sent(Box::new((row, result, None)))
             }
         });
     }
@@ -298,7 +324,7 @@ impl Actor {
             };
             match note {
                 Ok(Encoded::Voice(note)) => {
-                    // The recording exists only here: a failed send keeps it as a file.
+                    // The recording exists only here: a failed send hands it back to the composer.
                     let backup = note.ogg.clone();
                     let send = live.client.send_voice(
                         &row.message.channel,
@@ -307,9 +333,11 @@ impl Actor {
                         String::new(),
                         row.reply_to.as_ref(),
                     );
-                    self.media.spawn(async move {
-                        let result = keep_unsent(transfer(send).await, &backup, "ogg");
-                        MediaResult::Sent(Box::new((row, result)))
+                    self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
+                        let result = transfer(send).await
+                            .map_err(|error| format!("{error}. Запись вернулась во вложения").into());
+                        let unsent = result.is_err().then(|| unsent(backup, "Голосовое.ogg"));
+                        MediaResult::Sent(Box::new((row, result, unsent)))
                     });
                 }
                 Ok(Encoded::Round(round)) => {
@@ -317,9 +345,11 @@ impl Actor {
                     let send =
                         live.client
                             .send_round(&row.message.channel, round, row.reply_to.as_ref());
-                    self.media.spawn(async move {
-                        let result = keep_unsent(transfer(send).await, &backup, "mp4");
-                        MediaResult::Sent(Box::new((row, result)))
+                    self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
+                        let result = transfer(send).await
+                            .map_err(|error| format!("{error}. Запись вернулась во вложения").into());
+                        let unsent = result.is_err().then(|| unsent(backup, "Кружок.mp4"));
+                        MediaResult::Sent(Box::new((row, result, unsent)))
                     });
                 }
                 Err(error) => {
@@ -396,13 +426,16 @@ impl Actor {
                 }
             }
             MediaResult::Sent(sent) => {
-                let (local, result) = *sent;
+                let (local, result, unsent) = *sent;
                 self.uploads.remove(&local.message.id);
                 let result = result.map(|mut row| {
                     row.reply_preview.clone_from(&local.reply_preview);
                     live.cache_after_mutation(&row, &self.output);
                     row
                 });
+                if let Some(draft) = unsent {
+                    self.emit(Response::Unsent(local.message.channel.clone(), draft));
+                }
                 self.emit(Response::Saved(
                     local.message.id,
                     local.message.channel,
@@ -468,19 +501,15 @@ pub(super) async fn decode_image(
 /// Decodes a voice note from the media cache, or downloads it. Returns the
 /// downloaded file when it should enter the cache.
 /// A recording encoded off the actor thread.
-/// On a failed send, writes the recording next to the user's downloads (it would otherwise be
-/// lost with the local row) and says where. Not encrypted: the user asked to send it anyway.
-fn keep_unsent<T>(result: ChatResult<T>, bytes: &[u8], extension: &str) -> ChatResult<T> {
-    let Err(error) = result else { return result };
-    let folder = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|home| PathBuf::from(home).join("Downloads"))
-        .filter(|folder| folder.is_dir());
-    let Some(folder) = folder else { return Err(error) };
-    let path = folder.join(format!("Napas неотправленное {}.{extension}", napas_discord::local::unix_millis()));
-    match std::fs::write(&path, bytes) {
-        Ok(()) => Err(format!("{error}. Запись сохранена: {}", path.display()).into()),
-        Err(_) => Err(error),
+/// A failed recording as a composer attachment; it goes again as a file.
+fn unsent(bytes: Vec<u8>, filename: &str) -> MediaDraft {
+    MediaDraft {
+        extra: Vec::new(),
+        size_bytes: bytes.len() as u64,
+        source: napas_telegram::MediaSource::Bytes(bytes.into()),
+        filename: filename.into(),
+        as_photo: false,
+        can_send_as_photo: false,
     }
 }
 

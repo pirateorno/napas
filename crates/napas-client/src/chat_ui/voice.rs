@@ -95,6 +95,17 @@ impl VoiceUi {
             state.playing = false;
         }
     }
+
+    pub(super) fn shutdown(&mut self, cx: &mut Cx) {
+        // The audio callback owns another Arc even after the chat has gone away.
+        *self.playback.lock().unwrap_or_else(|e| e.into_inner()) = Playback::default();
+        if self.output_open {
+            cx.use_audio_outputs(&[]);
+        }
+        if !self.timer.is_empty() {
+            cx.stop_timer(self.timer);
+        }
+    }
 }
 
 impl App {
@@ -528,6 +539,37 @@ fn voice_row_shows_loading_then_progress_of_the_current_note() {
     assert!(voice.row(&id("b")).label.is_none());
     voice.stop_playback();
     assert!(!voice.row(&id("a")).playing);
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview"))]
+#[test]
+fn session_end_silences_the_old_callback_and_hides_private_overlays() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    let playback = app.chat.voice.playback.clone();
+    *playback.lock().unwrap() = Playback {
+        samples: vec![0.5; 32].into(),
+        position: 0.0,
+        playing: true,
+    };
+    let panels = [ids!(persona_groups), ids!(persona_people), ids!(modal), ids!(send_options)];
+    app.chat.modal = Some(super::overlays::Modal::Settings);
+    app.persona_menu_group = Some(0);
+    for panel in panels {
+        app.ui.view(&cx, panel).set_visible(&mut cx, true);
+        assert!(app.ui.view(&cx, panel).visible());
+    }
+
+    app.end_session(&mut cx);
+
+    let mut data = [1.0; 8];
+    voice::render(&playback, f64::from(voice::RATE), &mut data, 8);
+    assert_eq!(data, [0.0; 8]);
+    assert!(playback.lock().unwrap().samples.is_empty());
+    assert!(app.persona_menu_group.is_none());
+    for panel in panels {
+        assert!(!app.ui.view(&cx, panel).visible());
+    }
 }
 
 #[cfg(all(test, windows, feature = "fixture-preview"))]

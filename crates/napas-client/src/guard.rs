@@ -8,11 +8,10 @@ use std::{
     ffi::c_void,
     mem::size_of,
     ptr::null_mut,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicU32, Ordering},
 };
 
 use windows_sys::Win32::{
-    Foundation::{LPARAM, LRESULT, WPARAM},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_KERNEL_OBJECT, SetSecurityInfo},
         DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
@@ -29,16 +28,18 @@ use windows_sys::Win32::{
     },
     UI::{
         Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey},
-        WindowsAndMessaging::{CallNextHookEx, HHOOK, MSG, SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE, WM_HOTKEY},
+        WindowsAndMessaging::{GetMessageW, MSG, PostThreadMessageW, WM_HOTKEY, WM_QUIT},
     },
 };
 
 const PANIC_HOTKEY: i32 = 0x5052; // "PR"
-static PANIC: AtomicBool = AtomicBool::new(false);
 
-/// Ctrl+Alt+Shift+L was pressed anywhere in Windows since the last call.
-pub(crate) fn take_panic() -> bool {
-    PANIC.swap(false, Ordering::AcqRel)
+/// Ctrl+Alt+Shift+L: zeroizes the file keys and ends the process; exiting frees every other secret.
+fn panic_exit() -> ! {
+    napas_core::vault::deactivate();
+    #[cfg(feature = "telegram")]
+    crate::round::remove_current();
+    std::process::exit(0)
 }
 
 /// The vault should close: the workstation is locked, nobody touched input for `idle_ms`,
@@ -64,43 +65,44 @@ pub(crate) fn panic_key_ready() -> bool {
     PANIC_READY.load(Ordering::Relaxed)
 }
 
-/// Hardens the process and registers the panic hotkey on the UI thread; lives for `run()`.
-pub(crate) struct Guard(HHOOK, bool);
+/// Hardens the process and owns the panic hotkey thread; lives for `run()`.
+pub(crate) struct Guard(u32);
+
+/// The hotkey thread, so dropping the guard can end its message loop.
+static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
 
 impl Guard {
     pub(crate) fn install() -> Self {
         harden();
-        unsafe {
-            // WM_HOTKEY goes to this thread's queue (no window); the hook sees it before Makepad.
-            let hook = SetWindowsHookExW(WH_GETMESSAGE, Some(on_message), null_mut(), GetCurrentThreadId());
+        let (ready, registered) = std::sync::mpsc::sync_channel(1);
+        // Its own thread and queue: a busy UI thread cannot delay the emergency exit.
+        let spawned = std::thread::Builder::new().name("napas-panic-key".into()).spawn(move || unsafe {
+            HOTKEY_THREAD.store(GetCurrentThreadId(), Ordering::Release);
             let key = RegisterHotKey(null_mut(), PANIC_HOTKEY, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'L')) != 0;
-            PANIC_READY.store(key && !hook.is_null(), Ordering::Relaxed);
-            Self(hook, key)
-        }
+            let _ = ready.send(key);
+            if !key {
+                return;
+            }
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                if message.message == WM_HOTKEY && message.wParam == PANIC_HOTKEY as usize {
+                    panic_exit();
+                }
+            }
+            UnregisterHotKey(null_mut(), PANIC_HOTKEY);
+        });
+        let key = spawned.is_ok() && registered.recv().unwrap_or(false);
+        PANIC_READY.store(key, Ordering::Relaxed);
+        Self(HOTKEY_THREAD.load(Ordering::Acquire))
     }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        unsafe {
-            if self.1 {
-                UnregisterHotKey(null_mut(), PANIC_HOTKEY);
-            }
-            if !self.0.is_null() {
-                UnhookWindowsHookEx(self.0);
-            }
+        if self.0 != 0 {
+            unsafe { PostThreadMessageW(self.0, WM_QUIT, 0, 0) };
         }
     }
-}
-
-unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let message = unsafe { &*(lparam as *const MSG) };
-        if message.message == WM_HOTKEY && message.wParam == PANIC_HOTKEY as usize {
-            PANIC.store(true, Ordering::Release);
-        }
-    }
-    unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
 }
 
 /// Best effort: each step can fail on older Windows without affecting the others.

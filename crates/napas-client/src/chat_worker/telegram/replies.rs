@@ -91,6 +91,7 @@ pub(super) fn reply_unavailable(
         | Request::MuteChat(..)
         | Request::ClearMentions(..)
         | Request::MarkRead(..)
+        | Request::ReadThrough(..)
         | Request::MarkUnread(..)
         | Request::MarkFolderRead(..)
         | Request::Presence(..)

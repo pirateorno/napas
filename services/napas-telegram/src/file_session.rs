@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Write},
     path::PathBuf,
@@ -24,6 +24,8 @@ struct State {
     dc_options: HashMap<i32, DcOption>,
     peers: HashMap<PeerId, PeerInfo>,
     updates: UpdatesState,
+    #[serde(skip)]
+    deferred: Vec<ChannelState>,
     #[serde(default)]
     dialog_states: HashMap<PeerId, DialogState>,
 }
@@ -38,6 +40,7 @@ impl Default for State {
             dc_options: defaults.dc_options,
             peers: defaults.peer_infos,
             updates: defaults.updates_state,
+            deferred: Vec::new(),
             dialog_states: HashMap::new(),
         }
     }
@@ -109,6 +112,7 @@ impl FileSession {
         let mut next = state.clone();
         next.peers.clear();
         next.updates = UpdatesState::default();
+        next.deferred.clear();
         next.dialog_states.clear();
         for dc in next
             .dc_options
@@ -122,6 +126,10 @@ impl FileSession {
 
     pub(crate) fn dialog_states(&self) -> io::Result<HashMap<PeerId, DialogState>> {
         Ok(self.state()?.dialog_states.clone())
+    }
+
+    pub(crate) fn can_delete_messages(&self, peer: PeerId) -> io::Result<bool> {
+        Ok(self.state()?.dialog_states.get(&peer).is_some_and(|s| s.can_delete_messages))
     }
 
     pub(crate) fn replace_dialog_states(
@@ -222,7 +230,13 @@ impl Session for FileSession {
     }
 
     fn updates_state(&self) -> BoxFuture<'_, io::Result<UpdatesState>> {
-        Box::pin(async move { Ok(catch_up_state(&self.state()?.updates)) })
+        Box::pin(async move {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            Ok(self.state()?.catch_up_state(now))
+        })
     }
 
     fn set_update_state(&self, update: UpdateState) -> BoxFuture<'_, io::Result<()>> {
@@ -231,7 +245,7 @@ impl Session for FileSession {
             match update {
                 UpdateState::All(updates) => {
                     let mut next = state.clone();
-                    next.updates = updates;
+                    next.sync_updates(updates);
                     self.commit(&mut state, next)?;
                 }
                 UpdateState::Primary { pts, date, seq } => {
@@ -253,17 +267,30 @@ impl Session for FileSession {
 /// Channels whose missed updates are fetched one by one at startup.
 const CATCH_UP_CHANNELS: usize = 16;
 
-/// The update state grammers starts from. grammers asks for the difference of
-/// every channel it knows, one request after another, before it hands over a
-/// single live update: with hundreds of channels new messages arrive a minute
-/// late. Only the channels that changed last are caught up; the dialog refresh
-/// that follows every connect brings the latest message of all the others.
-fn catch_up_state(updates: &UpdatesState) -> UpdatesState {
-    let mut state = updates.clone();
-    // `set_update_state` moves a channel to the end whenever its pts changes.
-    let skip = state.channels.len().saturating_sub(CATCH_UP_CHANNELS);
-    state.channels.drain(..skip);
-    state
+const LONG_OFFLINE_SECONDS: u64 = 3600;
+
+impl State {
+    fn catch_up_state(&mut self, now: u64) -> UpdatesState {
+        let mut state = self.updates.clone();
+        // grammers fetches differences serially before delivering live updates.
+        // Keep short reconnects fast, but replay every known channel after an hour.
+        self.deferred.clear();
+        if now.saturating_sub(state.date.max(0) as u64) < LONG_OFFLINE_SECONDS {
+            let skip = state.channels.len().saturating_sub(CATCH_UP_CHANNELS);
+            self.deferred.extend(state.channels.drain(..skip));
+        }
+        state
+    }
+
+    fn sync_updates(&mut self, mut updates: UpdatesState) {
+        // grammers returns only the cursors it loaded or learned during this session.
+        if !self.deferred.is_empty() {
+            let known: HashSet<_> = updates.channels.iter().map(|c| c.id).collect();
+            let skipped = self.deferred.drain(..).filter(|c| !known.contains(&c.id));
+            updates.channels.splice(..0, skipped);
+        }
+        self.updates = updates;
+    }
 }
 
 fn is_self(peer: &PeerInfo) -> bool {
@@ -281,17 +308,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catches_up_only_the_channels_that_changed_last() {
-        let mut updates = UpdatesState {
-            pts: 7,
-            ..UpdatesState::default()
-        };
-        updates.channels = (0..40).map(|id| ChannelState { id, pts: 1 }).collect();
-        let state = catch_up_state(&updates);
-        assert_eq!(state.pts, 7);
-        let kept: Vec<_> = state.channels.iter().map(|channel| channel.id).collect();
+    fn quick_reconnect_preserves_cursors_for_full_catch_up() {
+        let mut session = State::default();
+        session.updates.date = 100;
+        session.updates.channels = (0..40).map(|id| ChannelState { id, pts: 1 }).collect();
+        let mut quick = session.catch_up_state(100 + LONG_OFFLINE_SECONDS - 1);
+        let kept: Vec<_> = quick.channels.iter().map(|channel| channel.id).collect();
         assert_eq!(kept, (24..40).collect::<Vec<_>>());
-        updates.channels.truncate(3);
-        assert_eq!(catch_up_state(&updates).channels.len(), 3);
+        quick.channels.push(ChannelState { id: 3, pts: 7 });
+        session.sync_updates(quick);
+        let full = session.catch_up_state(100 + LONG_OFFLINE_SECONDS);
+        assert_eq!(full.channels.len(), 40);
+        assert_eq!(full.channels.iter().find(|c| c.id == 3).unwrap().pts, 7);
+        assert_eq!(full.channels.iter().map(|c| c.id).collect::<HashSet<_>>().len(), 40);
     }
 }

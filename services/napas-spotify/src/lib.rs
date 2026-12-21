@@ -42,6 +42,8 @@ pub enum SpotifyError {
     NotSignedIn,
     #[error("вход отменён")]
     Denied,
+    #[error("ответ входа от другой попытки")]
+    State,
     #[error("истекло время входа")]
     LoginTimeout,
     #[error("порт 8898 занят")]
@@ -271,7 +273,7 @@ impl Spotify {
         if reply.status() == StatusCode::BAD_REQUEST {
             // Only a revoked or expired refresh token signs out; other 400s keep it for a retry.
             let text = read_body(reply, 16 * 1024).await.unwrap_or_default();
-            if text.windows(13).any(|window| window == b"invalid_grant") {
+            if sonic_rs::from_slice::<TokenError>(&text).is_ok_and(|reply| reply.error == "invalid_grant") {
                 let _ = self.logout();
                 return Err(SpotifyError::NotSignedIn);
             }
@@ -308,14 +310,17 @@ async fn callback(listener: &TcpListener, state: &str) -> Result<String> {
         let result = parse_callback(target, state);
         let (status, text) = match &result {
             None => ("404 Not Found", "Не найдено"),
+            // Not this attempt's redirect (an old tab or a stray request): the real one may still come.
+            Some(Err(SpotifyError::State)) => ("400 Bad Request", "Ссылка входа устарела. Вернитесь в Napas."),
             Some(Ok(_)) => ("200 OK", "Вход в Spotify выполнен. Вернитесь в Napas, эту вкладку можно закрыть."),
             Some(Err(_)) => ("400 Bad Request", "Вход в Spotify не выполнен. Попробуйте ещё раз в Napas."),
         };
         let page = format!("<!doctype html><meta charset=utf-8><title>Napas</title><p style=\"font:16px sans-serif\">{text}");
         let reply = format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
         let _ = socket.write_all(reply.as_bytes()).await;
-        if let Some(result) = result {
-            return result;
+        match result {
+            None | Some(Err(SpotifyError::State)) => {}
+            Some(result) => return result,
         }
     }
 }
@@ -328,7 +333,7 @@ fn parse_callback(target: &str, state: &str) -> Option<Result<String>> {
     }
     let value = |key: &str| url.query_pairs().find(|(name, _)| name == key).map(|(_, value)| value.into_owned());
     Some(if value("state").as_deref() != Some(state) {
-        Err(SpotifyError::Denied)
+        Err(SpotifyError::State)
     } else if let Some(code) = value("code") {
         Ok(code)
     } else {
@@ -412,7 +417,11 @@ struct LrcLibReply {
 
 /// `[mm:ss.xx] text` lines; a line may carry several stamps, the rest is skipped.
 fn parse_lrc(text: &str) -> Lyrics {
+    // A third-party file: many stamps on one long line would copy that line per stamp.
+    const MAX_LINES: usize = 5_000;
+    const MAX_TEXT: usize = 2 << 20;
     let mut lines = Vec::new();
+    let mut kept = 0;
     for line in text.lines() {
         let mut rest = line.trim();
         let mut stamps = Vec::new();
@@ -420,15 +429,29 @@ fn parse_lrc(text: &str) -> Lyrics {
             let Some((stamp, after)) = tail.split_once(']') else { break };
             let Some((minutes, seconds)) = stamp.split_once(':') else { break };
             let (Ok(minutes), Ok(seconds)) = (minutes.parse::<u32>(), seconds.parse::<f64>()) else { break };
+            if !(0.0..3600.0).contains(&seconds) {
+                break;
+            }
             let Some(at) = minutes.checked_mul(60_000).and_then(|at| at.checked_add((seconds * 1000.0).round() as u32)) else { break };
             stamps.push(at);
             rest = after;
         }
         let words = rest.trim();
-        lines.extend(stamps.into_iter().map(|at| (at, words.to_owned())));
+        for at in stamps {
+            kept += words.len();
+            if lines.len() == MAX_LINES || kept > MAX_TEXT {
+                break;
+            }
+            lines.push((at, words.to_owned()));
+        }
     }
     lines.sort_by_key(|(at, _)| *at);
     lines
+}
+
+#[derive(Deserialize)]
+struct TokenError {
+    error: String,
 }
 
 #[derive(Deserialize)]
@@ -556,10 +579,17 @@ mod tests {
     }
 
     #[test]
+    fn lrc_is_bounded_and_skips_bad_stamps() {
+        let long = format!("{}{}", "[00:01]".repeat(10_000), "x".repeat(1_000));
+        assert_eq!(parse_lrc(&long).len(), 2_097);
+        assert!(parse_lrc("[00:NaN] a\n[00:inf] b\n[00:-1] c").is_empty());
+    }
+
+    #[test]
     fn callback_takes_the_code_only_with_the_right_state() {
         assert!(parse_callback("/favicon.ico", "s").is_none());
         assert_eq!(parse_callback("/callback?code=abc&state=s", "s").unwrap().unwrap(), "abc");
-        assert!(parse_callback("/callback?code=abc&state=x", "s").unwrap().is_err());
+        assert!(matches!(parse_callback("/callback?code=abc&state=x", "s"), Some(Err(SpotifyError::State))));
         assert!(parse_callback("/callback?error=access_denied&state=s", "s").unwrap().is_err());
     }
 

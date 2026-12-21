@@ -51,14 +51,23 @@ pub enum LoginEvent {
 }
 
 #[cfg(not(feature = "discord-login"))]
-pub fn start(_output: ToUISender<LoginEvent>) -> Option<SyncSender<LoginCommand>> {
+pub fn start(
+    _output: ToUISender<LoginEvent>,
+    _persona: Option<String>,
+    _proxy: Option<String>,
+) -> Option<SyncSender<LoginCommand>> {
     None
 }
 
 #[cfg(feature = "discord-login")]
-pub fn start(output: ToUISender<LoginEvent>) -> Option<SyncSender<LoginCommand>> {
+/// `persona`: its own keyring entry (None for the original Persona); `proxy`: its socks5 proxy.
+pub fn start(
+    output: ToUISender<LoginEvent>,
+    persona: Option<String>,
+    proxy: Option<String>,
+) -> Option<SyncSender<LoginCommand>> {
     let path = std::env::var_os("NAPAS_ENV_FILE").map_or_else(|| ".env".into(), Into::into);
-    Some(network::start_at(output, path))
+    Some(network::start_at(output, path, persona, proxy))
 }
 
 #[cfg(feature = "discord-login")]
@@ -151,7 +160,12 @@ pub(super) mod network {
         }
     }
 
-    pub fn start_at(output: ToUISender<LoginEvent>, env: PathBuf) -> SyncSender<LoginCommand> {
+    pub fn start_at(
+        output: ToUISender<LoginEvent>,
+        env: PathBuf,
+        persona: Option<String>,
+        proxy: Option<String>,
+    ) -> SyncSender<LoginCommand> {
         let (send, recv) = mpsc::sync_channel(8);
         std::thread::spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -166,8 +180,8 @@ pub(super) mod network {
                     return;
                 }
             };
-            let (config, keyring) = match TransportConfig::login_settings(&env) {
-                Ok(settings) => settings,
+            let (config, keyring) = match TransportConfig::login_settings(&env, persona.as_deref()) {
+                Ok((config, keyring)) => (config.with_proxy(proxy), keyring),
                 Err(error) => {
                     let _ = output.send(LoginEvent::Unavailable(format!(
                         "Вход недоступен: {}",

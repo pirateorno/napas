@@ -240,6 +240,9 @@ pub enum Request {
     /// Ghost mode's manual read receipt.
     #[cfg(feature = "telegram")]
     MarkRead(EntityId),
+    /// Only the rendered message and its predecessors, never newer arrivals.
+    #[cfg(feature = "telegram")]
+    ReadThrough(EntityId, EntityId, u32),
     /// The dialog's «unread» mark, until the chat is read.
     #[cfg(feature = "telegram")]
     MarkUnread(EntityId),
@@ -278,7 +281,7 @@ pub enum Response {
     Search(u64, ChatResult<Vec<MessageHit>>),
     MessageEdits(u64, ChatResult<Vec<(i64, String)>>),
     Saved(EntityId, EntityId, ChatResult<Option<ChatMessage>>),
-    /// A new message from someone else in a chat other than the open one.
+    /// An incoming message for a notification or a read receipt after drawing.
     #[cfg(feature = "telegram")]
     Incoming(ChatMessage),
     Typing(EntityId, EntityId, bool),
@@ -326,7 +329,7 @@ pub enum Response {
     TopicCreated(EntityId),
     /// A post's comment thread, listed and ready to open.
     #[cfg(feature = "telegram")]
-    CommentsOpened(EntityId),
+    CommentsOpened(EntityId, EntityId),
     /// A chat's profile card, or why it could not be loaded.
     #[cfg(feature = "telegram")]
     Profile(EntityId, Result<Box<napas_telegram::ProfileCard>, String>),
@@ -349,6 +352,10 @@ pub enum Response {
     /// Where a t.me link leads: the link and its target.
     #[cfg(feature = "telegram")]
     Link(String, ChatResult<napas_telegram::LinkTarget>),
+    /// A recording Telegram refused, back to the composer of its chat as an attachment:
+    /// kept in RAM only, so the vault never sees it written in the clear.
+    #[cfg(feature = "telegram")]
+    Unsent(EntityId, MediaDraft),
     /// Decoded voice note samples at 48 kHz.
     #[cfg(feature = "telegram")]
     Voice(EntityId, ChatResult<std::sync::Arc<[f32]>>),
@@ -360,6 +367,8 @@ pub enum Response {
     PackPreview(u64, i64, Option<makepad_widgets::image_cache::ImageBuffer>),
     #[cfg(feature = "telegram")]
     TelegramMediaReset,
+    #[cfg(feature = "telegram")]
+    TelegramConnecting(bool),
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     FileSaved(EntityId, ChatResult<PathBuf>),
     #[cfg(feature = "telegram")]
@@ -485,7 +494,21 @@ fn start_worker(
                         worker.shutdown();
                         true
                     });
-                    let _ = output.send(Response::Cache(disk_cache(&profile, clear)));
+                    // The live Discord store keeps its connection: it clears itself, the scan skips it.
+                    #[cfg(feature = "discord-login")]
+                    let owned = match live.as_mut().filter(|_| clear) {
+                        Some(live) => match live.cache.clear_remote_cache() {
+                            Ok(()) => Some(live.path.clone()),
+                            Err(error) => {
+                                let _ = output.send(Response::Cache(Err(error.to_string().into())));
+                                continue;
+                            }
+                        },
+                        None => None,
+                    };
+                    #[cfg(not(feature = "discord-login"))]
+                    let owned: Option<PathBuf> = None;
+                    let _ = output.send(Response::Cache(disk_cache(&profile, clear, owned.as_deref())));
                     #[cfg(feature = "telegram")]
                     if restart {
                         let worker = telegram::start(profile.join("telegram"), passport.clone(), output.clone());
@@ -631,6 +654,7 @@ fn start_worker(
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
+                | Request::ReadThrough(..)
                 | Request::MarkUnread(..)
                 | Request::MarkFolderRead(..)
                 | Request::Presence(..)
@@ -743,6 +767,7 @@ fn start_worker(
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
+                | Request::ReadThrough(..)
                 | Request::MarkUnread(..)
                 | Request::MarkFolderRead(..)
                 | Request::Presence(..)
@@ -838,7 +863,7 @@ pub(crate) fn base_dir() -> PathBuf {
     base.expect("no LOCALAPPDATA, XDG_DATA_HOME or HOME: nowhere private to keep the profile")
 }
 
-fn disk_cache(profile: &Path, clear: bool) -> ChatResult<u64> {
+fn disk_cache(profile: &Path, clear: bool, owned: Option<&Path>) -> ChatResult<u64> {
     let mut directories = Vec::new();
     let mut accounts = vec![profile.join("accounts"), profile.join("telegram/accounts")];
     while let Some(directory) = accounts.pop() {
@@ -855,7 +880,7 @@ fn disk_cache(profile: &Path, clear: bool) -> ChatResult<u64> {
     }
     let mut size = 0;
     for directory in &directories {
-        if clear {
+        if clear && owned != Some(directory.as_path()) {
             StorageEngine::open(directory, 64 * 1024 * 1024)?.clear_remote_cache()?;
         }
         for name in [
@@ -983,8 +1008,8 @@ mod tests {
         let session_path = profile.join("telegram/telegram.session");
         fs::create_dir_all(session_path.parent().unwrap()).unwrap();
         fs::write(&session_path, b"session data").unwrap();
-        let before = disk_cache(profile, false).unwrap();
-        let after = disk_cache(profile, true).unwrap();
+        let before = disk_cache(profile, false, None).unwrap();
+        let after = disk_cache(profile, true, None).unwrap();
         assert!(after < before);
         assert!(remote.chat_message(&message.id).unwrap().is_none());
         assert!(local.chat_message(&message.id).unwrap().is_some());

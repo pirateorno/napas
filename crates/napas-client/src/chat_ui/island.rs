@@ -57,6 +57,7 @@ pub(super) struct Island {
     message_timer: Timer,
     /// Napas's own window is in the background: the island goes to the desktop.
     pub(super) background: bool,
+    pub(crate) anonymous: bool,
     /// The island is on the desktop now, not in the window.
     notice: bool,
     #[cfg(windows)]
@@ -87,6 +88,9 @@ impl ChatUi {
     }
 
     fn island_lines(&self, row: &ChatMessage) -> (String, String) {
+        if self.island.anonymous {
+            return ("Napas".into(), "Новое сообщение".into());
+        }
         let channel = &row.message.channel;
         let title = self.user_name(channel).to_owned();
         let mut text: String = preview(&row.message.body).chars().take(MAX_TEXT).collect();
@@ -115,10 +119,14 @@ impl App {
             return;
         }
         let (title, text) = self.chat.island_lines(&row);
+        #[cfg(windows)]
+        if self.chat.island.background {
+            self.notify_windows(cx, &row, &title, &text);
+        }
         let channel = row.message.channel;
         // A topic shows its forum's photo.
         let peer = split_topic(&channel).map_or_else(|| channel.clone(), |(forum, _)| forum);
-        let photo = self.chat.avatar_photo(&peer);
+        let photo = if self.chat.island.anonymous { None } else { self.chat.avatar_photo(&peer) };
         for face in self.island_faces(cx) {
             face.label(cx, ids!(island_title)).set_text(cx, &title);
             face.label(cx, ids!(island_text)).set_text(cx, &text);
@@ -132,6 +140,9 @@ impl App {
 
     /// A chat photo that came after the island showed its initial.
     pub(super) fn island_photo(&mut self, cx: &mut Cx, peer: &EntityId, photo: Option<Texture>) {
+        if self.chat.island.anonymous {
+            return;
+        }
         let Some(chat) = &self.chat.island.chat else { return };
         if split_topic(chat).map_or_else(|| chat.clone(), |(forum, _)| forum) != *peer || photo.is_none() {
             return;
@@ -316,6 +327,8 @@ impl App {
                 false
             }
             Event::WindowGotFocus(id) if Some(*id) == main => {
+                #[cfg(windows)]
+                self.chat.update_badge(true);
                 self.chat.island.background = false;
                 self.update_island(cx);
                 false
@@ -410,5 +423,7 @@ mod tests {
         assert_eq!(own, "привет мир");
         let (_, group) = chat.island_lines(&message("group", "anna", now));
         assert_eq!(group, "Участник: привет мир");
+        chat.island.anonymous = true;
+        assert_eq!(chat.island_lines(&message("group", "anna", now)), ("Napas".into(), "Новое сообщение".into()));
     }
 }

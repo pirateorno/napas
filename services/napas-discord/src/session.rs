@@ -6,7 +6,7 @@ use sonic_rs::{JsonValueMutTrait, Value};
 use url::Url;
 use wreq::header::{AUTHORIZATION, HOST, HeaderMap, HeaderName, HeaderValue, PROXY_AUTHORIZATION};
 
-use crate::{DiscordError, auth::SessionSecret};
+use crate::{DiscordError, auth::SessionSecret, device::Device};
 
 /// Keyring profile used by the sign-in screen when `.env` names none.
 pub const DEFAULT_PROFILE: &str = "discord";
@@ -156,6 +156,10 @@ pub struct TransportConfig {
 pub struct ConfiguredTransport {
     config: TransportConfig,
     allow_discord_remote: bool,
+    /// The Persona's `socks5://` proxy; remote Discord then connects only through it.
+    proxy: Option<String>,
+    /// Device cookies of this one account session, shared by its sign-in and REST clients.
+    device: std::sync::Arc<Device>,
 }
 
 impl Deref for ConfiguredTransport {
@@ -171,6 +175,8 @@ impl From<TransportConfig> for ConfiguredTransport {
         Self {
             config,
             allow_discord_remote: false,
+            proxy: None,
+            device: std::sync::Arc::default(),
         }
     }
 }
@@ -190,6 +196,34 @@ impl From<&ConfiguredTransport> for ConfiguredTransport {
 impl ConfiguredTransport {
     pub(crate) fn is_remote(&self) -> bool {
         self.allow_discord_remote
+    }
+
+    /// Routes remote Discord (sign-in, REST, Gateway) through the Persona's proxy. The loopback
+    /// bench ignores it. There is no direct fallback when the proxy is down.
+    pub fn with_proxy(mut self, proxy: Option<String>) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
+    /// A `wreq` client builder for this transport: TLS, proxy and redirect policy.
+    pub(crate) fn http(&self) -> Result<wreq::ClientBuilder, DiscordError> {
+        let builder = if self.allow_discord_remote {
+            wreq::Client::builder().tls_options(crate::fingerprint::desktop_tls())
+        } else {
+            wreq::Client::builder()
+        };
+        let builder = builder
+            .redirect(wreq::redirect::Policy::none())
+            .connect_timeout(crate::rest::CONNECT_TIMEOUT);
+        Ok(match self.proxy.as_deref().filter(|_| self.allow_discord_remote) {
+            // socks5h: names resolve at the proxy, so DNS does not leak the real address either.
+            Some(proxy) => builder.proxy(wreq::Proxy::all(proxy.replacen("socks5://", "socks5h://", 1))?),
+            None => builder.no_proxy(),
+        })
+    }
+
+    pub(crate) fn device(&self) -> std::sync::Arc<Device> {
+        self.device.clone()
     }
 
     pub(crate) fn without_authorization(mut self) -> Self {
@@ -238,11 +272,19 @@ impl TransportConfig {
 
     /// Settings for the sign-in screen: the transport without any Authorization, and the
     /// keyring profile (`NAPAS_SESSION_PROFILE`, or `discord`). The keyring is not read.
+    /// `persona` names a separate entry, `<profile>.<persona>`, so each Persona signs in to its
+    /// own Discord account; None keeps the plain profile (the original Persona).
     pub fn login_settings(
         path: impl AsRef<Path>,
+        persona: Option<&str>,
     ) -> Result<(ConfiguredTransport, SessionKeyring), SessionConfigError> {
         let (config, profile) = Self::read_env(path)?;
-        let keyring = SessionKeyring::for_mode(profile.as_deref().unwrap_or(DEFAULT_PROFILE), config.allow_discord_remote)?;
+        let profile = profile.as_deref().unwrap_or(DEFAULT_PROFILE);
+        let profile = match persona {
+            Some(persona) => format!("{profile}.{persona}"),
+            None => profile.to_owned(),
+        };
+        let keyring = SessionKeyring::for_mode(&profile, config.allow_discord_remote)?;
         Ok((config, keyring))
     }
 
@@ -290,6 +332,8 @@ impl TransportConfig {
         let config = ConfiguredTransport {
             config,
             allow_discord_remote,
+            proxy: None,
+            device: std::sync::Arc::default(),
         };
         Ok((config, settings.get("NAPAS_SESSION_PROFILE").cloned()))
     }
@@ -301,10 +345,7 @@ impl TransportConfig {
                     host,
                     "discord.com" | "ptb.discord.com" | "canary.discord.com"
                 )
-            }) && endpoint(&self.gateway_url, "wss", |host| {
-                host.strip_suffix(".discord.gg")
-                    .is_some_and(|subdomain| !subdomain.is_empty())
-            })
+            }) && discord_gateway(&self.gateway_url)
         } else {
             endpoint(&self.rest_url, "http", loopback)
                 && endpoint(&self.gateway_url, "ws", loopback)
@@ -345,8 +386,32 @@ fn endpoint(url: &Url, scheme: &str, host_allowed: impl FnOnce(&str) -> bool) ->
         && url.host_str().is_some_and(host_allowed)
 }
 
+/// `wss://<sub>.discord.gg` without credentials or fragment: the configured Gateway and READY's resume URL.
+pub(crate) fn discord_gateway(url: &Url) -> bool {
+    endpoint(url, "wss", |host| {
+        host.strip_suffix(".discord.gg")
+            .is_some_and(|subdomain| !subdomain.is_empty())
+    })
+}
+
 fn loopback(host: &str) -> bool {
     host.trim_matches(['[', ']'])
         .parse::<IpAddr>()
         .is_ok_and(|ip| ip.is_loopback())
+}
+
+#[cfg(test)]
+mod gateway_url_tests {
+    use super::*;
+
+    #[test]
+    fn resume_url_follows_the_configured_gateway_rules() {
+        let check = |text: &str| discord_gateway(&Url::parse(text).unwrap());
+        assert!(check("wss://gateway-us-east1-b.discord.gg/?v=10"));
+        assert!(!check("wss://discord.gg"));
+        assert!(!check("ws://gateway.discord.gg"));
+        assert!(!check("wss://user:pass@gateway.discord.gg"));
+        assert!(!check("wss://gateway.discord.gg/#frag"));
+        assert!(!check("wss://gateway.discord.gg.evil.com"));
+    }
 }

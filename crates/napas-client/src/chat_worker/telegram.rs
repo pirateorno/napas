@@ -27,7 +27,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-use super::{ChatResult, DecodedPostPreview, Request, Response};
+use super::{ChatResult, DecodedPostPreview, MediaDraft, Request, Response};
 use makepad_widgets::image_cache::ImageBuffer;
 
 mod dialogs;
@@ -136,12 +136,20 @@ struct Upload {
     silent: bool,
 }
 
+/// The `uploads` or `downloads` entry a media task keeps busy.
+enum Owner {
+    Upload(EntityId),
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Download(PathBuf),
+}
+
 enum MediaResult {
     /// Photos re-encoded off the actor thread, ready to upload.
     Prepared(Box<(Upload, Result<(), String>)>),
     Album(Box<(ChatMessage, ChatResult<Vec<ChatMessage>>)>),
     Scheduled(EntityId, EntityId, ChatResult<()>),
-    Sent(Box<(ChatMessage, ChatResult<ChatMessage>)>),
+    /// The sent row, or the error and, for a recording, what to hand back to the composer.
+    Sent(Box<(ChatMessage, ChatResult<ChatMessage>, Option<MediaDraft>)>),
     Photo(u64, u128, ChatResult<LoadedPhoto>),
     /// A Lightbox video and whether its file should enter the media cache.
     Video(u64, u128, ChatResult<(Vec<u8>, bool)>),
@@ -259,6 +267,30 @@ pub(super) fn start(profile: PathBuf, passport: Passport, output: ToUISender<Res
     }
 }
 
+#[cfg(windows)]
+struct NetworkWatch(i64);
+
+#[cfg(windows)]
+impl NetworkWatch {
+    fn start(changes: Arc<tokio::sync::Notify>) -> Option<Self> {
+        use windows::Networking::Connectivity::{NetworkInformation, NetworkStatusChangedEventHandler};
+        let handler = NetworkStatusChangedEventHandler::new(move |_| {
+            changes.notify_one();
+            Ok(())
+        });
+        NetworkInformation::NetworkStatusChanged(&handler)
+            .ok()
+            .map(Self)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for NetworkWatch {
+    fn drop(&mut self) {
+        let _ = windows::Networking::Connectivity::NetworkInformation::RemoveNetworkStatusChanged(self.0);
+    }
+}
+
 struct Actor {
     profile: PathBuf,
     /// The Persona's passport: SOCKS5 proxy for every connection, ghost mode.
@@ -274,6 +306,8 @@ struct Actor {
     pinned_chat: Option<(u64, EntityId)>,
     pinned_load: Option<JoinHandle<ChatResult<Option<ChatMessage>>>>,
     media: JoinSet<MediaResult>,
+    /// What each `media` task holds in `uploads`/`downloads`, by task.
+    media_owners: HashMap<tokio::task::Id, Owner>,
     previews: JoinSet<Option<(u128, Vec<u8>)>>,
     /// Changes the user asked for (moderation, profile, bot buttons, inline sends): leaving the
     /// tab must not cancel them the way it cancels previews.
@@ -284,6 +318,7 @@ struct Actor {
     downloads: HashMap<PathBuf, EntityId>,
     photo_slots: Arc<Semaphore>,
     reconnect_at: Option<Instant>,
+    probe: Option<JoinHandle<ChatResult<()>>>,
     reconnect_delay: Duration,
     reconnect_channel: Option<EntityId>,
 }
@@ -307,6 +342,7 @@ impl Actor {
             pinned_chat: None,
             pinned_load: None,
             media: JoinSet::new(),
+            media_owners: HashMap::new(),
             previews: JoinSet::new(),
             actions: JoinSet::new(),
             uploads: HashMap::new(),
@@ -315,6 +351,7 @@ impl Actor {
             downloads: HashMap::new(),
             photo_slots: Arc::new(Semaphore::new(6)),
             reconnect_at: None,
+            probe: None,
             reconnect_delay: FIRST_RETRY,
             reconnect_channel: None,
         }
@@ -322,13 +359,22 @@ impl Actor {
 
     async fn run(
         mut self,
-        commands: mpsc::UnboundedReceiver<Command>,
+        mut commands: mpsc::UnboundedReceiver<Command>,
         stop: oneshot::Receiver<()>,
     ) {
         tokio::select! {
             biased;
             _ = stop => {}
-            _ = self.run_commands(commands) => {}
+            _ = self.run_commands(&mut commands) => {}
+        }
+        // Stop wins over the queue: drafts saved just before it (lock, Persona switch, exit)
+        // still reach SQLite, unsynced, and go to Telegram with the next session's sync.
+        while let Ok(command) = commands.try_recv() {
+            if let (Command::Chat(request, _), Some(live)) = (command, &self.live)
+                && let Request::SaveDraft(channel, body) = *request
+            {
+                let _ = live.store_local_draft(channel, body);
+            }
         }
         self.stop_live().await;
         if let Some(session) = self.session.take() {
@@ -336,7 +382,10 @@ impl Actor {
         }
     }
 
-    async fn run_commands(&mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
+    async fn run_commands(&mut self, commands: &mut mpsc::UnboundedReceiver<Command>) {
+        let changes = Arc::new(tokio::sync::Notify::new());
+        #[cfg(windows)]
+        let _watch = NetworkWatch::start(changes.clone());
         let mut presence_tick = tokio::time::interval(PRESENCE_POLL);
         presence_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut wake_tick = tokio::time::interval(WAKE_POLL);
@@ -344,6 +393,29 @@ impl Actor {
         let mut wall = std::time::SystemTime::now();
         loop {
             tokio::select! {
+                _ = changes.notified() => {
+                    // A route change can leave MTProto healthy. Avoid interrupting transfers.
+                    if self.probe.is_none() && self.reconnect_at.is_none()
+                        && let Some(live) = &self.live
+                    {
+                        self.emit(Response::TelegramConnecting(true));
+                        let check = live.client.check_connection();
+                        self.probe = Some(tokio::spawn(async move {
+                            tokio::time::timeout(Duration::from_secs(5), check).await??;
+                            Ok(())
+                        }));
+                    }
+                }
+                result = wait_for_task(&mut self.probe) => {
+                    self.probe = None;
+                    if self.reconnect_at.is_none() {
+                        if result.is_ok() {
+                            self.emit(Response::TelegramConnecting(false));
+                        } else {
+                            self.reconnect().await;
+                        }
+                    }
+                }
                 _ = wake_tick.tick() => {
                     let now = std::time::SystemTime::now();
                     if woke_up(wall, now) && (self.live.is_some() || self.reconnect_at.is_some()) {
@@ -365,10 +437,14 @@ impl Actor {
                         self.active = true;
                         if let Some(live) = &self.live {
                             self.emit(Response::Ready(Box::new(live.snapshot.clone())));
+                            self.emit(Response::TelegramConnecting(
+                                self.probe.is_some() || self.reconnect_at.is_some(),
+                            ));
                             self.emit(live.dialog_states_response());
                             self.emit(Response::DialogFilters(live.folders.clone(), live.bots.clone()));
                             self.emit(live.drafts_response());
                         } else if self.reconnect_at.is_some() {
+                            self.emit(Response::TelegramConnecting(true));
                             self.emit(Response::Status("Восстанавливаю соединение с Telegram…".into()));
                         } else if self.session.is_some() || self.login.step != LoginStep::Connecting {
                             self.emit(Response::TelegramLogin(self.login.clone()));
@@ -467,15 +543,17 @@ impl Actor {
                     self.pinned_load = None;
                     self.finish_pinned(result);
                 }
-                result = self.media.join_next(), if !self.media.is_empty() => {
+                result = self.media.join_next_with_id(), if !self.media.is_empty() => {
                     match result {
-                        Some(Ok(result)) => self.finish_media(result),
-                        // shortcut: the panicked task's upload/download entry stays until restart;
-                        // map task ids to entries if this ever shows up.
-                        Some(Err(error)) if error.is_panic() => {
-                            self.emit(Response::Status("Сбой обработки медиа: повторите после перезапуска".into()));
+                        Some(Ok((task, result))) => {
+                            self.media_owners.remove(&task);
+                            self.finish_media(result);
                         }
-                        _ => {}
+                        Some(Err(error)) if error.is_panic() => self.media_panicked(error.id()),
+                        Some(Err(error)) => {
+                            self.media_owners.remove(&error.id());
+                        }
+                        None => {}
                     }
                 }
                 _ = self.actions.join_next(), if !self.actions.is_empty() => {}
@@ -662,6 +740,9 @@ impl Actor {
     }
 
     async fn stop_live(&mut self) {
+        if let Some(probe) = self.probe.take() {
+            probe.abort();
+        }
         self.previews.abort_all();
         while let Some(result) = self.media.try_join_next() {
             if let Ok(result) = result {
@@ -669,6 +750,7 @@ impl Actor {
             }
         }
         self.media = JoinSet::new();
+        self.media_owners.clear();
         for (id, channel) in std::mem::take(&mut self.uploads) {
             self.emit(Response::Saved(
                 id,
@@ -698,11 +780,13 @@ impl Actor {
     }
 
     fn schedule_reconnect(&mut self) {
+        self.emit(Response::TelegramConnecting(true));
         self.reconnect_at = Some(Instant::now() + self.reconnect_delay);
         self.reconnect_delay = (self.reconnect_delay * 2).min(MAX_RETRY);
     }
 
     async fn reconnect(&mut self) {
+        self.emit(Response::TelegramConnecting(true));
         if let Some(live) = &self.live {
             self.reconnect_channel.clone_from(&live.channel);
         }
@@ -724,6 +808,7 @@ impl Actor {
                 live.channel = self.reconnect_channel.take();
                 self.reconnect_delay = FIRST_RETRY;
                 self.emit(Response::TelegramMediaReset);
+                self.emit(Response::TelegramConnecting(false));
                 self.emit(Response::Dialogs(Box::new(live.snapshot.clone())));
                 self.emit(live.dialog_states_response());
                 self.emit(Response::Status(String::new()));
@@ -931,6 +1016,21 @@ mod tests {
         assert!(matches!(incoming.try_recv(), Ok(Command::Deactivate)));
         assert_eq!(worker.queue_slots.available_permits(), 1);
         worker.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_panicked_upload_frees_its_row_and_reports_it() {
+        let output = ToUIReceiver::default();
+        let mut actor = Actor::new(PathBuf::new(), Passport::default(), output.sender());
+        actor.active = true;
+        let entity = |remote: &str| EntityId { service: service(), remote: remote.into() };
+        actor.uploads.insert(entity("m"), entity("chat"));
+        actor.spawn_owned(Owner::Upload(entity("m")), async { panic!("encoder") });
+        let Some(Err(error)) = actor.media.join_next_with_id().await else { panic!("the task must panic") };
+        actor.media_panicked(error.id());
+        assert!(actor.uploads.is_empty() && actor.media_owners.is_empty());
+        let Response::Telegram(reply) = output.try_recv().unwrap() else { panic!() };
+        assert!(matches!(*reply, Response::Saved(id, _, Err(_)) if id == entity("m")));
     }
 
     #[tokio::test]

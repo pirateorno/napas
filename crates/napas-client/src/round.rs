@@ -273,6 +273,33 @@ impl RoundEncoder {
     }
 }
 
+/// Removes MP4s a crash or `process::exit` left in the temp folder (Drop never ran for them).
+/// Files younger than ten minutes are spared: they may be another Napas instance recording.
+pub(crate) fn sweep_leftovers() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|time| time.elapsed().is_ok_and(|age| age.as_secs() > 600));
+        if name.starts_with("napas-round-") && name.ends_with(".mp4") && stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The MP4 being written now, for [`remove_current`].
+static RECORDING: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Deletes the MP4 in progress; called right before `process::exit`, which skips its Drop.
+pub(crate) fn remove_current() {
+    if let Some(path) = RECORDING.lock().ok().and_then(|mut path| path.take()) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 fn encode(inbox: Receiver<Message>) {
     // Random name, created exclusively: no other process can pre-create or guess it.
     // Removed when `path` drops, so every exit path below cleans it up.
@@ -288,6 +315,9 @@ fn encode(inbox: Receiver<Message>) {
             return;
         }
     };
+    if let Ok(mut recording) = RECORDING.lock() {
+        *recording = Some(path.to_path_buf());
+    }
     let options = |matrix| VideoFileEncoderOptions {
         codec: VideoFileCodec::H264,
         width: SIDE as u32,

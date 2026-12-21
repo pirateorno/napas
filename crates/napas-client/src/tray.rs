@@ -16,6 +16,39 @@ const RUN_VALUE: &str = "Napas";
 /// Autostart passes it: the window starts hidden in the tray.
 const HIDDEN_ARG: &str = "--tray";
 
+#[cfg(feature = "telegram")]
+pub(crate) const APP_ID: &str = "Napas.Client";
+
+#[cfg(feature = "telegram")]
+pub(crate) fn register_notifications() {
+    use ::windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    let key = wide(&format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
+    let display = wide("Napas");
+    // The unpackaged app needs a stable identity before Makepad creates its windows.
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(::windows::core::PCWSTR(wide(APP_ID).as_ptr()));
+        RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), wide("DisplayName").as_ptr(),
+            REG_SZ, display.as_ptr().cast(), (display.len() * 2) as u32);
+    }
+}
+
+#[cfg(feature = "telegram")]
+fn anonymous_setting(write: Option<bool>) -> bool {
+    use windows_sys::Win32::System::Registry::{REG_DWORD, RRF_RT_REG_DWORD};
+    let key = wide(r"Software\Napas");
+    let name = wide("AnonymousNotifications");
+    let mut value = 1u32;
+    // Default to private previews on first run or when the setting cannot be read.
+    unsafe {
+        if let Some(on) = write {
+            RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_DWORD,
+                (&u32::from(on) as *const u32).cast(), 4);
+        }
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD,
+            std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut 4) != 0 || value != 0
+    }
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -72,6 +105,7 @@ impl App {
         self.ui.window(cx, ids!(main_window)).set_visible(cx, visible);
         #[cfg(feature = "telegram")]
         if !visible {
+            self.main_focused = false;
             // A hidden window never loses focus when it started hidden: the island moves out now.
             self.island_to_desktop(cx);
         }
@@ -95,6 +129,8 @@ impl App {
                     dropdown: false,
                 });
                 self.show_autostart(cx, autostart());
+                #[cfg(feature = "telegram")]
+                self.set_anonymous(cx, anonymous_setting(None));
                 if std::env::args().any(|arg| arg == HIDDEN_ARG) {
                     self.show_main(cx, false);
                 }
@@ -119,6 +155,14 @@ impl App {
                 true
             }
             Event::Actions(actions) => {
+                #[cfg(feature = "telegram")]
+                if let Some(on) = self.ui.check_box(cx, ids!(anonymous_enabled)).changed(actions) {
+                    let saved = anonymous_setting(Some(on));
+                    self.set_anonymous(cx, saved || on);
+                    if saved != on {
+                        self.status(cx, "Не удалось сохранить настройку уведомлений Windows");
+                    }
+                }
                 if let Some(on) = self.ui.check_box(cx, ids!(autostart_enabled)).changed(actions) {
                     // A failed write shows the real state again.
                     let on = if set_autostart(on) { on } else { autostart() };

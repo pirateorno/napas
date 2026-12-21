@@ -17,7 +17,6 @@ use url::Url;
 use wreq::{
     Client, Method, StatusCode,
     header::{CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN, REFERER},
-    redirect::Policy,
 };
 use zeroize::Zeroizing;
 
@@ -25,7 +24,7 @@ use crate::{
     ConfiguredTransport, DiscordClient, DiscordError, Ready,
     auth::{Answer, AuthError, AuthRequest, LoginReply, SessionSecret, parse_reply},
     device, fingerprint,
-    rest::{CONNECT_TIMEOUT, read_body},
+    rest::read_body,
 };
 
 const MAX_AUTH_BODY: usize = 64 * 1024;
@@ -52,6 +51,8 @@ pub struct AuthClient {
     allow_discord_remote: bool,
     custom_headers: HeaderMap,
     cookies: Arc<device::Device>,
+    /// Bare client for the `/app` page, through the same proxy as `transport`.
+    page: Client,
     /// Issued by the server in `GET /experiments`, kept for this sign-in screen only.
     /// `Some(None)` records that a prepare attempt already ran and got no fingerprint.
     fingerprint: Mutex<Option<Option<HeaderValue>>>,
@@ -64,7 +65,7 @@ struct Experiments {
 
 /// Reads the current web `BUILD_NUMBER` from `https://discord.com/app` once per process
 /// when remote Discord is enabled.
-async fn read_build_number(cookies: &device::Device) {
+async fn read_build_number(client: &Client, cookies: &device::Device) {
     static READ: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
     READ.get_or_init(|| async {
         #[cfg(not(test))]
@@ -73,13 +74,6 @@ async fn read_build_number(cookies: &device::Device) {
                 let Ok(url) = Url::parse(APP_PAGE) else {
                     return None;
                 };
-                let client = Client::builder()
-                    .tls_options(fingerprint::desktop_tls())
-                    .redirect(Policy::none())
-                    .no_proxy()
-                    .connect_timeout(CONNECT_TIMEOUT)
-                    .build()
-                    .ok()?;
                 let mut request = client
                     .get(url.as_str())
                     .header(
@@ -111,34 +105,24 @@ async fn read_build_number(cookies: &device::Device) {
             let _ = tokio::time::timeout(Duration::from_secs(5), fetch).await;
         }
         #[cfg(test)]
-        let _ = cookies;
+        let _ = (client, cookies);
     })
     .await;
 }
 
 impl AuthClient {
     pub fn new(config: impl Into<ConfiguredTransport>) -> Result<Self, DiscordError> {
-        let (config, allow_discord_remote) = config
-            .into()
-            .without_authorization()
-            .into_validated_with_policy()?;
-        let builder = if allow_discord_remote {
-            Client::builder().tls_options(fingerprint::desktop_tls())
-        } else {
-            Client::builder()
-        };
-        let transport = builder
-            .default_headers(config.headers.clone())
-            .redirect(Policy::none())
-            .no_proxy()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .build()?;
+        let config = config.into().without_authorization();
+        let (builder, cookies, page) = (config.http()?, config.device(), config.http()?.build()?);
+        let (config, allow_discord_remote) = config.into_validated_with_policy()?;
+        let transport = builder.default_headers(config.headers.clone()).build()?;
         Ok(Self {
             transport,
+            page,
             rest_url: config.rest_url,
             allow_discord_remote,
             custom_headers: config.headers,
-            cookies: device::store().clone(),
+            cookies,
             fingerprint: Mutex::new(None),
         })
     }
@@ -164,7 +148,7 @@ impl AuthClient {
             return known.clone();
         }
         if self.allow_discord_remote {
-            read_build_number(&self.cookies).await;
+            read_build_number(&self.page, &self.cookies).await;
         }
         let fingerprint = async {
             let answer = self
@@ -482,7 +466,10 @@ pub async fn verify_session_with_diagnostics(
         AuthError::InvalidToken
     })?;
     if config.is_remote() {
-        read_build_number(device::store()).await;
+        // The Persona's proxy too: this page is the session's first contact with Discord.
+        if let Ok(page) = config.http().and_then(|builder| Ok(builder.build()?)) {
+            read_build_number(&page, &config.device()).await;
+        }
     }
     let client = DiscordClient::new(config).map_err(|error| failed("client setup", error))?;
     let expected = if check_user {

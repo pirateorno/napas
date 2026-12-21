@@ -23,7 +23,7 @@ impl Live {
                     publish(output, Response::Status(format!("Ошибка кэша: {error}")));
                 }
                 publish(output, Response::Dialogs(Box::new(self.snapshot.clone())));
-                Response::CommentsOpened(id)
+                Response::CommentsOpened(id, post)
             }
             Err(error) => action_error("открыть комментарии", error.as_ref()),
         }

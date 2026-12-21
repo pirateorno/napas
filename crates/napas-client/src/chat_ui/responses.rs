@@ -13,6 +13,8 @@ impl App {
         self.drain_music(cx);
         #[cfg(all(windows, feature = "telegram"))]
         self.drain_link_inspector(cx);
+        #[cfg(all(windows, feature = "telegram"))]
+        self.drain_notifications(cx);
         self.chat.deferred_refresh = Some(false);
         #[cfg(all(feature = "telegram", not(target_os = "android")))]
         if let Ok((revision, result)) = self.chat.desktop_results.try_recv() {
@@ -47,6 +49,8 @@ impl App {
         if self.chat.deferred_refresh.take() == Some(true) {
             self.refresh_chat(cx);
         }
+        #[cfg(all(windows, feature = "telegram"))]
+        self.chat.update_badge(false);
     }
 
     pub(crate) fn chat_response(&mut self, cx: &mut Cx, response: Response) {
@@ -123,6 +127,11 @@ impl App {
                 }
             }
             Response::Ready(state) => {
+                #[cfg(feature = "telegram")]
+                {
+                    self.chat.telegram_connecting = false;
+                    self.chat.pending_read = None;
+                }
                 self.stop_typing(cx);
                 self.cancel_compose(cx);
                 self.clear_search(cx);
@@ -131,6 +140,8 @@ impl App {
                 {
                     self.chat.pinned = None;
                     // Possibly another account: its phone and username must not show here.
+                    #[cfg(windows)]
+                    self.chat.notifications.clear();
                     self.chat.own_profile = None;
                     self.chat.inline = Default::default();
                     self.chat.attachment_drafts.clear();
@@ -235,6 +246,8 @@ impl App {
             #[cfg(feature = "telegram")]
             Response::Dialogs(state) => {
                 self.chat.snapshot = *state;
+                let channels = &self.chat.snapshot.channels;
+                self.chat.comment_posts.retain(|thread, _| channels.iter().any(|c| &c.id == thread));
                 self.chat.relist_open_forums();
                 self.chat.rebuild_navigation();
                 if !self.chat.snapshot.users.is_empty() {
@@ -244,7 +257,9 @@ impl App {
                     && let Some(entry) = self.chat.nav.first()
                     && let Destination::Channel(channel) = &entry.target
                 {
+                    self.chat.auto_opened = true;
                     self.open_chat(cx, channel.clone(), None);
+                    self.chat.auto_opened = false;
                 }
             }
             Response::Opened(revision, anchor, result) => match result {
@@ -408,7 +423,13 @@ impl App {
                 }
             }
             #[cfg(feature = "telegram")]
-            Response::Incoming(row) => self.show_island(cx, row),
+            Response::Incoming(row) => {
+                if self.chat.channel.as_ref() == Some(&row.message.channel) {
+                    self.chat.pending_read = Some(row.message.id);
+                } else {
+                    self.show_island(cx, row);
+                }
+            }
             Response::Saved(id, channel, result) => {
                 #[cfg(feature = "telegram")]
                 if let Some(pending) = self.chat.scheduled.remove(&id) {
@@ -441,6 +462,14 @@ impl App {
                 #[cfg(feature = "telegram")]
                 if let Ok(row) = &result {
                     let available = row.as_ref().filter(|row| row.deleted_at_ms.is_none());
+                    self.chat.comment_posts.retain(|_, post| {
+                        if post.id != id || post.channel != channel {
+                            return true;
+                        }
+                        let Some(row) = available else { return false };
+                        post.clone_from(&row.message);
+                        true
+                    });
                     if self.chat.pinned.as_ref().is_some_and(|pinned| {
                         pinned.message.id == id && pinned.message.channel == channel
                     }) {
@@ -659,7 +688,7 @@ impl App {
             #[cfg(feature = "telegram")]
             reply @ (Response::ForumTopicsFailed(..)
             | Response::TopicCreated(_)
-            | Response::CommentsOpened(_)) => {
+            | Response::CommentsOpened(..)) => {
                 self.forum_response(cx, reply);
                 return;
             }
@@ -670,6 +699,8 @@ impl App {
                 self.sticker_response(cx, reply);
                 return;
             }
+            #[cfg(feature = "telegram")]
+            Response::TelegramConnecting(connecting) => self.chat.telegram_connecting = connecting,
             #[cfg(feature = "telegram")]
             Response::TelegramMediaReset => {
                 self.chat.forget_topic_requests();
@@ -758,6 +789,20 @@ impl App {
             #[cfg(feature = "telegram")]
             Response::Link(url, result) => {
                 self.link_resolved(cx, url, result.map_err(|error| error.to_string()));
+            }
+            #[cfg(feature = "telegram")]
+            Response::Unsent(channel, draft) => {
+                match self.chat.attachment_drafts.get_mut(&channel) {
+                    Some(staged) => {
+                        if staged.append(draft).is_err() {
+                            self.status(cx, "Запись не сохранена: в альбоме уже максимум файлов");
+                        }
+                    }
+                    None => {
+                        self.chat.attachment_drafts.insert(channel, draft);
+                    }
+                }
+                self.refresh_chat(cx);
             }
             #[cfg(feature = "telegram")]
             Response::Voice(id, result) => {

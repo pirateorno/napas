@@ -2,6 +2,19 @@
 
 use super::*;
 
+impl ChatUi {
+    pub(super) fn can_delete_message(&self, row: &ChatMessage) -> bool {
+        if self.owned(&row.message.author) {
+            return true;
+        }
+        #[cfg(feature = "telegram")]
+        if self.is_telegram() && row.deleted_at_ms.is_none() {
+            return self.dialog_state(&Self::moderated_group(&row.message.channel)).can_delete_messages;
+        }
+        false
+    }
+}
+
 impl App {
     pub(crate) fn message_menu_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
         match event {
@@ -202,7 +215,7 @@ impl App {
             (ids!(menu_translate), main && translate),
             (ids!(menu_history), main && row.has_edits),
             (ids!(menu_members), main && moderate),
-            (ids!(menu_delete), main && own),
+            (ids!(menu_delete), main && self.chat.can_delete_message(row)),
         ];
         let rows = shown.iter().filter(|(_, visible)| *visible).count() as f64;
         #[cfg(feature = "telegram")]
@@ -320,8 +333,10 @@ impl App {
         let count = rows.len();
         self.ui.view(cx, ids!(selection_bar)).set_visible(cx, count > 0);
         self.ui.label(cx, ids!(selection_count)).set_text(cx, &format!("Выбрано: {count}"));
-        let own = rows.iter().any(|row| self.chat.owned(&row.message.author) && row.deleted_at_ms.is_none());
-        self.ui.button(cx, ids!(selection_delete)).set_visible(cx, own);
+        let deletable = rows.iter().any(|row| {
+            row.deleted_at_ms.is_none() && self.chat.can_delete_message(row)
+        });
+        self.ui.button(cx, ids!(selection_delete)).set_visible(cx, deletable);
         let forward = self.chat.is_telegram() && rows.iter().all(|row| row.deleted_at_ms.is_none());
         self.ui.button(cx, ids!(selection_forward)).set_visible(cx, forward);
         self.ui.redraw(cx);
@@ -358,8 +373,10 @@ impl App {
         }
         if self.ui.button(cx, ids!(selection_delete)).clicked(actions) {
             let mut failed = false;
-            let own: Vec<_> = rows.into_iter().filter(|row| self.chat.owned(&row.message.author) && row.deleted_at_ms.is_none()).collect();
-            for row in own {
+            let deletable: Vec<_> = rows.into_iter()
+                .filter(|row| row.deleted_at_ms.is_none() && self.chat.can_delete_message(row))
+                .collect();
+            for row in deletable {
                 let id = row.message.id.clone();
                 if self.chat.send(Request::Delete(id.clone(), row.message.channel)) {
                     self.chat.saving.insert(id.clone());
@@ -454,6 +471,7 @@ impl App {
             return true;
         }
         let translate = translate && self.chat.can_translate(&row);
+        let delete = delete && self.chat.can_delete_message(&row);
         let id = row.message.id;
         if copy {
             cx.copy_to_clipboard(markdown::plain_text(&row.message.body).trim_end_matches('\n'));
@@ -547,7 +565,7 @@ impl App {
                 return true;
             }
             self.begin_edit(cx, id, &row.message.body);
-        } else if delete && self.chat.owned(&row.message.author) {
+        } else if delete {
             if self
                 .chat
                 .send(Request::Delete(id.clone(), row.message.channel))

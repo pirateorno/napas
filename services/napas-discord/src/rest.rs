@@ -10,7 +10,6 @@ use tokio::{sync::Mutex, time::Instant};
 use wreq::{
     Client, Method, Response, StatusCode,
     header::{CONTENT_TYPE, HeaderMap},
-    redirect::Policy,
 };
 
 use crate::{
@@ -151,23 +150,15 @@ impl DiscordClient {
     }
 
     pub fn new(config: impl Into<ConfiguredTransport>) -> Result<Self, DiscordError> {
-        let (config, allow_discord_remote) = config.into().into_validated_with_policy()?;
-        let builder = if allow_discord_remote {
-            Client::builder().tls_options(fingerprint::desktop_tls())
-        } else {
-            Client::builder()
-        };
-        let transport = builder
-            .default_headers(config.headers.clone())
-            .redirect(Policy::none())
-            .no_proxy()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .build()?;
+        let config = config.into();
+        let (builder, cookies) = (config.http()?, config.device());
+        let (config, allow_discord_remote) = config.into_validated_with_policy()?;
+        let transport = builder.default_headers(config.headers.clone()).build()?;
         Ok(Self {
             transport,
             config: Arc::new(config),
             allow_discord_remote,
-            cookies: device::store().clone(),
+            cookies,
             limits: Arc::default(),
         })
     }
@@ -300,9 +291,9 @@ impl DiscordClient {
         let queue = self.limits.lock().await.queue(route);
         let _queued = queue.lock().await;
         for attempt in 0..=MAX_RETRIES {
-            // Serialize sends and observation while bucket mappings are being learned. Waiting
-            // for a particular route happens outside the lock, so other routes can proceed.
-            let mut limits = loop {
+            // The shared limits are held only to read or update them, never across the network:
+            // order within the route comes from `queue`, and an unknown shared bucket answers 429.
+            loop {
                 let limits = self.limits.lock().await;
                 match limits
                     .deadline(route)
@@ -317,9 +308,9 @@ impl DiscordClient {
                         drop(limits);
                         tokio::time::sleep_until(deadline).await;
                     }
-                    None => break limits,
+                    None => break,
                 }
-            };
+            }
             let url = self
                 .config
                 .rest_url
@@ -357,6 +348,7 @@ impl DiscordClient {
             }
             let now = Instant::now();
             let status = response.status();
+            let mut limits = self.limits.lock().await;
             limits.observe(route, response.headers(), now);
             if status == StatusCode::TOO_MANY_REQUESTS {
                 let global_header = header(response.headers(), "x-ratelimit-global")
@@ -364,9 +356,12 @@ impl DiscordClient {
                     || header(response.headers(), "x-ratelimit-scope") == Some("global");
                 let retry_header = seconds(response.headers(), "retry-after")
                     .max(seconds(response.headers(), "x-ratelimit-reset-after"));
-                let payload = read_body(response, 16 * 1024)
+                // Only "global" in this body tells other routes to wait, so they stay held while
+                // it is read; a short cap keeps a slow 429 from parking every route.
+                let payload = tokio::time::timeout(Duration::from_secs(2), read_body(response, 16 * 1024))
                     .await
                     .ok()
+                    .and_then(Result::ok)
                     .and_then(|bytes| sonic_rs::from_slice::<RetryPayload>(&bytes).ok());
                 let delay = retry_header
                     .max(

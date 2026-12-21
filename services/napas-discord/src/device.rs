@@ -4,7 +4,7 @@
 //! `https://discord.com` cookies are taken and sent, bounded to 16 entries and 4096 bytes each.
 
 use std::{
-    sync::{Arc, Mutex, OnceLock},
+    sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -28,11 +28,6 @@ struct Cookie {
 #[derive(Default)]
 pub(crate) struct Device {
     cookies: Mutex<Vec<Cookie>>,
-}
-
-pub(crate) fn store() -> &'static Arc<Device> {
-    static DEVICE: OnceLock<Arc<Device>> = OnceLock::new();
-    DEVICE.get_or_init(Arc::default)
 }
 
 impl Device {

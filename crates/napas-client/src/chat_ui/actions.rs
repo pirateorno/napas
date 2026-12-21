@@ -46,6 +46,7 @@ impl App {
         self.chat.page_revision = revision;
         #[cfg(feature = "telegram")]
         {
+            self.chat.pending_read = None;
             self.chat.schedule_open = false;
         }
         self.chat.media_reveals.clear();
@@ -482,6 +483,13 @@ impl App {
 
     #[cfg(feature = "telegram")]
     pub(crate) fn telegram_message_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        if self.ui.button(cx, ids!(comment_post)).clicked(actions)
+            && let Some(thread) = &self.chat.channel
+            && let Some(post) = self.chat.comment_posts.get(thread)
+        {
+            self.open_chat(cx, post.channel.clone(), Some(post.id.clone()));
+            return true;
+        }
         if let Some(pinned) = &self.chat.pinned {
             if self.ui.button(cx, ids!(pinned_unpin)).clicked(actions) {
                 self.queue_telegram_action(

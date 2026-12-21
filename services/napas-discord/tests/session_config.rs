@@ -108,7 +108,7 @@ fn windows_keyring_round_trip_loads_a_sensitive_header_from_the_configured_profi
     ));
 
     // The sign-in screen stores the validated token and restores it on the next launch.
-    let (config, keyring) = TransportConfig::login_settings(&path).unwrap();
+    let (config, keyring) = TransportConfig::login_settings(&path, None).unwrap();
     assert!(config.authorization.is_none());
     let secret =
         napas_discord::auth::SessionSecret::from_owner_input("\"synthetic.saved.token\"").unwrap();
@@ -117,6 +117,9 @@ fn windows_keyring_round_trip_loads_a_sensitive_header_from_the_configured_profi
         credential.0.load_secret().unwrap().expose(),
         "synthetic.saved.token"
     );
+    // Another Persona has its own entry: it never restores the first one's account.
+    let (_, persona) = TransportConfig::login_settings(&path, Some("a1b2c3")).unwrap();
+    assert!(matches!(persona.load_secret(), Err(SessionConfigError::MissingCredential)));
     keyring.remove().unwrap();
     assert!(matches!(
         keyring.load_secret(),
@@ -129,7 +132,7 @@ fn login_settings_do_not_read_the_keyring_and_default_the_profile() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join(".env");
     fs::write(&path, EXAMPLE).unwrap();
-    let (config, _keyring) = TransportConfig::login_settings(&path).unwrap();
+    let (config, _keyring) = TransportConfig::login_settings(&path, None).unwrap();
     assert!(config.authorization.is_none());
     fs::write(
         &path,
@@ -137,7 +140,7 @@ fn login_settings_do_not_read_the_keyring_and_default_the_profile() {
     )
     .unwrap();
     assert!(matches!(
-        TransportConfig::login_settings(&path),
+        TransportConfig::login_settings(&path, None),
         Err(SessionConfigError::Invalid("NAPAS_SESSION_PROFILE"))
     ));
 }

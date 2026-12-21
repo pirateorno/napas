@@ -89,5 +89,20 @@ mod tests {
             "a channel posting in the group is no member"
         );
         assert_eq!(ChatUi::moderated_group(&topic), group);
+        let mut row: ChatMessage = UnifiedMessage {
+            id: id("message:-1000000000042:13"),
+            channel: topic,
+            author: id("5"),
+            sent_at_unix_ms: 1,
+            body: "test".into(),
+            attachments: vec![],
+        }.into();
+        assert!(!chat.can_delete_message(&row), "ban rights alone are insufficient");
+        chat.telegram_dialogs.get_mut(&group).unwrap().can_delete_messages = true;
+        assert!(chat.can_delete_message(&row));
+        row.message.channel = id("5");
+        assert!(!chat.can_delete_message(&row));
+        row.message.author = id("1");
+        assert!(chat.can_delete_message(&row));
     }
 }

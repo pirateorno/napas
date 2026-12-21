@@ -54,7 +54,9 @@ impl LoginUi {
 impl App {
     /// Starts sign-in. Returns `false` when this build has no network sign-in.
     pub(super) fn start_login(&mut self, cx: &mut Cx) -> bool {
-        let Some(sender) = login_worker::start(self.login.incoming.sender()) else {
+        let persona = Some(self.personas.active.clone()).filter(|id| id != napas_core::personas::MAIN);
+        let proxy = self.persona_passport().proxy;
+        let Some(sender) = login_worker::start(self.login.incoming.sender(), persona, proxy) else {
             return false;
         };
         self.login.outgoing = Some(sender);

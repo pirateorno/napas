@@ -3,7 +3,7 @@
 //! back through `ToUISender`, which wakes the UI.
 
 use std::{
-    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel},
     thread,
     time::Duration,
 };
@@ -38,11 +38,11 @@ pub(crate) enum SpotifyUpdate {
     Island(bool),
 }
 
-pub(crate) fn start(output: ToUISender<SpotifyUpdate>, proxy: Option<String>) -> SyncSender<SpotifyRequest> {
+pub(crate) fn start(output: ToUISender<SpotifyUpdate>) -> SyncSender<SpotifyRequest> {
     let (sender, requests) = sync_channel(8);
     let started = thread::Builder::new()
         .name("napas-spotify".into())
-        .spawn(move || run(&requests, &output, proxy.as_deref()));
+        .spawn(move || run(&requests, &output));
     if started.is_err() {
         // The sender stays usable; its requests just go nowhere.
         eprintln!("napas-spotify: worker thread not started");
@@ -50,7 +50,14 @@ pub(crate) fn start(output: ToUISender<SpotifyUpdate>, proxy: Option<String>) ->
     sender
 }
 
-fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>, proxy: Option<&str>) {
+/// How a sign-in wait ended.
+enum Stop {
+    Done(Result<(), SpotifyError>),
+    Cancelled,
+    Closed,
+}
+
+fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) {
     let send = |update| {
         let _ = output.send(update);
     };
@@ -59,7 +66,8 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>, 
         Err(error) => return send(SpotifyUpdate::Error(error.to_string())),
     };
     send(SpotifyUpdate::Island(!island_off().exists()));
-    let mut spotify = match Spotify::with_proxy(proxy) {
+    // Shared by every Persona: no Persona proxy applies to it.
+    let mut spotify = match Spotify::with_proxy(None) {
         Ok(spotify) => spotify,
         Err(error) => {
             send(SpotifyUpdate::SignedIn(false));
@@ -108,10 +116,30 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>, 
                 let open = move |url: &str| {
                     let _ = opener.send(SpotifyUpdate::Open(url.into()));
                 };
-                if let Err(error) = runtime.block_on(spotify.login(open)) {
-                    send(SpotifyUpdate::Error(error.to_string()));
-                } else {
-                    signed_in = true;
+                // The browser may take minutes: keep reading the queue, so a logout cancels the
+                // wait and a closed queue (session ended) stops the worker at once.
+                let watch = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        match requests.try_recv() {
+                            Ok(SpotifyRequest::Logout) => return Stop::Cancelled,
+                            Ok(SpotifyRequest::Island(on)) => save_island(on),
+                            Ok(_) | Err(TryRecvError::Empty) => {}
+                            Err(TryRecvError::Disconnected) => return Stop::Closed,
+                        }
+                    }
+                };
+                let outcome = runtime.block_on(async {
+                    tokio::select! {
+                        result = spotify.login(open) => Stop::Done(result),
+                        stop = watch => stop,
+                    }
+                });
+                match outcome {
+                    Stop::Done(Ok(())) => signed_in = true,
+                    Stop::Done(Err(error)) => send(SpotifyUpdate::Error(error.to_string())),
+                    Stop::Cancelled => {}
+                    Stop::Closed => return,
                 }
                 send(SpotifyUpdate::SignedIn(signed_in));
             }

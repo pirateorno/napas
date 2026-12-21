@@ -158,6 +158,7 @@ struct Linux {
 
 static OS: LazyLock<Os> = LazyLock::new(read_os);
 
+#[cfg(not(target_os = "windows"))]
 fn valid_version(value: &str) -> Option<String> {
     let value = value.trim();
     ((1..=64).contains(&value.len())
@@ -174,7 +175,7 @@ fn valid_label(value: &str) -> Option<String> {
         .then(|| value.chars().take(128).collect())
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn run_short_tool(command: &mut std::process::Command) -> Option<String> {
     let output = command.stdin(std::process::Stdio::null()).output().ok()?;
     (output.status.success() && output.stdout.len() <= 512)
@@ -205,29 +206,38 @@ fn read_os() -> Os {
 
 #[cfg(target_os = "windows")]
 fn read_os() -> Os {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let full = run_short_tool(
-        // Full path: never a `cmd.exe` dropped next to the program.
-        std::process::Command::new(
-            std::env::var_os("SystemRoot")
-                .map(|root| std::path::PathBuf::from(root).join("System32").join("cmd.exe"))
-                .unwrap_or_else(|| r"C:\Windows\System32\cmd.exe".into()),
-        )
-            .args(["/d", "/c", "ver"])
-            .creation_flags(CREATE_NO_WINDOW),
-    )
-    .and_then(|text| {
-        let start = text.find("Version ")? + "Version ".len();
-        let end = text[start..].find(']')?;
-        valid_version(&text[start..start + end])
-    })
-    .unwrap_or_default();
-    let parts: Vec<&str> = full.split('.').collect();
+    use windows_sys::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    // The registry's own version record, read in-process: no child process, no `cmd.exe`.
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let key = wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let dword = |name: &str| {
+        let (mut value, mut size) = (0u32, 4u32);
+        let name = wide(name);
+        let status = unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size)
+        };
+        (status == 0).then_some(value)
+    };
+    let build = {
+        let mut buffer = [0u16; 32];
+        let mut size = std::mem::size_of_val(&buffer) as u32;
+        let name = wide("CurrentBuildNumber");
+        let status = unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size)
+        };
+        (status == 0)
+            .then(|| String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]))
+            .filter(|build| !build.is_empty() && build.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    let (Some(major), Some(minor), Some(build)) = (dword("CurrentMajorVersionNumber"), dword("CurrentMinorVersionNumber"), build) else {
+        return Os { version: String::new(), sdk: None, build_revision: None, linux: None };
+    };
     Os {
-        version: parts.get(..3).map(|p| p.join(".")).unwrap_or_default(),
-        sdk: parts.get(2).map(|build| (*build).to_owned()),
-        build_revision: parts.get(3).map(|rev| (*rev).to_owned()),
+        version: format!("{major}.{minor}.{build}"),
+        sdk: Some(build),
+        build_revision: dword("UBR").map(|revision| revision.to_string()),
         linux: None,
     }
 }
@@ -649,6 +659,17 @@ pub fn apply_desktop_headers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_version_comes_from_the_registry() {
+        let os = read_os();
+        let parts: Vec<&str> = os.version.split('.').collect();
+        assert_eq!(parts.len(), 3, "{}", os.version);
+        assert!(parts.iter().all(|part| part.parse::<u32>().is_ok()));
+        assert_eq!(os.sdk.as_deref(), parts.get(2).copied());
+        assert!(os.build_revision.is_some_and(|rev| rev.parse::<u32>().is_ok()));
+    }
 
     #[test]
     fn build_number_is_adopted_only_from_a_plausible_page() {

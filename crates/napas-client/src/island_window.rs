@@ -105,7 +105,7 @@ impl IslandWindow {
 
 /// Brings Napas's main window back from the tray or from behind others.
 pub(crate) fn raise_main() {
-    if let Some(hwnd) = own_window(MAIN_TITLE) {
+    if let Some(hwnd) = main_window() {
         unsafe {
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
@@ -113,6 +113,10 @@ pub(crate) fn raise_main() {
             SetForegroundWindow(hwnd);
         }
     }
+}
+
+pub(crate) fn main_window() -> Option<HWND> {
+    own_window(MAIN_TITLE)
 }
 
 fn restyle(hwnd: HWND) {

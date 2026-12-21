@@ -449,10 +449,7 @@ impl DiscordClient {
             .as_deref()
             .filter(|_| session.session_id.is_some() && self.config.gateway_url.scheme() == "wss")
             .and_then(|url| url::Url::parse(url).ok())
-            .filter(|url| {
-                url.scheme() == "wss"
-                    && url.host_str().and_then(|host| host.strip_suffix(".discord.gg")).is_some_and(|sub| !sub.is_empty())
-            });
+            .filter(crate::session::discord_gateway);
         let mut gateway = match resume {
             Some(mut url) => {
                 url.set_query(self.config.gateway_url.query());

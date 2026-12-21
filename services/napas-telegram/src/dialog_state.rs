@@ -11,6 +11,9 @@ pub struct DialogState {
     /// The account may remove and restrict members of this group.
     #[serde(default)]
     pub can_moderate: bool,
+    /// Group message deletion is independent of member bans.
+    #[serde(default)]
+    pub can_delete_messages: bool,
     /// The account may also make others admins (`add_admins`, or the creator).
     #[serde(default)]
     pub can_promote: bool,

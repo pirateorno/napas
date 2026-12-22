@@ -410,6 +410,8 @@ impl App {
         self.ui
             .view(cx, ids!(navigation))
             .set_visible(cx, !chat.compact || chat.nav_open);
+        #[cfg(feature = "telegram")]
+        self.render_profile_panel(cx);
         self.ui
             .button(cx, ids!(nav_toggle))
             .set_visible(cx, chat.compact);
@@ -419,6 +421,8 @@ impl App {
         } else {
             chat.window_width - 16.0
         };
+        #[cfg(feature = "telegram")]
+        let header_width = header_width - if chat.profile.is_some() && !chat.compact { profile::PANEL_WIDTH } else { 0.0 };
         let short_header = chat.window_width > 0.0 && header_width < 450.0;
         #[cfg(feature = "telegram")]
         {

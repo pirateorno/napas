@@ -184,7 +184,6 @@ impl App {
             match self.chat.gallery.rows.get(i) {
                 Some(Entry::Link(url)) => {
                     let url = url.clone();
-                    self.close_modal(cx);
                     self.open_web_link(cx, &url);
                 }
                 Some(Entry::Message(row)) => {

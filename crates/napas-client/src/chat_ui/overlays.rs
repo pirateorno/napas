@@ -19,8 +19,6 @@ pub(crate) struct DialogMenu {
 }
 
 pub(crate) enum Modal {
-    /// The chat and its card text, None while it loads.
-    Profile(EntityId, Option<String>),
     Moderation { group: EntityId, author: EntityId, name: String },
     Poll(super::polls::PollForm),
     NewChat(super::new_chat::NewChatForm),
@@ -395,24 +393,13 @@ impl App {
     pub(crate) fn render_overlays(&self, cx: &mut Cx) {
         let modal = self.chat.modal.as_ref();
         self.ui.view(cx, ids!(modal)).set_visible(cx, modal.is_some());
-        let page = |kind| match (modal, kind) {
-            (Some(Modal::Profile(..)), 1) | (Some(Modal::Moderation { .. }), 2) => true,
-            _ => false,
-        };
-        self.ui.view(cx, ids!(profile_page)).set_visible(cx, page(1));
-        self.ui.view(cx, ids!(moderation_page)).set_visible(cx, page(2));
+        self.ui.view(cx, ids!(moderation_page)).set_visible(cx, matches!(modal, Some(Modal::Moderation { .. })));
         self.ui.view(cx, ids!(poll_page)).set_visible(cx, matches!(modal, Some(Modal::Poll(_))));
         self.ui.view(cx, ids!(new_chat_page)).set_visible(cx, matches!(modal, Some(Modal::NewChat(_))));
         self.ui.view(cx, ids!(forward_page)).set_visible(cx, matches!(modal, Some(Modal::Forward(_))));
         #[cfg(all(windows, feature = "link-inspector"))]
         self.ui.view(cx, ids!(link_page)).set_visible(cx, matches!(modal, Some(Modal::Link(_))));
         let title = match modal {
-            Some(Modal::Profile(_, text)) => {
-                self.ui
-                    .label(cx, ids!(profile_body))
-                    .set_text(cx, text.as_deref().unwrap_or("Загружаю профиль…"));
-                "Информация".to_owned()
-            }
             Some(Modal::Moderation { name, author, group }) => {
                 let promote = self.chat.dialog_state(group).can_promote;
                 self.ui.button(cx, ids!(menu_promote)).set_visible(cx, promote);
@@ -462,7 +449,15 @@ impl App {
             && let Some(channel) = self.chat.channel.clone()
             && self.chat.is_telegram()
         {
-            self.open_profile(cx, channel);
+            // The header toggles the panel of its own chat.
+            if self.profile_channel().as_ref() == Some(&channel) {
+                self.close_profile(cx);
+            } else {
+                self.open_profile(cx, channel);
+            }
+            return true;
+        }
+        if self.profile_actions(cx, actions) {
             return true;
         }
         if self.ui.button(cx, ids!(new_chat)).clicked(actions) && self.chat.is_telegram() {
@@ -474,7 +469,6 @@ impl App {
         }
         match self.chat.modal {
             Some(Modal::Moderation { .. }) => self.moderation_actions(cx, actions),
-            Some(Modal::Profile(..)) => self.profile_actions(cx, actions),
             Some(Modal::NewChat(_)) => self.new_chat_actions(cx, actions),
             _ => false,
         }

@@ -157,6 +157,7 @@ impl App {
             tab,
             ..self.chat.picker.reset()
         };
+        self.close_profile(cx);
         self.ui.view(cx, ids!(stickers)).set_visible(cx, true);
         self.ui
             .view(cx, ids!(emoji_panel))

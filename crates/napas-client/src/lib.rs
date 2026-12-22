@@ -2131,6 +2131,77 @@ script_mod! {
                                 sticker_info := SmallLabel{width: Fill, flow: Right{wrap: true}}
                             }
                         }
+                        // «О чате»: stays beside the chat and follows the open one.
+                        profile_panel := SolidView{
+                            width: 320, height: Fill, flow: Down, spacing: 10, padding: 12, visible: false
+                            show_bg: true, draw_bg +: {color: (C_PANEL)}
+                            View{
+                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                StrongLabel{ width: Fill, text: "О чате" }
+                                profile_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                            }
+                            View{
+                                width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ top: 4, bottom: 6 }
+                                View{
+                                    width: 96, height: 96, flow: Overlay
+                                    profile_big_avatar := Avatar{ width: 96, height: 96 }
+                                    profile_avatar_open := ChatAction{ width: Fill, height: Fill, text: "" }
+                                }
+                                profile_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
+                                profile_status := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
+                            }
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 8
+                                profile_message := ProfileAction{ text: "Сообщение", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
+                                profile_mute := ProfileAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                                profile_watch := ProfileAction{ visible: false, text: "Следить", draw_icon +: { svg: crate_resource("self:resources/icons/activity.svg") } }
+                                profile_contact := ProfileAction{ visible: false, text: "В контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
+                                profile_more := ProfileAction{ text: "Ещё", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
+                            }
+                            profile_presence := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }
+                            profile_phone_row := View{
+                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
+                                profile_phone := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                SmallLabel{ text: "Телефон" }
+                            }
+                            profile_about_row := View{
+                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
+                                profile_about := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                SmallLabel{ text: "О себе" }
+                            }
+                            profile_username_row := View{
+                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
+                                profile_username := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                SmallLabel{ text: "Имя пользователя" }
+                            }
+                            View{
+                                width: Fill, height: 32, flow: Right, spacing: 4
+                                gallery_info := SegmentButton{ width: Fill, height: Fill, text: "Инфо" }
+                                gallery_media := SegmentButton{ width: Fill, height: Fill, text: "Медиа" }
+                                gallery_files := SegmentButton{ width: Fill, height: Fill, text: "Файлы" }
+                                gallery_links := SegmentButton{ width: Fill, height: Fill, text: "Ссылки" }
+                            }
+                            gallery_panel := View{
+                                visible: false, width: Fill, height: Fill, flow: Down
+                                gallery_status := SmallLabel{ width: Fill }
+                                gallery_list := PortalList{
+                                    width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
+                                    GalleryRow := View{
+                                        width: Fill, height: 64, flow: Overlay, event_order: EventOrder.Up
+                                        View{
+                                            width: Fill, height: Fill, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                            gallery_thumb := Image{width: 60, height: 60, fit: Smallest}
+                                            gallery_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
+                                        }
+                                        gallery_open := ChatAction{width: Fill, height: Fill, text: ""}
+                                    }
+                                }
+                            }
+                            profile_scroll := ScrollYView{
+                                width: Fill, height: Fill, flow: Down
+                                profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true } }
+                            }
+                        }
                     }
 
                     telegram_screen := Surface{
@@ -2869,71 +2940,6 @@ script_mod! {
                                             width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                             modal_title := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
                                             modal_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
-                                        }
-                                        profile_page := View{
-                                            width: Fill, height: Fit, flow: Down, visible: false
-                                            spacing: 10
-                                            View{
-                                                width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ top: 4, bottom: 6 }
-                                                View{
-                                                    width: 96, height: 96, flow: Overlay
-                                                    profile_big_avatar := Avatar{ width: 96, height: 96 }
-                                                    profile_avatar_open := ChatAction{ width: Fill, height: Fill, text: "" }
-                                                }
-                                                profile_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
-                                                profile_status := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
-                                            }
-                                            View{
-                                                width: Fill, height: Fit, flow: Right, spacing: 8
-                                                profile_message := ProfileAction{ text: "Сообщение", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
-                                                profile_mute := ProfileAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
-                                                profile_watch := ProfileAction{ visible: false, text: "Следить", draw_icon +: { svg: crate_resource("self:resources/icons/activity.svg") } }
-                                                profile_contact := ProfileAction{ visible: false, text: "В контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
-                                                profile_more := ProfileAction{ text: "Ещё", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
-                                            }
-                                            profile_presence := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }
-                                            profile_phone_row := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
-                                                profile_phone := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                                SmallLabel{ text: "Телефон" }
-                                            }
-                                            profile_about_row := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
-                                                profile_about := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                                SmallLabel{ text: "О себе" }
-                                            }
-                                            profile_username_row := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
-                                                profile_username := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                                SmallLabel{ text: "Имя пользователя" }
-                                            }
-                                            View{
-                                                width: Fill, height: 32, flow: Right, spacing: 4
-                                                gallery_info := SegmentButton{ width: Fill, height: Fill, text: "Инфо" }
-                                                gallery_media := SegmentButton{ width: Fill, height: Fill, text: "Медиа" }
-                                                gallery_files := SegmentButton{ width: Fill, height: Fill, text: "Файлы" }
-                                                gallery_links := SegmentButton{ width: Fill, height: Fill, text: "Ссылки" }
-                                            }
-                                            gallery_panel := View{
-                                                visible: false, width: Fill, height: 316, flow: Down
-                                                gallery_status := SmallLabel{ width: Fill }
-                                                gallery_list := PortalList{
-                                                    width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
-                                                    GalleryRow := View{
-                                                        width: Fill, height: 64, flow: Overlay, event_order: EventOrder.Up
-                                                        View{
-                                                            width: Fill, height: Fill, flow: Right, spacing: 8, align: Align{ y: 0.5 }
-                                                            gallery_thumb := Image{width: 60, height: 60, fit: Smallest}
-                                                            gallery_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
-                                                        }
-                                                        gallery_open := ChatAction{width: Fill, height: Fill, text: ""}
-                                                    }
-                                                }
-                                            }
-                                            profile_scroll := ScrollYView{
-                                                width: Fill, height: 316, flow: Down
-                                                profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true } }
-                                            }
                                         }
                                         link_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 10, visible: false

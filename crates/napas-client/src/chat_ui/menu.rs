@@ -175,6 +175,10 @@ impl App {
                     self.clear_selection(cx);
                     return true;
                 }
+                #[cfg(feature = "telegram")]
+                if !self.chat.home && self.chat.compose.is_none() && self.close_profile(cx) {
+                    return true;
+                }
                 false
             }
             Event::MouseUp(_) | Event::MouseMove(_) if self.composer_menu(cx).is_some() =>

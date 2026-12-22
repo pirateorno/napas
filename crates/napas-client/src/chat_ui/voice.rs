@@ -624,11 +624,10 @@ fn session_end_silences_the_old_callback_and_hides_private_overlays() {
         playing: true,
         ..Playback::default()
     };
-    let panels = [ids!(persona_menu), ids!(sleep_menu), ids!(modal), ids!(send_options), ids!(attach_options), ids!(schedule_menu)];
-    app.chat.modal = Some(super::overlays::Modal::Profile(
-        EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: "1".into() },
-        None,
-    ));
+    let panels = [ids!(persona_menu), ids!(sleep_menu), ids!(modal), ids!(send_options), ids!(attach_options), ids!(schedule_menu), ids!(profile_panel)];
+    let peer = EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: "1".into() };
+    app.chat.modal = Some(super::overlays::Modal::Moderation { group: peer.clone(), author: peer.clone(), name: String::new() });
+    app.chat.profile = Some(peer);
     for panel in panels {
         app.ui.view(&cx, panel).set_visible(&mut cx, true);
         assert!(app.ui.view(&cx, panel).visible());

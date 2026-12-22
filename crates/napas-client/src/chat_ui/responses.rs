@@ -204,6 +204,7 @@ impl App {
                     #[cfg(windows)]
                     self.chat.notifications.clear();
                     self.chat.own_profile = None;
+                    self.chat.profile = None;
                     self.chat.account = Default::default();
                     self.chat.inline = Default::default();
                     self.close_stickers(cx);

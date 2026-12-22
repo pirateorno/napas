@@ -80,6 +80,11 @@ impl App {
         self.chat.rebuild_navigation();
         self.status(cx, "Загружаю сообщения…");
         self.refresh_chat(cx);
+        // The side panel follows the open chat.
+        #[cfg(feature = "telegram")]
+        if self.chat.profile.is_some() && self.chat.profile != self.chat.channel && let Some(id) = self.chat.channel.clone() {
+            self.open_profile(cx, id);
+        }
     }
 
     pub(super) fn open_latest(&mut self, cx: &mut Cx, channel: EntityId) {

@@ -808,6 +808,7 @@ impl App {
         {
             self.close_dialog_menu(cx);
             self.close_modal(cx);
+            self.close_profile(cx);
             for menu in [ids!(send_options), ids!(attach_options), ids!(schedule_menu)] {
                 self.ui.view(cx, menu).set_visible(cx, false);
             }

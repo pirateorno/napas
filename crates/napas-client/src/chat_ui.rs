@@ -468,6 +468,9 @@ pub struct ChatUi {
     dialog_menu: Option<overlays::DialogMenu>,
     #[cfg(feature = "telegram")]
     modal: Option<overlays::Modal>,
+    /// The chat of the side panel.
+    #[cfg(feature = "telegram")]
+    profile: Option<EntityId>,
     /// Where each chat row of the list was drawn, for its right-click menu.
     #[cfg(feature = "telegram")]
     dialog_areas: Vec<(EntityId, Area)>,

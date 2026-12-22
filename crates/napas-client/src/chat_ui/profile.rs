@@ -1,4 +1,4 @@
-//! The profile box of a Telegram chat: who or what it is, its counts and,
+//! The side panel of a Telegram chat: who or what it is, its counts and,
 //! for groups, its first members.
 
 use napas_core::storage::OnlineSpan;
@@ -6,8 +6,10 @@ use napas_telegram::{ProfileCard, ProfileKind};
 
 use super::*;
 
+pub(super) const PANEL_WIDTH: f64 = 320.0;
+
 impl App {
-    /// Opens the profile box of a chat, from its header avatar or title.
+    /// Opens the side panel of a chat, from its header avatar or title.
     pub(super) fn open_profile(&mut self, cx: &mut Cx, channel: EntityId) {
         if self.queue_telegram_action(cx, Request::Profile(channel.clone())) {
             self.select_gallery(cx, None);
@@ -21,14 +23,39 @@ impl App {
             self.chat.profile_contact = None;
             self.render_profile_contact(cx);
             self.ui.label(cx, ids!(profile_presence)).set_visible(cx, false);
-            self.open_modal(cx, overlays::Modal::Profile(channel, None));
+            self.close_stickers(cx);
+            self.ui.label(cx, ids!(profile_body)).set_text(cx, "Загружаю профиль…");
+            self.chat.profile = Some(channel);
             self.render_profile_header(cx);
+            self.refresh_chat(cx);
         }
+    }
+
+    pub(super) fn close_profile(&mut self, cx: &mut Cx) -> bool {
+        if self.chat.profile.take().is_none() {
+            return false;
+        }
+        self.refresh_chat(cx);
+        true
+    }
+
+    /// Shows the panel next to an open chat; a narrow window gives it the whole chat area.
+    pub(super) fn render_profile_panel(&self, cx: &mut Cx) {
+        let chat = &self.chat;
+        let open = chat.is_telegram() && chat.channel.is_some() && chat.profile.is_some();
+        self.ui.view(cx, ids!(conversation)).set_visible(cx, !(open && chat.compact));
+        let panel = self.ui.view(cx, ids!(profile_panel));
+        if let Some(mut panel) = panel.borrow_mut() {
+            panel.walk.width = if chat.compact { Size::fill() } else { Size::Fixed(PANEL_WIDTH) };
+        }
+        panel.set_visible(cx, open);
+        let other = chat.profile.as_ref().is_some_and(|id| chat.channel.as_ref() != Some(id));
+        self.ui.button(cx, ids!(profile_message)).set_visible(cx, other);
     }
 
     /// Whether an answer for `channel` belongs to the open profile box.
     fn profile_open_for(&self, channel: &EntityId) -> bool {
-        let Some(overlays::Modal::Profile(open, _)) = &self.chat.modal else {
+        let Some(open) = &self.chat.profile else {
             return false;
         };
         // A topic or comment thread asks for its forum or discussion group.
@@ -37,10 +64,7 @@ impl App {
     }
 
     pub(super) fn profile_channel(&self) -> Option<EntityId> {
-        match &self.chat.modal {
-            Some(overlays::Modal::Profile(channel, _)) => Some(channel.clone()),
-            _ => None,
-        }
+        self.chat.profile.clone()
     }
 
     pub(super) fn profile_photos_response(
@@ -82,7 +106,7 @@ impl App {
         self.ui
             .button(cx, ids!(profile_mute))
             .set_text(cx, if muted { "Включить звук" } else { "Без звука" });
-        self.ui.widget(cx, ids!(modal)).redraw(cx);
+        self.ui.widget(cx, ids!(profile_panel)).redraw(cx);
     }
 
     /// Opens the profile photos full screen, newest first.
@@ -134,13 +158,15 @@ impl App {
 
     pub(super) fn profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         let Some(channel) = self.profile_channel() else { return false };
+        if self.ui.button(cx, ids!(profile_close)).clicked(actions) {
+            return self.close_profile(cx);
+        }
         if self.gallery_actions(cx, actions) { return true; }
         if self.ui.button(cx, ids!(profile_avatar_open)).clicked(actions) {
             self.open_profile_photos(cx);
             return true;
         }
         if self.ui.button(cx, ids!(profile_message)).clicked(actions) {
-            self.close_modal(cx);
             if self.chat.channel.as_ref() != Some(&channel) {
                 self.open_chat(cx, channel, None);
             }
@@ -167,7 +193,6 @@ impl App {
         let more = self.ui.button(cx, ids!(profile_more));
         if more.clicked(actions) {
             let rect = more.area().rect(cx);
-            self.close_modal(cx);
             self.open_dialog_menu(cx, channel, rect.pos + dvec2(0.0, rect.size.y + 4.0), true);
             return true;
         }
@@ -207,14 +232,11 @@ impl App {
                 self.ui.label(cx, label).set_text(cx, value.as_deref().unwrap_or(""));
             }
         }
-        let Some(overlays::Modal::Profile(_, text)) = &mut self.chat.modal else {
-            return;
-        };
-        *text = Some(match card {
+        let text = match card {
             Ok(card) => profile_text(&card, unix_millis() / 1000),
             Err(error) => format!("Не удалось загрузить профиль: {error}"),
-        });
-        self.render_overlays(cx);
+        };
+        self.ui.label(cx, ids!(profile_body)).set_text(cx, &text);
         self.render_profile_header(cx);
     }
 }

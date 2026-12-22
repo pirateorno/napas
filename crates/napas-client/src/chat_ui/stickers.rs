@@ -75,15 +75,15 @@ pub(super) enum Tab {
 pub(super) struct Picker {
     pub(super) open: bool,
     pub(super) tab: Tab,
-    revision: u64,
+    pub(super) revision: u64,
     packs: Vec<StickerPack>,
     pack: usize,
     items: Vec<PackSticker>,
     rows: Vec<GridRow>,
     next_pack: usize,
     loading: bool,
-    pending: HashSet<i64>,
-    previews: HashMap<i64, Option<Texture>>,
+    pub(super) pending: HashSet<i64>,
+    pub(super) previews: HashMap<i64, Option<Texture>>,
     order: std::collections::VecDeque<i64>,
     /// The emoji grid: the recent ones then the search results.
     emoji: Vec<String>,
@@ -212,6 +212,7 @@ impl App {
         self.chat.picker = self.chat.picker.reset();
         self.ui.view(cx, ids!(stickers)).set_visible(cx, false);
         self.clear_tiles(cx);
+        self.sync_suggestions(cx);
     }
 
     fn clear_tiles(&mut self, cx: &mut Cx) {
@@ -360,7 +361,9 @@ impl App {
                 picker.next_pack += 1;
                 let failed = result.is_err();
                 let first = picker.items.len();
-                picker.items.extend(result.unwrap_or_default());
+                let items = result.unwrap_or_default();
+                self.chat.suggestions.remember(&items);
+                picker.items.extend(items);
                 picker.append_rows(pack, first, picker.items.len());
                 if first == picker.items.len() && picker.next_pack < picker.packs.len() {
                     self.fetch_next_pack(cx);
@@ -377,7 +380,7 @@ impl App {
                     self.picker_status(cx, status);
                 }
             }
-            Response::PackPreview(rev, id, image) if picker.accepts(rev) => {
+            Response::PackPreview(rev, id, image) if picker.revision == rev => {
                 picker.pending.remove(&id);
                 if picker
                     .previews
@@ -392,6 +395,7 @@ impl App {
                     picker.previews.remove(&old);
                 }
                 self.ui.portal_list(cx, ids!(sticker_tiles)).redraw(cx);
+                self.render_suggestions(cx);
             }
             _ => {}
         }

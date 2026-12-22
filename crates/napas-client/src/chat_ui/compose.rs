@@ -10,6 +10,7 @@ const DRAFT_SAVE_DELAY: f64 = 2.0;
 #[cfg(feature = "telegram")]
 pub(crate) enum Special {
     Sticker(napas_telegram::PackSticker),
+    Suggestion(napas_telegram::PackSticker),
     Shared(napas_telegram::SharedMedia),
 }
 
@@ -269,6 +270,8 @@ impl App {
         #[cfg(feature = "telegram")]
         let sending_sticker = special.is_some();
         #[cfg(feature = "telegram")]
+        let suggestion = matches!(&special, Some(Special::Suggestion(_)));
+        #[cfg(feature = "telegram")]
         if self
             .chat
             .scheduled
@@ -379,7 +382,7 @@ impl App {
             #[cfg(feature = "telegram")]
             let request = if self.chat.quiet {
                 Request::Quiet(row.clone(), attachment.clone())
-            } else if let Some(Special::Sticker(sticker)) = special {
+            } else if let Some(Special::Sticker(sticker) | Special::Suggestion(sticker)) = special {
                 row.message.attachments.push(sticker.attachment());
                 Request::SendSticker(row.clone(), sticker)
             } else if let Some(Special::Shared(media)) = special {
@@ -410,7 +413,14 @@ impl App {
             self.ui.text_input(cx, ids!(draft)).set_text(cx, "");
         }
         #[cfg(feature = "telegram")]
-        self.close_stickers(cx);
+        {
+            self.close_stickers(cx);
+            if suggestion {
+                self.ui.text_input(cx, ids!(draft)).set_text(cx, "");
+                self.save_open_draft(cx);
+            }
+            self.sync_suggestions(cx);
+        }
         if has_attachment {
             self.refresh_chat(cx);
         } else {

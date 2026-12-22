@@ -394,7 +394,7 @@ impl App {
                 self.inline_draft_changed(cx, &text);
             }
             #[cfg(feature = "telegram")]
-            if self.inline_actions(cx, actions) {
+            if self.suggestion_actions(cx, actions) || self.inline_actions(cx, actions) {
                 return;
             }
             if let Some((text, _)) = draft.returned(actions) {

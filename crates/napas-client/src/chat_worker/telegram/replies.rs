@@ -63,6 +63,9 @@ pub(super) fn reply_unavailable(
                 None => Err(reason.into()),
             },
         ),
+        Request::Gallery(rev, ..) => Response::Gallery(rev, Err(reason.into())),
+        Request::InstalledStickers => Response::InstalledStickers(Err(reason.into())),
+        Request::Suggest(emoji) => Response::Suggested(emoji, Err(reason.into())),
         Request::StickerPacks(rev) => Response::StickerPacks(rev, Err(reason.into())),
         Request::SavedGifs(rev) | Request::PackStickers(rev, _) => {
             Response::PackStickers(rev, Err(reason.into()))

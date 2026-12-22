@@ -40,6 +40,8 @@ use crate::{
 mod folders;
 pub use folders::FolderEdit;
 mod albums;
+mod gallery;
+pub use gallery::{GalleryPage, GalleryTab};
 mod stickers;
 mod polls;
 pub use polls::PollDraft;

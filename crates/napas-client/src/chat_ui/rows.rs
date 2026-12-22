@@ -79,6 +79,8 @@ impl App {
             chat.set_first_id_and_scroll(count.saturating_sub(1), 0.0);
         }
         #[cfg(feature = "telegram")]
+        let gallery = self.ui.portal_list(cx, ids!(gallery_list));
+        #[cfg(feature = "telegram")]
         let tiles = self.ui.portal_list(cx, ids!(sticker_tiles));
         #[cfg(feature = "telegram")]
         let mut load_more_stickers = false;
@@ -289,6 +291,10 @@ impl App {
                 self.draw_rows(cx, &mut scope, &mut list);
                 #[cfg(feature = "telegram")]
                 self.read_visible_tail(list.is_at_end());
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = gallery.borrow_mut_if_eq(&next) {
+                self.draw_gallery(cx, &mut scope, &mut list);
             }
             #[cfg(feature = "telegram")]
             if let Some(mut list) = tiles.borrow_mut_if_eq(&next) {

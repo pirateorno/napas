@@ -144,6 +144,12 @@ pub enum Request {
     #[cfg(feature = "telegram")]
     SavedGifs(u64),
     #[cfg(feature = "telegram")]
+    Gallery(u64, EntityId, napas_telegram::GalleryTab, i32),
+    #[cfg(feature = "telegram")]
+    Suggest(String),
+    #[cfg(feature = "telegram")]
+    InstalledStickers,
+    #[cfg(feature = "telegram")]
     StickerPacks(u64),
     #[cfg(feature = "telegram")]
     PackStickers(u64, String),
@@ -424,6 +430,14 @@ pub enum Response {
     /// Decoded voice note samples at 48 kHz.
     #[cfg(feature = "telegram")]
     Voice(EntityId, ChatResult<std::sync::Arc<[f32]>>),
+    #[cfg(feature = "telegram")]
+    Gallery(u64, ChatResult<napas_telegram::GalleryPage>),
+    #[cfg(feature = "telegram")]
+    Suggested(String, ChatResult<Vec<napas_telegram::PackSticker>>),
+    #[cfg(feature = "telegram")]
+    InstalledStickers(
+        ChatResult<std::collections::HashMap<String, Vec<napas_telegram::PackSticker>>>,
+    ),
     #[cfg(feature = "telegram")]
     StickerPacks(u64, ChatResult<Vec<napas_telegram::StickerPack>>),
     #[cfg(feature = "telegram")]
@@ -713,6 +727,9 @@ fn start_worker(
                 | Request::Forward { .. }
                 | Request::ToggleReaction { .. }
                 | Request::SavedGifs(..)
+                | Request::Gallery(..)
+                | Request::Suggest(..)
+                | Request::InstalledStickers
                 | Request::StickerPacks(..)
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)
@@ -832,6 +849,9 @@ fn start_worker(
                 | Request::Forward { .. }
                 | Request::ToggleReaction { .. }
                 | Request::SavedGifs(..)
+                | Request::Gallery(..)
+                | Request::Suggest(..)
+                | Request::InstalledStickers
                 | Request::StickerPacks(..)
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)

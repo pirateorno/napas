@@ -153,6 +153,9 @@ impl Live {
             | Request::Forward { .. }
             | Request::ToggleReaction { .. }
             | Request::SavedGifs(..)
+            | Request::Gallery(..)
+            | Request::Suggest(..)
+            | Request::InstalledStickers
             | Request::StickerPacks(..)
             | Request::PackStickers(..)
             | Request::PackPreview(..)

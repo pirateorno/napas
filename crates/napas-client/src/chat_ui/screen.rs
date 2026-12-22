@@ -102,6 +102,8 @@ impl App {
         if self.chat.picker.open && !self.can_pick_sticker() {
             self.close_stickers(cx);
         }
+        #[cfg(feature = "telegram")]
+        self.sync_suggestions(cx);
         let align_top = !self.chat.query.is_empty() || self.chat.tab == Tab::Friends;
         if self.chat.align_chat_top != align_top {
             self.chat.align_chat_top = align_top;

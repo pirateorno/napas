@@ -317,7 +317,7 @@ impl App {
             let texture = photo.texture.clone();
             if let Some(kind) = video_kind(&row.message) {
                 let row = row.clone();
-                self.open_video(cx, &row, kind, texture, revealed);
+                self.open_video(cx, &row, kind, Some(texture), revealed);
                 return true;
             }
             let album = self
@@ -340,7 +340,7 @@ impl App {
     }
 
     #[cfg(feature = "telegram")]
-    fn show_photo(
+    pub(super) fn show_photo(
         &mut self,
         cx: &mut Cx,
         row: &ChatMessage,

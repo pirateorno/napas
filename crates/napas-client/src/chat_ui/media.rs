@@ -244,6 +244,10 @@ impl App {
             self.toggle_voice(cx, row);
             return true;
         }
+        if row.voice_waveform.is_some() && widget.button(cx, ids!(voice_speed)).clicked(actions) {
+            self.cycle_voice_speed(cx);
+            return true;
+        }
         #[cfg(not(target_os = "android"))]
         if widget.button(cx, ids!(document_save)).clicked(actions)
             && row.deleted_at_ms.is_none()

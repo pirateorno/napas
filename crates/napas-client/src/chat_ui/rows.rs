@@ -936,6 +936,15 @@ impl App {
                 #[cfg(not(feature = "telegram"))]
                 set_visibility(cx, target, false);
                 #[cfg(feature = "telegram")]
+                let speed = voice_state.as_ref().and_then(|state| state.speed.as_deref());
+                #[cfg(not(feature = "telegram"))]
+                let speed: Option<&str> = None;
+                let target = item.widget(cx, ids!(voice_speed));
+                set_visibility(cx, target.clone(), speed.is_some() && !busy && row.deleted_at_ms.is_none());
+                if let Some(speed) = speed {
+                    set_content(cx, target, speed);
+                }
+                #[cfg(feature = "telegram")]
                 if let Some(state) = &voice_state {
                     let mut target = item.widget(cx, ids!(voice_play));
                     let changed = fresh(target.widget_uid(), &[f32::from(u8::from(state.playing))]);

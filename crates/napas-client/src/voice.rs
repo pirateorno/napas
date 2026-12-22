@@ -296,12 +296,30 @@ pub(crate) fn clock(seconds: usize) -> String {
 }
 
 /// Playback state read by the audio output callback.
-#[derive(Default)]
 pub(crate) struct Playback {
     pub(crate) samples: Arc<[f32]>,
     /// Position in [`RATE`] frames.
     pub(crate) position: f64,
     pub(crate) playing: bool,
+    /// Playback rate: 1, 1.5 or 2.
+    pub(crate) speed: f64,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self { samples: Arc::default(), position: 0.0, playing: false, speed: 1.0 }
+    }
+}
+
+/// The speed after a press on the speed button: 1x → 1.5x → 2x → 1x.
+pub(crate) fn next_speed(speed: f64) -> f64 {
+    if speed < 1.25 {
+        1.5
+    } else if speed < 1.75 {
+        2.0
+    } else {
+        1.0
+    }
 }
 
 pub(crate) type SharedPlayback = Arc<Mutex<Playback>>;
@@ -319,7 +337,7 @@ pub(crate) fn render(playback: &SharedPlayback, device_rate: f64, data: &mut [f3
     if !state.playing || state.samples.is_empty() || device_rate <= 0.0 {
         return;
     }
-    let step = f64::from(RATE) / device_rate;
+    let step = f64::from(RATE) / device_rate * state.speed;
     for frame in 0..frames {
         let position = state.position;
         let base = position.floor() as usize;
@@ -436,6 +454,7 @@ mod tests {
             samples: vec![1.0; 10].into(),
             position: 0.0,
             playing: true,
+            speed: 1.0,
         }));
         let mut data = [9.0f32; 16];
         render(&playback, f64::from(RATE) / 2.0, &mut data, 8);
@@ -446,6 +465,23 @@ mod tests {
         assert!(!playback.lock().unwrap().playing);
         assert_eq!(resample(&[0.0, 1.0, 2.0, 3.0], 2.0, 1.0), [0.0, 2.0]);
         assert_eq!(clock(75), "1:15");
+    }
+
+    #[test]
+    fn speed_cycles_and_steps_faster_through_the_note() {
+        assert_eq!(next_speed(1.0), 1.5);
+        assert_eq!(next_speed(1.5), 2.0);
+        assert_eq!(next_speed(2.0), 1.0);
+        let playback: SharedPlayback = Arc::new(Mutex::new(Playback {
+            samples: (0..10).map(|i| i as f32).collect::<Vec<_>>().into(),
+            playing: true,
+            speed: 2.0,
+            ..Playback::default()
+        }));
+        let mut data = [0.0f32; 3];
+        render(&playback, f64::from(RATE), &mut data, 3);
+        assert_eq!(data, [0.0, 2.0, 4.0]);
+        assert_eq!(playback.lock().unwrap().position, 6.0);
     }
 
     #[test]

@@ -94,6 +94,8 @@ pub enum Request {
     SetModule(Service, bool),
     Cache(bool),
     #[cfg(feature = "telegram")]
+    Remind(EntityId, EntityId, i64, String),
+    #[cfg(feature = "telegram")]
     Select(Service),
     #[cfg(feature = "telegram")]
     Telegram(TelegramCommand),
@@ -262,6 +264,8 @@ pub enum Request {
 pub enum Response {
     Cache(ChatResult<u64>),
     ModuleStatus(String),
+    #[cfg(feature = "telegram")]
+    Reminder(EntityId, EntityId, String),
     Ready(Box<StateSnapshot>),
     Opened(
         u64,
@@ -625,6 +629,7 @@ fn start_worker(
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
+                | Request::Remind(..)
                 | Request::SaveDraft(..)
                 | Request::ForumTopics(..)
                 | Request::CreateTopic(..)
@@ -738,6 +743,7 @@ fn start_worker(
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
+                | Request::Remind(..)
                 | Request::SaveDraft(..)
                 | Request::ForumTopics(..)
                 | Request::CreateTopic(..)

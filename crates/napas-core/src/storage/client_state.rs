@@ -2,9 +2,61 @@ use rkyv::{rancor, util::AlignedVec};
 use rusqlite::{OptionalExtension, params};
 
 use super::{MAX_SNAPSHOT_BYTES, StorageEngine, StorageError};
-use crate::model::{ReadState, ServiceId, StateSnapshot};
+use crate::model::{EntityId, ReadState, ServiceId, StateSnapshot};
 
 impl StorageEngine {
+    pub fn save_reminder(
+        &self,
+        channel: &EntityId,
+        message: &EntityId,
+        due_ms: i64,
+        preview: &str,
+    ) -> Result<(), StorageError> {
+        self.messages.execute(
+            "INSERT INTO reminders (due_ms, service, channel_id, message_id, preview)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                due_ms,
+                channel.service.0,
+                channel.remote,
+                message.remote,
+                preview
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Deliver one at a time so simultaneous reminders get separate turns on the island.
+    pub fn take_due_reminder(
+        &self,
+        now_ms: i64,
+    ) -> Result<Option<(EntityId, EntityId, String)>, StorageError> {
+        Ok(self
+            .messages
+            .query_row(
+                "DELETE FROM reminders WHERE (due_ms, service, channel_id, message_id) = (
+                SELECT due_ms, service, channel_id, message_id FROM reminders
+                WHERE due_ms <= ?1 ORDER BY due_ms LIMIT 1
+             ) RETURNING service, channel_id, message_id, preview",
+                [now_ms],
+                |row| {
+                    let service = ServiceId(row.get(0)?);
+                    Ok((
+                        EntityId {
+                            service: service.clone(),
+                            remote: row.get(1)?,
+                        },
+                        EntityId {
+                            service,
+                            remote: row.get(2)?,
+                        },
+                        row.get(3)?,
+                    ))
+                },
+            )
+            .optional()?)
+    }
+
     /// Replaces a service's cached client projection and clears its incremental read overrides.
     pub fn replace_client_state(
         &mut self,
@@ -93,4 +145,33 @@ fn aligned_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<AlignedVec> {
     let mut bytes = AlignedVec::with_capacity(record.len());
     bytes.extend_from_slice(record);
     Ok(bytes)
+}
+
+#[test]
+fn reminders_survive_reopen_and_fire_once_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StorageEngine::open(dir.path(), 64).unwrap();
+    let id = |s: &str| EntityId {
+        service: ServiceId("telegram".into()),
+        remote: s.into(),
+    };
+    let channel = id("user:42");
+    store
+        .save_reminder(&channel, &id("message:1"), 200, "later")
+        .unwrap();
+    store
+        .save_reminder(&channel, &id("message:2"), 100, "first")
+        .unwrap();
+    drop(store);
+    let store = StorageEngine::open(dir.path(), 64).unwrap();
+    assert_eq!(store.take_due_reminder(99).unwrap(), None);
+    assert_eq!(
+        store.take_due_reminder(100).unwrap(),
+        Some((channel.clone(), id("message:2"), "first".into()))
+    );
+    assert_eq!(
+        store.take_due_reminder(300).unwrap(),
+        Some((channel, id("message:1"), "later".into()))
+    );
+    assert_eq!(store.take_due_reminder(300).unwrap(), None);
 }

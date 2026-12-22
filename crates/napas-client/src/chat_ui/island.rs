@@ -54,6 +54,7 @@ impl Shape {
 pub(super) struct Island {
     /// The chat of the message on the island.
     pub(super) chat: Option<EntityId>,
+    reminder: Option<EntityId>,
     message_timer: Timer,
     /// Napas's own window is in the background: the island goes to the desktop.
     pub(super) background: bool,
@@ -121,16 +122,56 @@ impl App {
         let (title, text) = self.chat.island_lines(&row);
         #[cfg(windows)]
         if self.chat.island.background {
-            self.notify_windows(cx, &row, &title, &text);
+            self.notify_windows(
+                cx,
+                &row.message.channel,
+                &row.message.id,
+                &title,
+                &text,
+                false,
+            );
         }
-        let channel = row.message.channel;
+        self.island_message(cx, row.message.channel, None, &title, &text);
+    }
+
+    pub(super) fn show_reminder(
+        &mut self,
+        cx: &mut Cx,
+        channel: EntityId,
+        id: EntityId,
+        text: String,
+    ) {
+        let text = if self.chat.island.anonymous {
+            "Сообщение"
+        } else {
+            &text
+        };
+        #[cfg(windows)]
+        self.notify_windows(cx, &channel, &id, "Напоминание", text, true);
+        self.island_message(cx, channel, Some(id), "Напоминание", text);
+    }
+
+    fn island_message(
+        &mut self,
+        cx: &mut Cx,
+        channel: EntityId,
+        reminder: Option<EntityId>,
+        title: &str,
+        text: &str,
+    ) {
+        self.chat.island.reminder = reminder;
         // A topic shows its forum's photo.
         let peer = split_topic(&channel).map_or_else(|| channel.clone(), |(forum, _)| forum);
         let photo = if self.chat.island.anonymous { None } else { self.chat.avatar_photo(&peer) };
         for face in self.island_faces(cx) {
-            face.label(cx, ids!(island_title)).set_text(cx, &title);
-            face.label(cx, ids!(island_text)).set_text(cx, &text);
-            island_picture(cx, &face.widget(cx, ids!(island_avatar)), &title, photo.clone());
+            face.label(cx, ids!(island_title)).set_text(cx, title);
+            face.label(cx, ids!(island_text)).set_text(cx, text);
+            island_picture(
+                cx,
+                &face.widget(cx, ids!(island_avatar)),
+                title,
+                photo.clone(),
+            );
         }
         self.chat.island.chat = Some(channel);
         cx.stop_timer(self.chat.island.message_timer);
@@ -371,10 +412,14 @@ impl App {
         }
         if let Some(chat) = self.chat.island.chat.take() {
             cx.stop_timer(self.chat.island.message_timer);
-            if self.chat.home {
-                self.show_home(cx, false);
+            if let Some(id) = self.chat.island.reminder.take() {
+                self.open_reminder(cx, chat, id);
+            } else {
+                if self.chat.home {
+                    self.show_home(cx, false);
+                }
+                self.open_chat(cx, chat, None);
             }
-            self.open_chat(cx, chat, None);
             self.update_island(cx);
         } else {
             #[cfg(all(windows, feature = "spotify"))]

@@ -2450,6 +2450,11 @@ script_mod! {
                                     menu_copy := MessageMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
                                     menu_forward := MessageMenuItem{ text: "Переслать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
                                     menu_select := MessageMenuItem{ text: "Выбрать", draw_icon +: { svg: crate_resource("self:resources/icons/check.svg") } }
+                                    menu_remind := MessageMenuItem{ text: "Напомнить через…", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                                    remind_20 := MessageMenuItem{ text: "20 мин", visible: false }
+                                    remind_60 := MessageMenuItem{ text: "1 час", visible: false }
+                                    remind_180 := MessageMenuItem{ text: "3 часа", visible: false }
+                                    remind_tomorrow := MessageMenuItem{ text: "завтра в 9:00", visible: false }
                                     menu_pin := MessageMenuItem{ text: "Закрепить", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pin.svg") } }
                                     menu_edit := MessageMenuItem{ text: "Изменить", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
                                     menu_translate := MessageMenuItem{ text: "Перевести", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/languages.svg") } }
@@ -2725,6 +2730,16 @@ script_mod! {
                                         View{ width: Fill, height: 1 }
                                         lightbox_next := ChatAction{ visible: false, text: "›", width: 48, height: 64, draw_text +: { text_style +: { font_size: 22 } } }
                                     }
+                                }
+                                lightbox_seek := GlassIsland{
+                                    visible: false, width: Fill, height: 40, flow: Right, spacing: 12
+                                    padding: Inset{ left: 12, right: 12 }, align: Align{ y: 0.5 }
+                                    draw_bg +: { corner: 33.0, tint: (C_SURFACE_RAISED), transmission: 0.38, surface_alpha: 0.87 }
+                                    video_track := View{
+                                        width: Fill, height: Fill, align: Align{ y: 0.5 }
+                                        video_progress := IslandProgress{ height: 8 }
+                                    }
+                                    video_time := SmallLabel{ text: "0:00 / 0:00" }
                                 }
                             }
                             // Command palette (Ctrl+P, Ctrl+K outside the composer): chats, Personas, actions.

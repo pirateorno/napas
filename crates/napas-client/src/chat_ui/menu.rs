@@ -190,6 +190,17 @@ impl App {
         cursor: DVec2,
         workspace: Rect,
     ) {
+        self.layout_message_menu(cx, message, cursor, workspace, true);
+    }
+
+    fn layout_message_menu(
+        &mut self,
+        cx: &mut Cx,
+        message: &EntityId,
+        cursor: DVec2,
+        workspace: Rect,
+        main: bool,
+    ) {
         let Some(row) = self.chat.rows.iter().find(|row| &row.message.id == message) else {
             return;
         };
@@ -204,12 +215,16 @@ impl App {
             .can_moderate(&row.message.channel, &row.message.author);
         #[cfg(not(feature = "telegram"))]
         let moderate = false;
-        let main = true;
         let shown = [
             (ids!(menu_reply), main),
             (ids!(menu_copy), main),
             (ids!(menu_forward), main && telegram),
             (ids!(menu_select), main && !deleted),
+            (ids!(menu_remind), main && telegram && !busy && !deleted),
+            (ids!(remind_20), !main),
+            (ids!(remind_60), !main),
+            (ids!(remind_180), !main),
+            (ids!(remind_tomorrow), !main),
             (ids!(menu_pin), main && telegram),
             (ids!(menu_edit), main && own),
             (ids!(menu_translate), main && translate),
@@ -421,9 +436,22 @@ impl App {
         if self.moderation_clicked(cx, actions) {
             return true;
         }
-        let Some(message) = self.chat.message_menu.as_ref().map(|menu| &menu.message) else {
+        let Some(menu) = &self.chat.message_menu else {
             return false;
         };
+        let message = &menu.message;
+        #[cfg(feature = "telegram")]
+        if self.ui.button(cx, ids!(menu_remind)).clicked(actions) {
+            let bounds = menu.bounds;
+            self.layout_message_menu(cx, &message.clone(), bounds.pos, bounds, false);
+            return true;
+        }
+        #[cfg(feature = "telegram")]
+        if let Some(delay) = super::reminders::choice(&self.ui, cx, actions) {
+            self.set_reminder(cx, message.clone(), delay);
+            self.dismiss_message_menu(cx);
+            return true;
+        }
         let reply = self.ui.button(cx, ids!(menu_reply)).clicked(actions);
         let copy = self.ui.button(cx, ids!(menu_copy)).clicked(actions);
         let translate = self.ui.button(cx, ids!(menu_translate)).clicked(actions);

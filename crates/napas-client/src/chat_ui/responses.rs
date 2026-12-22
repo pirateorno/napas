@@ -84,6 +84,8 @@ impl App {
                 }
                 #[cfg(feature = "telegram")]
                 Response::Telegram(_) => {}
+                #[cfg(feature = "telegram")]
+                response @ Response::Reminder(..) => self.chat_response(cx, response),
                 response @ (Response::Cache(_) | Response::ModuleStatus(_)) => {
                     self.chat_response(cx, response);
                 }
@@ -106,6 +108,13 @@ impl App {
 
     pub(crate) fn chat_response(&mut self, cx: &mut Cx, response: Response) {
         match response {
+            #[cfg(feature = "telegram")]
+            Response::Reminder(channel, id, text) => {
+                if !self.vault_locked() && self.chat.enabled(Service::Telegram) {
+                    self.show_reminder(cx, channel, id, text);
+                }
+                return;
+            }
             Response::Cache(result) => {
                 self.chat.cache_pending = false;
                 self.ui.button(cx, ids!(clear_cache)).set_enabled(cx, true);
@@ -265,6 +274,14 @@ impl App {
                             .or_else(|| self.chat.snapshot.channels.first())
                             .map(|channel| channel.id.clone())
                     };
+                #[cfg(feature = "telegram")]
+                if let Some((channel, id)) = self.chat.reminder_target.take()
+                    && self.chat.is_telegram()
+                {
+                    self.open_chat(cx, channel, Some(id));
+                    self.refresh_chat(cx);
+                    return;
+                }
                 if let Some(initial) = initial {
                     // Shown, not chosen: no read receipt until the user opens a chat.
                     self.chat.auto_opened = true;

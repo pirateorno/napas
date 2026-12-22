@@ -539,6 +539,12 @@ script_mod! {
         }
     }
 
+    let CustomEmoji = #(chat_ui::custom_emoji::CustomEmoji::register_widget(vm)){
+        width: Fit, height: Fit
+        image: Image{ width: 18, height: 18, fit: Stretch }
+        fallback: Label{ draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+    }
+
     let MessageText = Html{
         selectable: true
         padding: 0
@@ -546,6 +552,7 @@ script_mod! {
         font_size: 11.5
         font_color: (C_TEXT)
         a +: { color: (C_ACCENT_TEXT), hover_color: (C_ACCENT_TEXT), pressed_color: (C_ACCENT) }
+        cemoji := CustomEmoji{}
     }
 
     // Icons are Lucide SVGs (resources/icons, ISC) so every glyph shares one grid and stroke.
@@ -3342,6 +3349,16 @@ impl AppMain for App {
         self::script_mod(vm)
     }
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
+        #[cfg(feature = "telegram")]
+        if let Event::NextFrame(_) = event {
+            let ids = chat_ui::custom_emoji::take_wanted();
+            if !ids.is_empty() {
+                // One request per frame for everything drawn without its picture (API takes up to 200).
+                for chunk in ids.chunks(200) {
+                    let _ = self.chat.send(chat_worker::Request::CustomEmoji(chunk.to_vec()));
+                }
+            }
+        }
         if let Event::WindowGotFocus(id) | Event::WindowLostFocus(id) = event
             && Some(*id) == self.ui.window(cx, ids!(main_window)).window_id()
         {

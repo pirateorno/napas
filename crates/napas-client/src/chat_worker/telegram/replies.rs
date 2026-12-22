@@ -71,6 +71,7 @@ pub(super) fn reply_unavailable(
             Response::PackStickers(rev, Err(reason.into()))
         }
         Request::PackPreview(rev, sticker) => Response::PackPreview(rev, sticker.id(), None),
+        Request::CustomEmoji(ids) => Response::CustomEmoji(ids.into_iter().map(|id| (id, None)).collect()),
         Request::Schedule(row, ..)
         | Request::Send(row)
         | Request::SendSticker(row, _)

@@ -131,11 +131,23 @@ pub fn render(body: &str, revealed: &HashSet<usize>, now_seconds: i64) -> String
     }
     source.push_str(&body[end..]);
     let mut valid_link = false;
+    let mut custom_emoji = false;
     let mut link_index = 0;
     let mut rendered = String::new();
     let parsed = Parser::new_ext(&source, options).filter_map(|event| {
         Some(match event {
             Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
+            // Premium emoji: the fallback text stays inside for the widget to show until its picture loads.
+            Event::Start(Tag::Link { dest_url, .. })
+                if let Some(id) = dest_url.strip_prefix("tg-emoji:").and_then(|id| id.parse::<i64>().ok()) =>
+            {
+                custom_emoji = true;
+                Event::InlineHtml(format!("<cemoji doc=\"{id}\">").into())
+            }
+            Event::End(TagEnd::Link) if custom_emoji => {
+                custom_emoji = false;
+                Event::InlineHtml("</cemoji>".into())
+            }
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let Ok(url) = url::Url::parse(&dest_url) else {
                     return None;

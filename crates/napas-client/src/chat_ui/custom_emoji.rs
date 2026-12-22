@@ -1,0 +1,114 @@
+//! Premium custom emoji inside message text: `<cemoji doc="id">😀</cemoji>` from `markdown::render`.
+//! Shows the fallback emoji until the picture arrives, then the picture for the rest of the session.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use makepad_widgets::makepad_html::HtmlDoc;
+use makepad_widgets::*;
+
+thread_local! {
+    /// Loaded pictures; `None` once a picture is known to be missing or undecodable.
+    static PICTURES: RefCell<HashMap<i64, Option<Texture>>> = RefCell::default();
+    static ASKED: RefCell<HashSet<i64>> = RefCell::default();
+    static WANTED: RefCell<Vec<i64>> = RefCell::default();
+}
+
+/// Ids that were drawn without a picture and not asked for yet.
+#[cfg(feature = "telegram")]
+pub(crate) fn take_wanted() -> Vec<i64> {
+    WANTED.with_borrow_mut(std::mem::take)
+}
+
+#[cfg(feature = "telegram")]
+pub(crate) fn store(cx: &mut Cx, pictures: Vec<(i64, Option<image_cache::ImageBuffer>)>) {
+    PICTURES.with_borrow_mut(|known| {
+        for (id, image) in pictures {
+            known.insert(id, image.map(|image| image.into_new_texture(cx)));
+        }
+    });
+}
+
+fn wanted(id: i64) -> Option<Texture> {
+    if let Some(picture) = PICTURES.with_borrow(|known| known.get(&id).cloned()) {
+        return picture;
+    }
+    if ASKED.with_borrow_mut(|asked| asked.insert(id)) {
+        WANTED.with_borrow_mut(|wanted| wanted.push(id));
+    }
+    None
+}
+
+#[derive(Script, Widget)]
+pub struct CustomEmoji {
+    #[uid]
+    uid: WidgetUid,
+    #[source]
+    source: ScriptObjectRef,
+    #[walk]
+    walk: Walk,
+    #[rust]
+    #[redraw]
+    #[area]
+    area: Area,
+    #[live]
+    image: ScriptObjectRef,
+    #[live]
+    fallback: ScriptObjectRef,
+    #[rust]
+    document: i64,
+    #[rust]
+    text: String,
+    #[rust]
+    parts: Option<(WidgetRef, WidgetRef)>,
+}
+
+impl ScriptHook for CustomEmoji {
+    fn on_after_new_scoped(&mut self, _vm: &mut ScriptVm, scope: &mut Scope) {
+        if let Some(doc) = scope.props().get::<HtmlDoc>() {
+            let mut walker = doc.new_walker_with_index(scope.index() + 1);
+            while let Some((name, value)) = walker.while_attr_lc() {
+                if name == live_id!(doc) {
+                    self.document = value.parse().unwrap_or(0);
+                }
+            }
+        }
+    }
+}
+
+impl Widget for CustomEmoji {
+    fn handle_event(&mut self, _cx: &mut Cx, _event: &Event, _scope: &mut Scope) {}
+
+    fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, _walk: Walk) -> DrawStep {
+        let (image, fallback) = self.parts.get_or_insert_with(|| {
+            cx.with_vm(|vm| {
+                (
+                    WidgetRef::script_from_value(vm, self.image.as_object().into()),
+                    WidgetRef::script_from_value(vm, self.fallback.as_object().into()),
+                )
+            })
+        });
+        match wanted(self.document) {
+            Some(texture) => {
+                image.as_image().set_texture(cx, Some(texture));
+                image.draw_all(cx, scope);
+            }
+            None => {
+                fallback.set_text(cx, &self.text);
+                fallback.draw_all(cx, scope);
+                if !WANTED.with_borrow(Vec::is_empty) {
+                    cx.new_next_frame();
+                }
+            }
+        }
+        DrawStep::done()
+    }
+
+    fn set_text(&mut self, _cx: &mut Cx, text: &str) {
+        self.text = text.to_owned();
+    }
+
+    fn text(&self) -> String {
+        self.text.clone()
+    }
+}

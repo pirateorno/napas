@@ -565,7 +565,7 @@ tl::functions::messages (269)
     [ ] GetChatInviteImporters
     [ ] GetChats
     [ ] GetCommonChats
-    [ ] GetCustomEmojiDocuments
+    [x] GetCustomEmojiDocuments
     [ ] GetDefaultHistoryTtl
     [ ] GetDefaultTagReactions
     [ ] GetDhConfig

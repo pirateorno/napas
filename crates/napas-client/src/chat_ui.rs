@@ -32,9 +32,11 @@ use crate::{
 
 #[cfg(feature = "telegram")]
 mod account;
+#[cfg(feature = "telegram")]
 mod account_settings;
 #[cfg(feature = "telegram")]
 mod folders;
+pub(crate) mod custom_emoji;
 mod format_keys;
 mod palette;
 pub(crate) mod personas;
@@ -1317,7 +1319,7 @@ impl ChatUi {
             .is_some_and(|user| &user.id == author)
     }
 
-    pub(super) fn send(&self, request: Request) -> bool {
+    pub(crate) fn send(&self, request: Request) -> bool {
         self.outgoing
             .as_ref()
             .is_some_and(|queue| queue.try_send(request).is_ok())

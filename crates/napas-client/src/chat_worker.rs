@@ -165,6 +165,9 @@ pub enum Request {
     PackStickers(u64, String),
     #[cfg(feature = "telegram")]
     PackPreview(u64, napas_telegram::PackSticker),
+    /// Premium emoji document ids whose pictures the text needs.
+    #[cfg(feature = "telegram")]
+    CustomEmoji(Vec<i64>),
     #[cfg(feature = "telegram")]
     SendSticker(ChatMessage, napas_telegram::PackSticker),
     /// A typed location or contact.
@@ -459,6 +462,9 @@ pub enum Response {
     PackStickers(u64, ChatResult<Vec<napas_telegram::PackSticker>>),
     #[cfg(feature = "telegram")]
     PackPreview(u64, i64, Option<makepad_widgets::image_cache::ImageBuffer>),
+    /// Asked ids with their decoded picture; `None` keeps the fallback emoji.
+    #[cfg(feature = "telegram")]
+    CustomEmoji(Vec<(i64, Option<makepad_widgets::image_cache::ImageBuffer>)>),
     #[cfg(feature = "telegram")]
     TelegramMediaReset,
     #[cfg(feature = "telegram")]
@@ -749,6 +755,7 @@ fn start_worker(
                 | Request::StickerPacks(..)
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)
+                | Request::CustomEmoji(..)
                 | Request::SendSticker(..)
                 | Request::SendPoll(..)
                 | Request::SendShared(..)
@@ -872,6 +879,7 @@ fn start_worker(
                 | Request::StickerPacks(..)
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)
+                | Request::CustomEmoji(..)
                 | Request::SendSticker(..)
                 | Request::SendPoll(..)
                 | Request::SendShared(..)

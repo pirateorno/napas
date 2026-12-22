@@ -815,6 +815,12 @@ impl App {
                 return;
             }
             #[cfg(feature = "telegram")]
+            Response::CustomEmoji(pictures) => {
+                custom_emoji::store(cx, pictures);
+                self.ui.redraw(cx);
+                return;
+            }
+            #[cfg(feature = "telegram")]
             reply @ (Response::StickerPacks(..)
             | Response::PackStickers(..)
             | Response::PackPreview(..)) => {

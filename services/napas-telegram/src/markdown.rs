@@ -15,6 +15,8 @@ enum Style<'a> {
     /// `@username`, opened as its t.me link.
     Mention,
     Spoiler,
+    /// Premium custom emoji: its document id; the text is the fallback emoji.
+    Emoji(i64),
 }
 
 struct Span<'a> {
@@ -31,7 +33,7 @@ impl Style<'_> {
     fn order(self) -> u8 {
         match self {
             Self::Spoiler | Self::Pre(_) | Self::Code => 0,
-            Self::Url(_) | Self::Mention => 1,
+            Self::Url(_) | Self::Mention | Self::Emoji(_) => 1,
             Self::Bold => 2,
             Self::Italic => 3,
             Self::Underline => 4,
@@ -158,6 +160,16 @@ pub fn entities_to_markdown(text: &str, entities: &[MessageEntity]) -> String {
                     open.push((range.end, style, format!("](<{url}>)")));
                 }
             }
+            // Markdown has no nested links: inside one the fallback emoji stays.
+            Style::Emoji(id)
+                if !open
+                    .iter()
+                    .any(|(_, active, _)| matches!(active, Style::Url(_) | Style::Mention | Style::Emoji(_))) =>
+            {
+                result.push('[');
+                open.push((range.end, style, format!("](tg-emoji:{id})")));
+            }
+            Style::Emoji(_) => {}
             Style::Code => {
                 code(&mut result, content, None);
                 cursor = range.end;
@@ -364,6 +376,7 @@ fn span<'a>(
         MessageEntity::TextUrl(e) => (e.offset, e.length, Style::Url(Some(&e.url))),
         MessageEntity::Mention(e) => (e.offset, e.length, Style::Mention),
         MessageEntity::Spoiler(e) => (e.offset, e.length, Style::Spoiler),
+        MessageEntity::CustomEmoji(e) => (e.offset, e.length, Style::Emoji(e.document_id)),
         _ => return None,
     };
     let end = offset.checked_add(length)?;
@@ -463,6 +476,22 @@ mod tests {
     use napas_core::markdown::render;
 
     use super::*;
+
+    #[test]
+    fn custom_emoji_becomes_a_widget_tag_around_its_fallback() {
+        let text = "hi 😀 there";
+        let entities = [MessageEntityCustomEmoji { offset: 3, length: 2, document_id: 5_000_000_001 }.into()];
+        let markdown = entities_to_markdown(text, &entities);
+        assert_eq!(markdown, "hi [😀](tg-emoji:5000000001) there");
+        let html = render(&markdown, &HashSet::new(), 0);
+        assert!(html.contains("<cemoji doc=\"5000000001\">😀</cemoji>"), "{html}");
+        // Inside a link the fallback stays plain, links cannot nest.
+        let linked = [
+            MessageEntityTextUrl { offset: 0, length: 11, url: "https://a.example".into() }.into(),
+            MessageEntityCustomEmoji { offset: 3, length: 2, document_id: 7 }.into(),
+        ];
+        assert!(!entities_to_markdown(text, &linked).contains("tg-emoji"));
+    }
 
     #[test]
     fn renders_utf16_entities_across_emoji_and_cyrillic() {

@@ -770,6 +770,27 @@ impl Live {
                 }));
                 return;
             }
+            // shortcut: pictures live for the session only (UI memory), add a MediaCache key if refetching shows up.
+            Request::CustomEmoji(ids) => {
+                let fetch = self.client.custom_emoji(ids.clone());
+                let output = output.clone();
+                previews.spawn(async move {
+                    let pictures = tokio::time::timeout(RPC_TIMEOUT, fetch).await.ok().and_then(Result::ok).unwrap_or_default();
+                    let decoded = tokio::task::spawn_blocking(move || {
+                        pictures
+                            .into_iter()
+                            .map(|(id, bytes)| (id, crate::telegram_media::sticker_thumbnail(&bytes)))
+                            .collect::<HashMap<_, _>>()
+                    })
+                    .await
+                    .unwrap_or_default();
+                    let mut decoded = decoded;
+                    let reply = ids.into_iter().map(|id| (id, decoded.remove(&id).flatten())).collect();
+                    publish(&output, Response::CustomEmoji(reply));
+                    None
+                });
+                return;
+            }
             request @ (Request::PostPreview(_, _, _, Some(_), _, _) | Request::PackPreview(..)) => {
                 let gif = matches!(&request, Request::PackPreview(_,item) if item.is_gif());
                 let (generation, document_id, message, remote) = match request {

@@ -221,6 +221,27 @@ impl TelegramClient {
         }
     }
 
+    /// Premium emoji pictures by document id. Animated ones (Lottie, video) fail to decode later
+    /// and keep their fallback emoji.
+    pub fn custom_emoji(
+        &self,
+        ids: Vec<i64>,
+    ) -> impl Future<Output = Result<Vec<(i64, Vec<u8>)>>> + use<> {
+        let client = self.client.clone();
+        async move {
+            let documents = client
+                .invoke(&tl::functions::messages::GetCustomEmojiDocuments { document_id: ids })
+                .await?;
+            let mut pictures = Vec::new();
+            for sticker in documents.into_iter().filter_map(PackSticker::from_document) {
+                if let Ok(bytes) = download_photo_bytes(&client, sticker.document(), MAX_STICKER_BYTES).await {
+                    pictures.push((sticker.id(), bytes));
+                }
+            }
+            Ok(pictures)
+        }
+    }
+
     pub fn pack_preview(
         &self,
         sticker: PackSticker,

@@ -160,6 +160,7 @@ impl Live {
             | Request::StickerPacks(..)
             | Request::PackStickers(..)
             | Request::PackPreview(..)
+            | Request::CustomEmoji(..)
             | Request::SendSticker(..)
             | Request::SendPoll(..)
             | Request::SendShared(..)

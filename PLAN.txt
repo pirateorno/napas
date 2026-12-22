@@ -200,8 +200,8 @@ NAPAS CLIENT — МАСТЕР-ПЛАН ПРОЕКТА
 - [x] Защита процесса Windows (guard.rs: DACL, mitigations, WER, VirtualLock)
 - [x] Быстрый вход по PIN через TPM 2.0 (vault/tpm.rs, 6–10 цифр, 5 ошибок — PIN удаляется; NTE_AUTHENTICATION_IGNORED = троттлинг)
 - [x] Удалять незавершённый TPM-ключ при ошибке NCryptFinalizeKey (vault/tpm.rs: created.delete(); при ошибке NCryptSetProperty/set_pin до финализации ключ ещё не сохранён в TPM — удалять нечего)
-- [ ] Привязать AAD в vault::seal/unseal к назначению файла и ID персоны
-- [ ] Перенести токены Discord и Spotify из Windows Credential Manager внутрь сейфа (под DATA_KEY)
+- [x] Привязать AAD в vault::seal/unseal к назначению файла и ID персоны (NAPAS-ENC2: AAD — путь внутри профиля, в нём и папка Персоны)
+- [x] Перенести токены Discord и Spotify из Windows Credential Manager внутрь сейфа (под DATA_KEY)
 - [ ] Зашифрованный outbox внутри профиля для неотправленных голосовых и кружков (вместо сохранения в «Загрузки»)
 - [ ] Бэкап и экспорт заголовка vault.bin (критично при архиве в десятки/сотни ГБ)
 - [ ] Шифровать board_media/ / archive_blobs/ и новые логи тем же ключом (паспорта уже запечатаны в personas.json)

@@ -580,6 +580,9 @@ pub struct ChatUi {
     attachment_drafts: HashMap<EntityId, MediaDraft>,
     #[cfg(feature = "telegram")]
     pending_media: HashMap<EntityId, MediaDraft>,
+    /// Percent uploaded of pending rows that carry files.
+    #[cfg(feature = "telegram")]
+    upload_progress: HashMap<EntityId, u8>,
     #[cfg(feature = "telegram")]
     schedule_open: bool,
     #[cfg(feature = "telegram")]

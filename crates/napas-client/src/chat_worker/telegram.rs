@@ -307,7 +307,9 @@ struct Actor {
     pinned_load: Option<JoinHandle<ChatResult<Option<ChatMessage>>>>,
     media: JoinSet<MediaResult>,
     /// What each `media` task holds in `uploads`/`downloads`, by task.
-    media_owners: HashMap<tokio::task::Id, Owner>,
+    media_owners: HashMap<tokio::task::Id, (Owner, AbortHandle)>,
+    /// Byte counters of running uploads and the percent last sent to the UI.
+    upload_progress: HashMap<EntityId, (Arc<napas_telegram::UploadProgress>, Option<u8>)>,
     previews: JoinSet<Option<(u128, Vec<u8>)>>,
     /// Changes the user asked for (moderation, profile, bot buttons, inline sends): leaving the
     /// tab must not cancel them the way it cancels previews.
@@ -343,6 +345,7 @@ impl Actor {
             pinned_load: None,
             media: JoinSet::new(),
             media_owners: HashMap::new(),
+            upload_progress: HashMap::new(),
             previews: JoinSet::new(),
             actions: JoinSet::new(),
             uploads: HashMap::new(),
@@ -391,6 +394,9 @@ impl Actor {
         let mut wake_tick = tokio::time::interval(WAKE_POLL);
         wake_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut wall = std::time::SystemTime::now();
+        // At most 10 progress updates a second reach the UI.
+        let mut progress_tick = tokio::time::interval(Duration::from_millis(100));
+        progress_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = changes.notified() => {
@@ -504,6 +510,7 @@ impl Actor {
                         }
                         #[cfg(not(target_os = "android"))]
                         request @ Request::DownloadFile(..) => self.start_media(request),
+                        Request::CancelUpload(id) => self.cancel_upload(id),
                         request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..) | Request::SendRound(..) | Request::Vote(..)) => {
                             self.start_media(request);
                         }
@@ -556,6 +563,7 @@ impl Actor {
                         None => {}
                     }
                 }
+                _ = progress_tick.tick(), if !self.upload_progress.is_empty() => self.report_progress(),
                 _ = self.actions.join_next(), if !self.actions.is_empty() => {}
                 result = self.previews.join_next(), if !self.previews.is_empty() => {
                     if let Some(Ok(Some((key, bytes)))) = result && let Some(live) = &mut self.live {

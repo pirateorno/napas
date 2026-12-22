@@ -123,6 +123,9 @@ impl App {
                 && !matches!(chat.compose, Some(Compose::Edit(_))),
         );
         #[cfg(feature = "telegram")]
+        self.show_upload(cx);
+        let chat = &self.chat;
+        #[cfg(feature = "telegram")]
         {
             let attachment = chat
                 .channel

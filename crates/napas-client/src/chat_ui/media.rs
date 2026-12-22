@@ -5,6 +5,12 @@ use super::*;
 impl App {
     #[cfg(all(feature = "telegram", not(target_os = "android")))]
     pub(crate) fn attachment_target(&self, cx: &Cx) -> bool {
+        self.accepts_files(cx) && cx.has_key_focus(self.ui.text_input(cx, ids!(draft)).area())
+    }
+
+    /// The open chat can take a file into its composer (paste, drop).
+    #[cfg(all(feature = "telegram", not(target_os = "android")))]
+    fn accepts_files(&self, cx: &Cx) -> bool {
         self.chat.is_telegram()
             && self.chat.channel.is_some()
             && !self.chat.read_only()
@@ -12,7 +18,6 @@ impl App {
             && !matches!(self.chat.compose, Some(Compose::Edit(_)))
             && self.chat.lightbox.is_none()
             && self.ui.view(cx, ids!(chat_root)).visible()
-            && cx.has_key_focus(self.ui.text_input(cx, ids!(draft)).area())
     }
 
     #[cfg(feature = "telegram")]
@@ -59,6 +64,29 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        // Files dragged from Explorer: accepted over the main window, staged like picked ones.
+        #[cfg(not(target_os = "android"))]
+        match event {
+            Event::Drag(drag)
+                if dropped_files(&drag.items).next().is_some()
+                    && self.ui.window(cx, ids!(main_window)).window_id() == Some(drag.window_id)
+                    && self.accepts_files(cx) =>
+            {
+                *drag.response.lock().unwrap() = DragResponse::Copy;
+                return true;
+            }
+            Event::Drop(drop)
+                if self.ui.window(cx, ids!(main_window)).window_id() == Some(drop.window_id)
+                    && self.accepts_files(cx) =>
+            {
+                let paths: Vec<_> = dropped_files(&drop.items).collect();
+                if !paths.is_empty() {
+                    self.desktop_job(cx, move || drafts_from_paths(paths));
+                    return true;
+                }
+            }
+            _ => {}
         }
         #[cfg(not(target_os = "android"))]
         if let Event::KeyDown(key) = event {
@@ -120,8 +148,50 @@ impl App {
         }
     }
 
+    /// The oldest upload of the open chat, its percent and how many run there.
+    #[cfg(feature = "telegram")]
+    fn shown_upload(&self) -> Option<(EntityId, u8, usize)> {
+        let chat = &self.chat;
+        let mut active: Vec<_> = chat
+            .upload_progress
+            .iter()
+            .filter_map(|(id, percent)| {
+                let row = chat.pending.get(id)?;
+                (chat.channel.as_ref() == Some(&row.message.channel))
+                    .then_some((row.message.sent_at_unix_ms, id, *percent))
+            })
+            .collect();
+        active.sort_by_key(|(at, ..)| *at);
+        let count = active.len();
+        active.first().map(|(_, id, percent)| ((*id).clone(), *percent, count))
+    }
+
+    /// The progress strip above the composer: only it redraws on each progress update.
+    #[cfg(feature = "telegram")]
+    pub(crate) fn show_upload(&mut self, cx: &mut Cx) {
+        let shown = self.shown_upload();
+        set_visibility(cx, self.ui.widget(cx, ids!(upload_strip)), shown.is_some());
+        if let Some((_, percent, count)) = shown {
+            let more = if count > 1 { format!(" · ещё {}", count - 1) } else { String::new() };
+            set_content(
+                cx,
+                self.ui.widget(cx, ids!(upload_label)),
+                &format!("Отправка… {percent}%{more}"),
+            );
+            self.ui
+                .view(cx, ids!(upload_bar))
+                .set_uniform(cx, live_id!(progress), &[f32::from(percent) / 100.0]);
+        }
+    }
+
     #[cfg(feature = "telegram")]
     pub(crate) fn telegram_attachment_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        if self.ui.button(cx, ids!(upload_cancel)).clicked(actions) {
+            if let Some((id, ..)) = self.shown_upload() {
+                self.queue_telegram_action(cx, Request::CancelUpload(id));
+            }
+            return true;
+        }
         if !self.chat.is_telegram()
             || !self.chat.query.is_empty()
             || matches!(self.chat.compose, Some(Compose::Edit(_)))
@@ -155,43 +225,7 @@ impl App {
                 else {
                     return DesktopResult::Draft(Ok(None));
                 };
-                if paths.len() > 10 {
-                    return DesktopResult::Draft(Err("В альбоме может быть до 10 файлов".into()));
-                }
-                let mut files = paths.into_iter().map(|path| {
-                    let filename = path.file_name().map_or_else(
-                        || "document".into(),
-                        |name| name.to_string_lossy().into_owned(),
-                    );
-                    let is_image = path.extension().is_some_and(|extension| {
-                        matches!(
-                            extension.to_string_lossy().to_ascii_lowercase().as_str(),
-                            "jpg" | "jpeg" | "png" | "webp"
-                        )
-                    });
-                    let size_bytes = std::fs::metadata(&path).map(|file| file.len());
-                    let can_send_as_photo = is_image
-                        && size_bytes
-                            .as_ref()
-                            .is_ok_and(|size| *size <= napas_telegram::MAX_PHOTO_BYTES as u64);
-                    MediaDraft {
-                        extra: vec![],
-                        size_bytes: size_bytes.unwrap_or_default(),
-                        source: napas_telegram::MediaSource::Path(path),
-                        filename,
-                        as_photo: can_send_as_photo,
-                        can_send_as_photo,
-                    }
-                });
-
-                let mut draft = files.next();
-                if let Some(first) = &mut draft {
-                    for file in files {
-                        // At most 10 paths reach here.
-                        let _ = first.append(file);
-                    }
-                }
-                DesktopResult::Draft(Ok(draft))
+                drafts_from_paths(paths)
             });
             return true;
         }
@@ -515,4 +549,57 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Dropped paths that are files from outside Napas.
+#[cfg(all(feature = "telegram", not(target_os = "android")))]
+fn dropped_files(items: &[DragItem]) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+    items.iter().filter_map(|item| match item {
+        DragItem::FilePath { path, internal_id: None } => Some(path.into()),
+        _ => None,
+    })
+}
+
+/// A composer draft (one file or an album) from picked or dropped paths. Reads file sizes.
+#[cfg(all(feature = "telegram", not(target_os = "android")))]
+fn drafts_from_paths(mut paths: Vec<std::path::PathBuf>) -> DesktopResult {
+    // A dropped folder is not sent.
+    paths.retain(|path| path.is_file());
+    if paths.len() > 10 {
+        return DesktopResult::Draft(Err("В альбоме может быть до 10 файлов".into()));
+    }
+    let mut files = paths.into_iter().map(|path| {
+        let filename = path.file_name().map_or_else(
+            || "document".into(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let is_image = path.extension().is_some_and(|extension| {
+            matches!(
+                extension.to_string_lossy().to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "webp"
+            )
+        });
+        let size_bytes = std::fs::metadata(&path).map(|file| file.len());
+        let can_send_as_photo = is_image
+            && size_bytes
+                .as_ref()
+                .is_ok_and(|size| *size <= napas_telegram::MAX_PHOTO_BYTES as u64);
+        MediaDraft {
+            extra: vec![],
+            size_bytes: size_bytes.unwrap_or_default(),
+            source: napas_telegram::MediaSource::Path(path),
+            filename,
+            as_photo: can_send_as_photo,
+            can_send_as_photo,
+        }
+    });
+
+    let mut draft = files.next();
+    if let Some(first) = &mut draft {
+        for file in files {
+            // At most 10 paths reach here.
+            let _ = first.append(file);
+        }
+    }
+    DesktopResult::Draft(Ok(draft))
 }

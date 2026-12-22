@@ -24,7 +24,7 @@ pub use client::{
     DialogFolder, FolderEdit, ForumTopic, GlobalPeer, LinkPreview, LinkTarget, MAX_PHOTO_BYTES,
     MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MediaSource, Moderation, PackSticker, PostPreview,
     InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, StickerPack, TelegramClient,
-    TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, VoiceNote,
+    TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, UploadProgress, VoiceNote,
 };
 pub use config::TelegramConfig;
 pub use convert::split_topic;

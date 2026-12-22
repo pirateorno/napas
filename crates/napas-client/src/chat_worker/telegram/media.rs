@@ -206,13 +206,43 @@ impl Actor {
 
     /// Spawns a media task that holds an `uploads`/`downloads` entry, so a panic can release it.
     pub(super) fn spawn_owned(&mut self, owner: Owner, task: impl Future<Output = MediaResult> + Send + 'static) {
-        let id = self.media.spawn(task).id();
-        self.media_owners.insert(id, owner);
+        let task = self.media.spawn(task);
+        self.media_owners.insert(task.id(), (owner, task));
+    }
+
+    /// Sends each upload's percent when it changed; called on a 100 ms tick.
+    pub(super) fn report_progress(&mut self) {
+        let uploads = &self.uploads;
+        self.upload_progress.retain(|id, _| uploads.contains_key(id));
+        let mut changed = Vec::new();
+        for (id, (progress, last)) in &mut self.upload_progress {
+            if let Some(percent) = progress.percent().filter(|percent| Some(*percent) != *last) {
+                *last = Some(percent);
+                changed.push(Response::UploadProgress(id.clone(), percent));
+            }
+        }
+        for response in changed {
+            self.emit(response);
+        }
+    }
+
+    /// Stops a row's upload at any stage and tells the UI it was not sent.
+    pub(super) fn cancel_upload(&mut self, id: EntityId) {
+        let Some(channel) = self.uploads.remove(&id) else { return };
+        self.upload_progress.remove(&id);
+        self.media_owners.retain(|_, (owner, task)| {
+            let held = matches!(owner, Owner::Upload(upload) if *upload == id);
+            if held {
+                task.abort();
+            }
+            !held
+        });
+        self.emit(Response::Saved(id, channel, Err("Отправка отменена".into())));
     }
 
     /// A media task panicked: frees what it held and tells the UI, so a retry works.
     pub(super) fn media_panicked(&mut self, task: tokio::task::Id) {
-        match self.media_owners.remove(&task) {
+        match self.media_owners.remove(&task).map(|(owner, _)| owner) {
             Some(Owner::Upload(id)) => {
                 if let Some(channel) = self.uploads.remove(&id) {
                     self.emit(Response::Saved(id, channel, Err("Сбой отправки, повторите".into())));
@@ -250,7 +280,9 @@ impl Actor {
             silent,
         } = upload;
         if files.len() > 1 {
-            let send = live.client.send_album(&row, files, as_photo);
+            let progress = Arc::new(napas_telegram::UploadProgress::default());
+            let send = live.client.send_album(&row, files, as_photo, progress.clone());
+            self.upload_progress.insert(row.message.id.clone(), (progress, None));
             let owner = Owner::Upload(row.message.id.clone());
             self.spawn_owned(owner, async move { MediaResult::Album(Box::new((row, transfer(send).await))) });
             return;
@@ -264,6 +296,8 @@ impl Actor {
             ));
             return;
         };
+        let progress = Arc::new(napas_telegram::UploadProgress::default());
+        self.upload_progress.insert(row.message.id.clone(), (progress.clone(), None));
         let send = live.client.send_media(
             &row.message.channel,
             source,
@@ -273,6 +307,7 @@ impl Actor {
             row.reply_to.as_ref(),
             schedule,
             silent,
+            progress,
         );
         self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
             let result = transfer(send).await;
@@ -326,12 +361,15 @@ impl Actor {
                 Ok(Encoded::Voice(note)) => {
                     // The recording exists only here: a failed send hands it back to the composer.
                     let backup = note.ogg.clone();
+                    let progress = Arc::new(napas_telegram::UploadProgress::default());
+                    self.upload_progress.insert(row.message.id.clone(), (progress.clone(), None));
                     let send = live.client.send_voice(
                         &row.message.channel,
                         note,
                         // The body is only the local placeholder, not a caption.
                         String::new(),
                         row.reply_to.as_ref(),
+                        progress,
                     );
                     self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
                         let result = transfer(send).await
@@ -342,9 +380,14 @@ impl Actor {
                 }
                 Ok(Encoded::Round(round)) => {
                     let backup = round.mp4.clone();
-                    let send =
-                        live.client
-                            .send_round(&row.message.channel, round, row.reply_to.as_ref());
+                    let progress = Arc::new(napas_telegram::UploadProgress::default());
+                    self.upload_progress.insert(row.message.id.clone(), (progress.clone(), None));
+                    let send = live.client.send_round(
+                        &row.message.channel,
+                        round,
+                        row.reply_to.as_ref(),
+                        progress,
+                    );
                     self.spawn_owned(Owner::Upload(row.message.id.clone()), async move {
                         let result = transfer(send).await
                             .map_err(|error| format!("{error}. Запись вернулась во вложения").into());

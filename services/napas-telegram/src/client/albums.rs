@@ -15,6 +15,7 @@ impl TelegramClient {
         row: &ChatMessage,
         files: Vec<(MediaSource, String)>,
         photos: bool,
+        progress: Arc<super::UploadProgress>,
     ) -> impl Future<Output = Result<Vec<ChatMessage>>> + use<> {
         let client = self.client.clone();
         let session = self.session.clone();
@@ -28,16 +29,14 @@ impl TelegramClient {
             let peer = peer_ref(&session, &channel).await?;
             let reply = crate::convert::reply_target(peer.id, &channel, reply.as_ref())?;
             let mut items = Vec::with_capacity(count);
+            for (source, _) in &files {
+                let size = super::upload::source_size(source).await;
+                progress.add_total(size.map_err(TelegramError::File)?);
+            }
             for (source, name) in files {
-                let uploaded = match source {
-                    MediaSource::Path(path) => client.upload_file(path).await,
-                    MediaSource::Bytes(bytes) => {
-                        client
-                            .upload_stream(&mut bytes.as_ref(), bytes.len(), name)
-                            .await
-                    }
-                }
-                .map_err(TelegramError::File)?;
+                let uploaded = super::upload::upload(&client, source, name, &progress)
+                    .await
+                    .map_err(TelegramError::File)?;
                 let mut item = InputMedia::new();
                 if items.is_empty() {
                     item = item.caption(&caption).reply_to(reply);

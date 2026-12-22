@@ -125,6 +125,9 @@ pub enum Request {
     NextPin(EntityId, EntityId),
     #[cfg(feature = "telegram")]
     SendMedia(ChatMessage, MediaDraft),
+    /// Stop sending an outgoing message's files; the worker answers with a failed `Saved`.
+    #[cfg(feature = "telegram")]
+    CancelUpload(EntityId),
     #[cfg(feature = "telegram")]
     FullPhoto(u64, EntityId, EntityId, Option<i64>),
     /// Download a video for the Lightbox player: revision, channel, message, spoiler.
@@ -284,6 +287,9 @@ pub enum Response {
     /// An incoming message for a notification or a read receipt after drawing.
     #[cfg(feature = "telegram")]
     Incoming(ChatMessage),
+    /// Percent of an outgoing message's files uploaded, at most every 100 ms.
+    #[cfg(feature = "telegram")]
+    UploadProgress(EntityId, u8),
     Typing(EntityId, EntityId, bool),
     Status(String),
     #[cfg(any(feature = "discord-login", feature = "telegram"))]
@@ -652,6 +658,7 @@ fn start_worker(
                 | Request::Quiet(..)
                 | Request::NextPin(..)
                 | Request::SendMedia(..)
+                | Request::CancelUpload(_)
                 | Request::FullPhoto(..)
                 | Request::Video(..)
                 | Request::MuteChat(..)
@@ -765,6 +772,7 @@ fn start_worker(
                 | Request::Quiet(..)
                 | Request::NextPin(..)
                 | Request::SendMedia(..)
+                | Request::CancelUpload(_)
                 | Request::FullPhoto(..)
                 | Request::Video(..)
                 | Request::MuteChat(..)

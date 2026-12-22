@@ -74,6 +74,7 @@ impl TelegramClient {
         channel: &EntityId,
         round: RoundVideo,
         reply_to: Option<&EntityId>,
+        progress: Arc<super::UploadProgress>,
     ) -> impl Future<Output = Result<ChatMessage>> + use<> {
         let client = self.client.clone();
         let session = self.session.clone();
@@ -91,8 +92,7 @@ impl TelegramClient {
             // The container knows the exact length; fall back to what the recorder measured.
             let probed = crate::mp4::probe(&mut std::io::Cursor::new(mp4.as_slice()))
                 .filter(|info| !info.duration.is_zero());
-            let file = client
-                .upload_stream(&mut mp4.as_slice(), mp4.len(), "round.mp4".into())
+            let file = super::upload::upload_bytes(&client, &mp4, "round.mp4", &progress)
                 .await
                 .map_err(TelegramError::File)?;
             let input = InputMessage::new()

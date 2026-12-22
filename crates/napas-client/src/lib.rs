@@ -1958,6 +1958,17 @@ script_mod! {
                                             attachment_mode := ChatAction{ text: "Как файл" }
                                             attachment_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                         }
+                                        upload_strip := GlassIsland{
+                                            visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                            padding: Inset{ left: 12, right: 4, top: 4, bottom: 6 }
+                                            draw_bg +: { corner: 21.0, tint: (C_SURFACE_RAISED), transmission: 0.36, surface_alpha: 0.82 }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                upload_label := SmallLabel{ width: Fill, draw_text +: { color: (C_TEXT) } }
+                                                upload_cancel := IconAction{ text: "Отменить", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                            }
+                                            upload_bar := IslandProgress{ margin: Inset{ right: 8 } }
+                                        }
                                     }
 
                                     link_join_bar := View{

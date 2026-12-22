@@ -52,6 +52,7 @@ impl TelegramClient {
         voice: VoiceNote,
         caption: String,
         reply_to: Option<&EntityId>,
+        progress: Arc<super::UploadProgress>,
     ) -> impl Future<Output = Result<ChatMessage>> + use<> {
         let client = self.client.clone();
         let session = self.session.clone();
@@ -66,8 +67,7 @@ impl TelegramClient {
                 duration,
                 waveform,
             } = voice;
-            let file = client
-                .upload_stream(&mut ogg.as_slice(), ogg.len(), "voice.ogg".into())
+            let file = super::upload::upload_bytes(&client, &ogg, "voice.ogg", &progress)
                 .await
                 .map_err(TelegramError::File)?;
             let input = InputMessage::new()

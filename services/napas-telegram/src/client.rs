@@ -69,6 +69,8 @@ mod voice;
 pub use voice::{MAX_VOICE_BYTES, VoiceNote};
 mod privacy;
 pub use privacy::{NotifyDefault, NotifyScope, PrivacyKey, PrivacyOption, PrivacyRule};
+mod upload;
+pub use upload::UploadProgress;
 
 const EVENT_CAPACITY: usize = 256;
 pub const MAX_PHOTO_BYTES: usize = 16 * 1024 * 1024;
@@ -978,6 +980,7 @@ impl TelegramClient {
         reply_to: Option<&EntityId>,
         schedule: Option<i64>,
         silent: bool,
+        progress: Arc<UploadProgress>,
     ) -> impl Future<Output = Result<ChatMessage>> + use<> {
         let client = self.client.clone();
         let session = self.session.clone();
@@ -1006,16 +1009,10 @@ impl TelegramClient {
                     }
                 }
             };
-            let mut file = match source {
-                MediaSource::Path(path) => client.upload_file(path).await,
-                MediaSource::Bytes(bytes) => {
-                    let mut stream = bytes.as_ref();
-                    client
-                        .upload_stream(&mut stream, bytes.len(), filename.clone())
-                        .await
-                }
-            }
-            .map_err(TelegramError::File)?;
+            progress.add_total(upload::source_size(&source).await.map_err(TelegramError::File)?);
+            let mut file = upload::upload(&client, source, filename.clone(), &progress)
+                .await
+                .map_err(TelegramError::File)?;
             if !filename.is_empty() {
                 match &mut file.raw {
                     tl::enums::InputFile::File(file) => file.name = filename,

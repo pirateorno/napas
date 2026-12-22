@@ -210,6 +210,7 @@ impl App {
                     self.chat.links = Default::default();
                     self.chat.stored_drafts.clear();
                     self.chat.pending_media.clear();
+                    self.chat.upload_progress.clear();
                     self.chat.scheduled.clear();
                 }
                 self.chat.guild = None;
@@ -512,7 +513,18 @@ impl App {
                     self.show_island(cx, row);
                 }
             }
+            #[cfg(feature = "telegram")]
+            Response::UploadProgress(id, percent) => {
+                if self.chat.pending.contains_key(&id) {
+                    self.chat.upload_progress.insert(id, percent);
+                    self.show_upload(cx);
+                }
+            }
             Response::Saved(id, channel, result) => {
+                #[cfg(feature = "telegram")]
+                if self.chat.upload_progress.remove(&id).is_some() {
+                    self.show_upload(cx);
+                }
                 #[cfg(feature = "telegram")]
                 if let Some(pending) = self.chat.scheduled.remove(&id) {
                     match result {

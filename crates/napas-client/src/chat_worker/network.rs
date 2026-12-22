@@ -163,6 +163,7 @@ impl Live {
             | Request::Quiet(..)
             | Request::NextPin(..)
             | Request::SendMedia(..)
+            | Request::CancelUpload(_)
             | Request::FullPhoto(..)
             | Request::Video(..)
             | Request::Voice(..)

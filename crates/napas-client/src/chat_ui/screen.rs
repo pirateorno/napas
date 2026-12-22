@@ -132,6 +132,9 @@ impl App {
         #[cfg(feature = "telegram")]
         self.show_poll_button(cx);
         #[cfg(feature = "telegram")]
+        self.show_upload(cx);
+        let chat = &self.chat;
+        #[cfg(feature = "telegram")]
         {
             let attachment = chat
                 .channel

@@ -182,15 +182,15 @@ script_mod! {
         // glass) softens the ribbon edges and dims the crest.
         backdrop: fn(p, frost, dark) {
             let soft = 0.18 + frost * 0.002;
-            let sky = mix(mix(#eaf1fb, #x0b1730, dark), mix(#c3d8f2, #060c1c, dark), smoothstep(0.0, 1100.0, p.y + p.x * 0.3));
+            let sky = mix(mix(#eaf1fb, #x1a2947, dark), mix(#c3d8f2, #x121d38, dark), smoothstep(0.0, 1100.0, p.y + p.x * 0.3));
             let r1 = 0.5 + 0.5 * sin(p.x * 0.0026 + p.y * 0.0041 + 1.3 * sin(p.x * 0.0019 - 0.6));
             let ribbon = smoothstep(0.5 - soft, 0.72 + soft, r1);
             let r2 = 0.5 + 0.5 * sin(p.x * 0.0044 - p.y * 0.0021 + 2.1 + 1.1 * cos(p.y * 0.0025));
             let ribbon_2 = smoothstep(0.55 - soft, 0.85 + soft, r2);
             let crest = exp(-pow((r1 - 0.66) / (0.06 + frost * 0.002), 2.0)) / (1.0 + frost * 0.04);
-            let blue = mix(sky, mix(#x7fb2f2, #x2459b8, dark), ribbon * 0.75);
-            let teal = mix(blue, mix(#a6e3dc, #x16756f, dark), ribbon_2 * 0.6);
-            return mix(teal, mix(#ffffff, #x9cc0ff, dark), crest * mix(0.45, 0.22, dark));
+            let blue = mix(sky, mix(#x7fb2f2, #x2f5596, dark), ribbon * 0.75);
+            let teal = mix(blue, mix(#a6e3dc, #x1f6076, dark), ribbon_2 * 0.6);
+            return mix(teal, mix(#ffffff, #x9cc0ff, dark), crest * mix(0.45, 0.12, dark));
         }
     }
 

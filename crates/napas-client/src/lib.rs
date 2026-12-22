@@ -1129,6 +1129,13 @@ script_mod! {
         draw_text +: { text_style +: { font_size: 14 } }
     }
 
+    let CalendarDay = SelectorButton{ width: Fill, height: 30, text: "" }
+    let CalendarWeek = View{
+        width: Fill, height: Fit, flow: Right, spacing: 2
+        day_0 := CalendarDay{} day_1 := CalendarDay{} day_2 := CalendarDay{} day_3 := CalendarDay{}
+        day_4 := CalendarDay{} day_5 := CalendarDay{} day_6 := CalendarDay{}
+    }
+    let WeekDay = View{ width: Fill, height: Fit, align: Align{ x: 0.5 } }
     let MessageMenuItem = Button{
         width: Fill, height: 32, margin: 0
         align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 12, right: 8 }, spacing: 12
@@ -2016,14 +2023,6 @@ script_mod! {
                                         visible: false, width: Fill, height: 44, align: Align{ x: 0.5, y: 0.5 }
                                         SmallLabel{ text: "Канал только для чтения" }
                                     }
-                                    schedule_bar := View{
-                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
-                                        padding: Inset{ left: 12, right: 12 }
-                                        SmallLabel{ text: "Местное время" }
-                                        schedule_date := SearchInput{ width: 196, empty_text: "ДД.ММ.ГГГГ ЧЧ:ММ" }
-                                        schedule_cancel := ChatAction{text: "Отмена"}
-                                        schedule_submit := ChatAction{ text: "Запланировать", height: 32 }
-                                    }
                                     location_bar := View{
                                         visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
                                         padding: Inset{ left: 12, right: 12 }
@@ -2072,8 +2071,7 @@ script_mod! {
                                             padding: Inset{ left: 8, right: 8, top: 4, bottom: 4 }
                                             spacing: 8, align: Align{ y: 0.5 }
                                             draw_bg +: { tint: (C_SURFACE_RAISED), transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
-                                            attach_file := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/paperclip.svg") } }
-                                            create_poll := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chart-bar.svg") } }
+                                            attach_open := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
                                             draft := TextInput{
                                                 width: Fill, height: Fit{ min: FitBound.Abs(40), max: FitBound.Abs(160) }, margin: 0
                                                 is_multiline: true, submit_on_enter: true
@@ -2096,6 +2094,7 @@ script_mod! {
                                             record_round := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/video.svg") } }
                                             record_voice := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/mic.svg") } }
                                             send := SendButton{}
+                                            send_more := RoundAction{ visible: false, width: 22, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-down.svg") } }
                                         }
                                     }
                                 }
@@ -2815,22 +2814,26 @@ script_mod! {
                             }
 
                             // Right-click menu of a chat in the list, and the header's "⋯".
-                            // Right click on the paperclip: what else can be attached.
+                            // The composer's "+".
                             attach_options := View{
                                 width: 240, height: 80, visible: false
                                 FrostedSurface{
                                     height: Fit, flow: Down, padding: 8, spacing: 4
+                                    attach_file := MessageMenuItem{ text: "Фото, видео или файл…", draw_icon +: { svg: crate_resource("self:resources/icons/image.svg") } }
+                                    create_poll := MessageMenuItem{ text: "Опрос…", draw_icon +: { svg: crate_resource("self:resources/icons/chart-bar.svg") } }
                                     attach_location := MessageMenuItem{ text: "Геопозиция…", draw_icon +: { svg: crate_resource("self:resources/icons/map-pin.svg") } }
                                     attach_contact := MessageMenuItem{ text: "Контакт…", draw_icon +: { svg: crate_resource("self:resources/icons/contact.svg") } }
                                 }
                             }
-                            // Right click on the send button, above it like Telegram's.
+                            // The arrow at the send button, or a right click on the button itself.
                             send_options := View{
                                 width: 240, height: 80, visible: false
                                 FrostedSurface{
                                     height: Fit, flow: Down, padding: 8, spacing: 4
                                     quiet_send := MessageMenuItem{ text: "Отправить без звука", draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
-                                    schedule_toggle := MessageMenuItem{ text: "Запланировать…", draw_icon +: { svg: crate_resource("self:resources/icons/file-clock.svg") } }
+                                    send_hour := MessageMenuItem{ text: "Через час", draw_icon +: { svg: crate_resource("self:resources/icons/clock.svg") } }
+                                    send_tomorrow := MessageMenuItem{ text: "Завтра в 9:00", draw_icon +: { svg: crate_resource("self:resources/icons/clock.svg") } }
+                                    schedule_toggle := MessageMenuItem{ text: "Выбрать дату…", draw_icon +: { svg: crate_resource("self:resources/icons/calendar.svg") } }
                                 }
                             }
                             dialog_menu := View{
@@ -3170,6 +3173,45 @@ script_mod! {
                                         sleep_note := SmallLabel{ width: Fill }
                                         sleep_none := SegmentButton{ width: 90, height: 34, text: "Не спит" }
                                         sleep_done := SegmentButton{ width: 90, height: 34, text: "Готово" }
+                                    }
+                                }
+                            }
+                            // Calendar of a scheduled message, above the composer.
+                            schedule_menu := View{
+                                width: 430, height: Fit, visible: false
+                                FrostedSurface{
+                                    height: Fit, flow: Down, padding: 12, spacing: 10
+                                    View{
+                                        width: Fill, height: 262, flow: Right, spacing: 12
+                                        View{
+                                            width: Fill, height: Fill, flow: Down, spacing: 4
+                                            View{
+                                                width: Fill, height: 32, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                schedule_month := StrongLabel{ width: Fill }
+                                                schedule_prev := RoundAction{ text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
+                                                schedule_next := RoundAction{ text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-right.svg") } }
+                                            }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 2
+                                                WeekDay{ SmallLabel{ text: "Пн" } } WeekDay{ SmallLabel{ text: "Вт" } } WeekDay{ SmallLabel{ text: "Ср" } } WeekDay{ SmallLabel{ text: "Чт" } }
+                                                WeekDay{ SmallLabel{ text: "Пт" } } WeekDay{ SmallLabel{ text: "Сб" } } WeekDay{ SmallLabel{ text: "Вс" } }
+                                            }
+                                            week_0 := CalendarWeek{} week_1 := CalendarWeek{} week_2 := CalendarWeek{}
+                                            week_3 := CalendarWeek{} week_4 := CalendarWeek{} week_5 := CalendarWeek{}
+                                        }
+                                        View{
+                                            width: 96, height: Fill, flow: Down, spacing: 6
+                                            schedule_time := PillInput{ width: Fill, height: 34, empty_text: "ЧЧ:ММ" }
+                                            schedule_times := PortalList{
+                                                width: Fill, height: Fill, clip_x: true, clip_y: true
+                                                TimeRow := View{ width: Fill, height: 34, pick := SelectorButton{ width: Fill, height: 32 } }
+                                            }
+                                        }
+                                    }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                        schedule_note := SmallLabel{ width: Fill }
+                                        schedule_submit := SegmentButton{ width: 130, height: 34, text: "Запланировать" }
                                     }
                                 }
                             }
@@ -3827,15 +3869,14 @@ mod tests {
 
         let schedule = app.ui.widget(&cx, ids!(schedule_toggle));
         click(&mut app, &mut cx, schedule, None);
-        assert!(app.ui.view(&cx, ids!(schedule_bar)).visible());
-        assert!(!app.ui.button(&cx, ids!(send)).visible());
+        assert!(app.ui.view(&cx, ids!(schedule_menu)).visible());
         let submit = app.ui.widget(&cx, ids!(schedule_submit));
         app.ui
             .text_input(&cx, ids!(draft))
             .set_text(&mut cx, "Позже");
-        let date = app.ui.text_input(&cx, ids!(schedule_date));
+        let date = app.ui.text_input(&cx, ids!(schedule_time));
         let future = date.text();
-        date.set_text(&mut cx, "01.01.2000 00:00");
+        date.set_text(&mut cx, "25:00");
         click(&mut app, &mut cx, submit.clone(), None);
         assert!(requests.try_recv().is_err());
         date.set_text(&mut cx, &future);
@@ -3864,7 +3905,21 @@ mod tests {
         );
         assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "Новый текст");
         app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "");
-        assert!(!app.ui.view(&cx, ids!(schedule_bar)).visible());
+        assert!(!app.ui.view(&cx, ids!(schedule_menu)).visible());
+        // The quick times need no calendar, and an empty message schedules nothing.
+        let hour = app.ui.widget(&cx, ids!(send_hour));
+        click(&mut app, &mut cx, hour.clone(), None);
+        assert!(requests.try_recv().is_err());
+        app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "Через час");
+        let now = napas_discord::local::unix_millis() / 1000;
+        click(&mut app, &mut cx, hour, None);
+        let Ok(Request::Schedule(row, None, at)) = requests.try_recv() else {
+            panic!("in an hour")
+        };
+        assert!((now + 3540..=now + 3660).contains(&at));
+        assert!(!app.ui.view(&cx, ids!(schedule_menu)).visible());
+        deliver(&mut app, &mut cx, Response::Saved(row.message.id, channel_id.clone(), Ok(None)));
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "");
         // The header search reads this chat's messages; the list search looks for chats.
         let focus = app.ui.widget(&cx, ids!(focus_search));
         click(&mut app, &mut cx, focus, None);

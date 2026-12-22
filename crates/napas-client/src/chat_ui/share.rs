@@ -1,4 +1,4 @@
-//! Sending a typed location or contact from the paperclip's right-click menu.
+//! Sending a typed location or contact from the composer's "+" menu.
 
 use super::*;
 use napas_telegram::SharedMedia;

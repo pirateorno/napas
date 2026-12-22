@@ -637,6 +637,8 @@ pub struct ChatUi {
     upload_progress: HashMap<EntityId, u8>,
     #[cfg(feature = "telegram")]
     schedule_open: bool,
+    #[cfg(feature = "telegram")]
+    calendar: schedule::Calendar,
     /// The open location or contact form above the composer.
     #[cfg(feature = "telegram")]
     share: Option<share::Form>,

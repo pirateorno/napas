@@ -227,7 +227,8 @@ impl App {
             }
         }
         #[cfg(feature = "telegram")]
-        if self.schedule_actions(cx, actions)
+        if self.composer_menu_actions(cx, actions)
+            || self.schedule_actions(cx, actions)
             || self.share_actions(cx, actions)
             || self.voice_actions(cx, actions)
             || self.camera_actions(cx, actions)

@@ -127,9 +127,10 @@ impl App {
             let label = self.ui.widget(cx, ids!(down_count));
             set_content(cx, label, &unread.to_string());
         }
-        self.ui.button(cx, ids!(attach_file)).set_visible(
+        self.ui.button(cx, ids!(attach_file)).set_visible(cx, cfg!(not(target_os = "android")));
+        self.ui.button(cx, ids!(attach_open)).set_visible(
             cx,
-            cfg!(all(feature = "telegram", not(target_os = "android")))
+            cfg!(feature = "telegram")
                 && telegram
                 && chat.channel.is_some()
                 && !matches!(chat.compose, Some(Compose::Edit(_))),
@@ -462,11 +463,12 @@ impl App {
                 self.ui.view(cx, ids!(send_options)).set_visible(cx, false);
             }
             self.ui
-                .view(cx, ids!(schedule_bar))
+                .view(cx, ids!(schedule_menu))
                 .set_visible(cx, scheduling);
+            self.ui.button(cx, ids!(send)).set_visible(cx, !chat.voice.recording());
             self.ui
-                .button(cx, ids!(send))
-                .set_visible(cx, !scheduling && !chat.voice.recording());
+                .button(cx, ids!(send_more))
+                .set_visible(cx, available && !chat.voice.recording());
             self.ui
                 .button(cx, ids!(schedule_submit))
                 .set_enabled(cx, !pending);

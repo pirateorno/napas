@@ -808,7 +808,9 @@ impl App {
         {
             self.close_dialog_menu(cx);
             self.close_modal(cx);
-            self.ui.view(cx, ids!(send_options)).set_visible(cx, false);
+            for menu in [ids!(send_options), ids!(attach_options), ids!(schedule_menu)] {
+                self.ui.view(cx, menu).set_visible(cx, false);
+            }
             self.close_lightbox(cx);
             self.cancel_recording(cx);
             self.chat.voice.shutdown(cx);

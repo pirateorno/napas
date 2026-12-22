@@ -16,7 +16,7 @@ impl ChatUi {
 }
 
 impl App {
-    /// The open popup of the send button or the paperclip.
+    /// The open popup of the send button or the "+".
     fn composer_menu(&self, cx: &Cx) -> Option<ViewRef> {
         [ids!(send_options), ids!(attach_options)]
             .into_iter()
@@ -24,31 +24,46 @@ impl App {
             .find(|menu| menu.visible())
     }
 
+    #[cfg(feature = "telegram")]
+    fn open_composer_menu(&mut self, cx: &mut Cx, send: bool) {
+        // Aligned to the composer's edge, 8 px above the button.
+        let (anchor, menu) = if send { (ids!(send), ids!(send_options)) } else { (ids!(attach_open), ids!(attach_options)) };
+        let rows = if send { 4 } else { 3 + usize::from(self.can_create_poll()) };
+        let rect = self.ui.widget(cx, anchor).area().clipped_rect(cx);
+        let x = if send { rect.pos.x + rect.size.x - 240.0 } else { rect.pos.x };
+        let menu = self.ui.view(cx, menu);
+        if let Some(mut view) = menu.borrow_mut() {
+            view.walk.abs_pos = Some(dvec2(x, rect.pos.y - (12 + 36 * rows) as f64 - 8.0));
+        }
+        menu.set_visible(cx, true);
+        self.ui.redraw(cx);
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(super) fn composer_menu_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        for (id, send) in [(ids!(send_more), true), (ids!(attach_open), false)] {
+            if self.ui.button(cx, id).clicked(actions) {
+                self.open_composer_menu(cx, send);
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn message_menu_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        #[cfg(feature = "telegram")]
+        if self.calendar_event(cx, event) {
+            return true;
+        }
         match event {
             Event::MouseDown(mouse) => {
                 #[cfg(feature = "telegram")]
-                for (anchor, menu, enabled, right) in [
-                    (ids!(send), ids!(send_options), !self.chat.schedule_open, true),
-                    (ids!(attach_file), ids!(attach_options), true, false),
+                for (anchors, menu, send) in [
+                    ([ids!(send), ids!(send_more)], ids!(send_options), true),
+                    ([ids!(attach_open), ids!(attach_open)], ids!(attach_options), false),
                 ] {
                     let menu = self.ui.view(cx, menu);
-                    let anchor = self.ui.widget(cx, anchor).area();
-                    if mouse.button.is_secondary()
-                        && self.can_compose_telegram()
-                        && enabled
-                        && area_contains(cx, anchor, mouse.abs)
-                    {
-                        // Aligned to the button's outer edge, 8 px above it.
-                        let rect = anchor.clipped_rect(cx);
-                        let x = if right { rect.pos.x + rect.size.x - 240.0 } else { rect.pos.x };
-                        if let Some(mut view) = menu.borrow_mut() {
-                            view.walk.abs_pos = Some(dvec2(x, rect.pos.y - 80.0 - 8.0));
-                        }
-                        menu.set_visible(cx, true);
-                        self.ui.redraw(cx);
-                        return true;
-                    }
+                    let over = anchors.into_iter().any(|id| area_contains(cx, self.ui.widget(cx, id).area(), mouse.abs));
                     if menu.visible() {
                         if area_contains(cx, menu.area(), mouse.abs) {
                             self.ui.widget(cx, ids!(message_overlay)).handle_event(
@@ -60,6 +75,13 @@ impl App {
                         }
                         menu.set_visible(cx, false);
                         self.ui.redraw(cx);
+                        // The second press on the button only closes its menu.
+                        if over {
+                            return true;
+                        }
+                    } else if over && mouse.button.is_secondary() && self.can_compose_telegram() {
+                        self.open_composer_menu(cx, send);
+                        return true;
                     }
                 }
                 if self

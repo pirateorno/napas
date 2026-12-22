@@ -224,6 +224,7 @@ impl App {
         }
         #[cfg(not(target_os = "android"))]
         if self.ui.button(cx, ids!(attach_file)).clicked(actions) {
+            self.ui.view(cx, ids!(attach_options)).set_visible(cx, false);
             #[cfg(windows)]
             telegram_media::windows_paste::set_draft_focused(false);
             self.desktop_job(cx, || {

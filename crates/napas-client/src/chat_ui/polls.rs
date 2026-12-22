@@ -1,4 +1,4 @@
-//! «Новый опрос»: the box behind the composer's poll button.
+//! «Новый опрос»: the box behind the composer's "+" menu.
 
 use napas_telegram::PollDraft;
 
@@ -20,7 +20,7 @@ pub(crate) struct PollForm {
 
 impl App {
     /// Polls go to groups, channels and Saved Messages, like Telegram Desktop.
-    fn can_create_poll(&self) -> bool {
+    pub(super) fn can_create_poll(&self) -> bool {
         // shortcut: private chats with bots are left out too, until the client knows which peers are bots.
         self.can_compose_telegram()
             && self.chat.channel.as_ref().is_some_and(|id| {
@@ -48,6 +48,7 @@ impl App {
 
     pub(super) fn poll_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         if self.ui.button(cx, ids!(create_poll)).clicked(actions) && self.can_create_poll() {
+            self.ui.view(cx, ids!(attach_options)).set_visible(cx, false);
             let Some(channel) = self.chat.channel.clone() else { return true };
             self.ui.text_input(cx, ids!(poll_question)).set_text(cx, "");
             for row in 0..ROWS.len() {

@@ -91,6 +91,10 @@ impl App {
         #[cfg(feature = "telegram")]
         let mut load_more_stickers = false;
         while let Some(next) = self.ui.draw(cx, &mut scope).step() {
+            #[cfg(feature = "telegram")]
+            if self.draw_schedule(cx, &next) {
+                continue;
+            }
             if self.draw_personas(cx, &next) {
                 continue;
             }

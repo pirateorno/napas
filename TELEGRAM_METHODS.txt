@@ -639,7 +639,7 @@ tl::functions::messages (269)
     [ ] GetShareThemeBackdrops
     [ ] GetSplitRanges
     [ ] GetSponsoredMessages
-    [ ] GetStickers
+    [x] GetStickers
     [x] GetStickerSet
     [ ] GetSuggestedDialogFilters
     [ ] GetTopReactions

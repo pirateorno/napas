@@ -22,6 +22,7 @@ napas/
 ├── Cargo.toml                  # Workspace (edition 2024, rust-version 1.98, resolver 3)
 ├── Cargo.lock
 ├── README.md                   # Документация по архитектуре, TLS и запуску
+├── CHANGELOG.md               # Что нового по версиям; показывается на «Главной»
 ├── PLAN.txt                    # Мастер-план по этапам (от базового ядра до плагинов и мобайла)
 ├── DISCORD_CHECKLIST.md        # Детальный чеклист по Discord-клиенту
 ├── TELEGRAM_METHODS.txt        # Сводка методов grammers 0.12 / Telegram API layer 233
@@ -34,6 +35,7 @@ napas/
 │   ├── napas-spotify/          # Spotify Web API (PKCE-вход, трек, обложка, управление) + тексты LRCLIB на wreq
 │   └── napas-telegram/         # Адаптер Telegram на grammers 0.12
 ├── scripts/
+│   ├── release.ps1            # Релиз: номер версии, дата в CHANGELOG.md, коммит и тег
 │   └── check-tls-deps.ps1      # Проверка Cargo.lock: только BoringSSL (btls-sys), без openssl-sys
 └── sources/                    # Справочные исходники других клиентов (НЕ часть сборки Napas!)
     ├── icons/                  # Lucide и Simple Icons, локальные SVG для интерфейса

@@ -1344,6 +1344,10 @@ impl App {
 
     /// Starts workers once the vault is open.
     pub(super) fn start_session(&mut self, cx: &mut Cx) {
+        self.ui
+            .label(cx, ids!(app_version))
+            .set_text(cx, concat!("Napas ", env!("CARGO_PKG_VERSION"), " — что нового"));
+        self.ui.label(cx, ids!(app_changes)).set_text(cx, &crate::changelog::current());
         let profile = self.persona_directory();
         if self.personas_broken {
             // Fail closed: the Persona's proxy is unknown, so nothing may go online directly.

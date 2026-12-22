@@ -18,6 +18,7 @@ mod telegram_ui;
 #[cfg(feature = "telegram")]
 mod voice;
 mod vault_ui;
+mod changelog;
 #[cfg(windows)]
 mod guard;
 #[cfg(windows)]
@@ -2482,6 +2483,12 @@ script_mod! {
                                     vault_change := SegmentButton{ width: 130, text: "Сменить", height: 34 }
                                     vault_change_status := SmallLabel{ width: Fill }
                                 }
+                            }
+                            SmallLabel{ text: "О ПРОГРАММЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            ModuleCard{
+                                flow: Down, align: Align{ y: 0.0 }, spacing: 8
+                                app_version := StrongLabel{}
+                                app_changes := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
                             }
                             home_status := SmallLabel{ width: Fill }
                             }

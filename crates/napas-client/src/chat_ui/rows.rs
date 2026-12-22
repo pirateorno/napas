@@ -91,6 +91,9 @@ impl App {
         #[cfg(feature = "telegram")]
         let mut load_more_stickers = false;
         while let Some(next) = self.ui.draw(cx, &mut scope).step() {
+            if self.draw_personas(cx, &next) {
+                continue;
+            }
             #[cfg(feature = "telegram")]
             if let Some(mut list) = folders.borrow_mut_if_eq(&next) {
                 let entries = self.chat.rail_folders();

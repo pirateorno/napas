@@ -18,6 +18,45 @@ pub const MAIN: &str = "main";
 const MAX_NAME: usize = 40;
 /// Marker colors, one per group in creation order (DESIGN.md accents).
 pub const GROUP_COLORS: [u32; 6] = [0x5b8cff, 0x3ecf8e, 0xf5a524, 0xf06292, 0xa78bfa, 0x22d3ee];
+/// Zones offered for the legend, west to east: the city and its IANA name.
+pub const CITIES: [(&str, &str); 36] = [
+    ("Паго-Паго", "Pacific/Pago_Pago"),
+    ("Гонолулу", "Pacific/Honolulu"),
+    ("Анкоридж", "America/Anchorage"),
+    ("Лос-Анджелес", "America/Los_Angeles"),
+    ("Денвер", "America/Denver"),
+    ("Чикаго", "America/Chicago"),
+    ("Нью-Йорк", "America/New_York"),
+    ("Галифакс", "America/Halifax"),
+    ("Сент-Джонс", "America/St_Johns"),
+    ("Сан-Паулу", "America/Sao_Paulo"),
+    ("Азоры", "Atlantic/Azores"),
+    ("Лондон", "Europe/London"),
+    ("Берлин", "Europe/Berlin"),
+    ("Варшава", "Europe/Warsaw"),
+    ("Киев", "Europe/Kyiv"),
+    ("Хельсинки", "Europe/Helsinki"),
+    ("Стамбул", "Europe/Istanbul"),
+    ("Москва", "Europe/Moscow"),
+    ("Тегеран", "Asia/Tehran"),
+    ("Дубай", "Asia/Dubai"),
+    ("Тбилиси", "Asia/Tbilisi"),
+    ("Ташкент", "Asia/Tashkent"),
+    ("Дели", "Asia/Kolkata"),
+    ("Катманду", "Asia/Kathmandu"),
+    ("Бишкек", "Asia/Bishkek"),
+    ("Бангкок", "Asia/Bangkok"),
+    ("Пекин", "Asia/Shanghai"),
+    ("Сингапур", "Asia/Singapore"),
+    ("Токио", "Asia/Tokyo"),
+    ("Сеул", "Asia/Seoul"),
+    ("Дарвин", "Australia/Darwin"),
+    ("Сидней", "Australia/Sydney"),
+    ("Нумеа", "Pacific/Noumea"),
+    ("Окленд", "Pacific/Auckland"),
+    ("Нукуалофа", "Pacific/Tongatapu"),
+    ("Киритимати", "Pacific/Kiritimati"),
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Persona {
@@ -38,7 +77,10 @@ pub struct Passport {
     /// Ghost mode: chats are read without read receipts or typing status.
     #[serde(default)]
     pub ghost: bool,
-    /// The legend's time zone as an offset from UTC in minutes; None means this PC's zone.
+    /// The legend's IANA time zone, so daylight saving follows by itself; None means this PC's.
+    #[serde(default)]
+    pub zone: Option<String>,
+    /// A fixed offset in minutes from lists made before `zone`; used only without it.
     #[serde(default)]
     pub utc_offset_minutes: Option<i32>,
     /// When the legend sleeps, minutes after midnight in the legend's zone: `[from, to)`,
@@ -115,6 +157,40 @@ impl Registry {
         self.groups.iter().flat_map(|group| group.personas.iter().map(move |persona| (group, persona)))
     }
 
+    /// Adds an empty group. Returns its ID.
+    pub fn add_group(&mut self, name: &str) -> Result<String, &'static str> {
+        let name = self.free_group_name(name, None)?;
+        let color = GROUP_COLORS[self.groups.len() % GROUP_COLORS.len()];
+        let id = random_id()?;
+        self.groups.push(Group { id: id.clone(), name, color, personas: Vec::new() });
+        Ok(id)
+    }
+
+    pub fn rename_group(&mut self, id: &str, name: &str) -> Result<(), &'static str> {
+        let name = self.free_group_name(name, Some(id))?;
+        self.groups.iter_mut().find(|group| group.id == id).ok_or("Группа не найдена")?.name = name;
+        Ok(())
+    }
+
+    /// Only an empty group goes: a Persona is deleted by itself, with its folder.
+    pub fn remove_group(&mut self, id: &str) -> Result<(), &'static str> {
+        let index = self.groups.iter().position(|group| group.id == id).ok_or("Группа не найдена")?;
+        if !self.groups[index].personas.is_empty() {
+            return Err("В группе есть персоны");
+        }
+        self.groups.remove(index);
+        Ok(())
+    }
+
+    /// `add` finds a group by its name, so names stay unique.
+    fn free_group_name(&self, name: &str, own: Option<&str>) -> Result<String, &'static str> {
+        let name = clean(name)?;
+        if self.groups.iter().any(|group| group.name == name && Some(group.id.as_str()) != own) {
+            return Err("Такая группа уже есть");
+        }
+        Ok(name)
+    }
+
     /// Adds a Persona to the group with this name, creating the group if needed. Returns its ID.
     pub fn add(&mut self, group: &str, persona: &str) -> Result<String, &'static str> {
         let (group, persona) = (clean(group)?, clean(persona)?);
@@ -148,30 +224,37 @@ impl Registry {
         Ok(())
     }
 
-    /// Sets the legend's zone (`UTC+3`, `-5:30`, empty = this PC) and sleep (`23:00-07:00`, empty = none).
-    pub fn set_schedule(&mut self, id: &str, zone: &str, sleep: &str) -> Result<(), &'static str> {
-        let zone = parse_zone(zone)?;
-        let sleep = parse_sleep(sleep)?;
-        let passport = &mut self
-            .groups
-            .iter_mut()
-            .flat_map(|group| group.personas.iter_mut())
-            .find(|persona| persona.id == id)
-            .ok_or("Персона не найдена")?
-            .passport;
-        passport.utc_offset_minutes = zone;
-        passport.sleep = sleep;
+    /// Sets the legend's IANA zone; None means this PC's.
+    pub fn set_zone(&mut self, id: &str, zone: Option<&str>) -> Result<(), &'static str> {
+        if zone.is_some_and(|zone| zone_offset(zone, 0).is_none()) {
+            return Err("Неизвестный часовой пояс");
+        }
+        let passport = self.passport_mut(id)?;
+        passport.zone = zone.map(str::to_owned);
+        passport.utc_offset_minutes = None;
         Ok(())
     }
 
-    pub fn set_ghost(&mut self, id: &str, ghost: bool) -> Result<(), &'static str> {
+    /// Sets when the legend sleeps, as `Passport::sleep`; None means never.
+    pub fn set_sleep(&mut self, id: &str, sleep: Option<[u16; 2]>) -> Result<(), &'static str> {
+        if sleep.is_some_and(|[from, to]| from == to || from.max(to) >= 24 * 60) {
+            return Err("Время сна и пробуждения должно отличаться");
+        }
+        self.passport_mut(id)?.sleep = sleep;
+        Ok(())
+    }
+
+    fn passport_mut(&mut self, id: &str) -> Result<&mut Passport, &'static str> {
         self.groups
             .iter_mut()
             .flat_map(|group| group.personas.iter_mut())
             .find(|persona| persona.id == id)
-            .ok_or("Персона не найдена")?
-            .passport
-            .ghost = ghost;
+            .map(|persona| &mut persona.passport)
+            .ok_or("Персона не найдена")
+    }
+
+    pub fn set_ghost(&mut self, id: &str, ghost: bool) -> Result<(), &'static str> {
+        self.passport_mut(id)?.ghost = ghost;
         Ok(())
     }
 
@@ -187,7 +270,7 @@ impl Registry {
         Ok(())
     }
 
-    /// Forgets a Persona (not the active or original one); empty groups go too. The caller
+    /// Forgets a Persona (not the active or original one); its group stays. The caller
     /// deletes its folder.
     pub fn remove(&mut self, id: &str) -> Result<(), &'static str> {
         if id == self.active || id == MAIN {
@@ -196,7 +279,6 @@ impl Registry {
         for group in &mut self.groups {
             group.personas.retain(|persona| persona.id != id);
         }
-        self.groups.retain(|group| !group.personas.is_empty());
         Ok(())
     }
 }
@@ -227,7 +309,8 @@ impl Passport {
     /// in seconds, used when the legend has no zone), the unix time it wakes up.
     pub fn asleep_until(&self, now: i64, local_offset: i32) -> Option<i64> {
         let [from, to] = self.sleep?;
-        let offset = self.utc_offset_minutes.map_or(i64::from(local_offset), |minutes| i64::from(minutes) * 60);
+        // shortcut: one offset for the whole night, so a clock change during it shifts the wake-up by an hour.
+        let offset = i64::from(self.offset_seconds(now, local_offset));
         let minute = (now + offset).rem_euclid(86_400) / 60;
         let (from, to) = (i64::from(from), i64::from(to));
         let asleep = if from < to { (from..to).contains(&minute) } else { minute >= from || minute < to };
@@ -239,13 +322,24 @@ impl Passport {
         Some(now - (now + offset).rem_euclid(60) + until_wake * 60)
     }
 
-    /// The legend's time zone as text: `UTC+3`, `UTC-5:30`, or empty for this PC's zone.
-    pub fn zone_text(&self) -> String {
-        self.utc_offset_minutes.map_or_else(String::new, |minutes| {
-            let sign = if minutes < 0 { '-' } else { '+' };
-            let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
-            if rest == 0 { format!("UTC{sign}{hours}") } else { format!("UTC{sign}{hours}:{rest:02}") }
-        })
+    /// The legend's UTC offset at `now`; `local_offset` is this PC's.
+    pub fn offset_seconds(&self, now: i64, local_offset: i32) -> i32 {
+        self.zone
+            .as_deref()
+            .and_then(|zone| zone_offset(zone, now))
+            .or(self.utc_offset_minutes.map(|minutes| minutes * 60))
+            .unwrap_or(local_offset)
+    }
+
+    /// The legend's zone for the settings: `Киев · UTC+2`, `UTC+3`, or empty for this PC's zone.
+    pub fn zone_text(&self, now: i64) -> String {
+        match &self.zone {
+            Some(zone) => {
+                let city = CITIES.iter().find(|(_, name)| name == zone).map_or(zone.as_str(), |(city, _)| city);
+                format!("{city} · {}", offset_text(self.offset_seconds(now, 0)))
+            }
+            None => self.utc_offset_minutes.map_or_else(String::new, |minutes| offset_text(minutes * 60)),
+        }
     }
 
     /// The sleep window as text: `23:00-07:00`, or empty.
@@ -262,51 +356,18 @@ impl Passport {
     }
 }
 
-fn parse_zone(text: &str) -> Result<Option<i32>, &'static str> {
-    const BAD: &str = "Часовой пояс: например UTC+3, UTC-5:30 или пусто";
-    let text = text.trim();
-    let text = text.strip_prefix("UTC").or_else(|| text.strip_prefix("utc")).unwrap_or(text).trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    let (sign, rest) = match text.as_bytes()[0] {
-        b'+' => (1, &text[1..]),
-        b'-' => (-1, &text[1..]),
-        _ => (1, text),
-    };
-    let (hours, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
-    let hours: i32 = hours.parse().map_err(|_| BAD)?;
-    let minutes: i32 = minutes.parse().map_err(|_| BAD)?;
-    if hours > 14 || !(0..60).contains(&minutes) {
-        return Err(BAD);
-    }
-    let total = sign * (hours * 60 + minutes);
-    if !(-12 * 60..=14 * 60).contains(&total) {
-        return Err(BAD);
-    }
-    Ok(Some(total))
+/// UTC offset in seconds of an IANA zone at `now` (unix seconds).
+pub fn zone_offset(zone: &str, now: i64) -> Option<i32> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    Some(zone.to_offset(jiff::Timestamp::from_second(now).ok()?).seconds())
 }
 
-fn parse_sleep(text: &str) -> Result<Option<[u16; 2]>, &'static str> {
-    const BAD: &str = "Сон: например 23:00-07:00 или пусто";
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    let minute = |part: &str| -> Result<u16, &'static str> {
-        let (hours, minutes) = part.trim().split_once(':').ok_or(BAD)?;
-        let (hours, minutes): (u16, u16) = (hours.parse().map_err(|_| BAD)?, minutes.parse().map_err(|_| BAD)?);
-        if hours > 23 || minutes > 59 {
-            return Err(BAD);
-        }
-        Ok(hours * 60 + minutes)
-    };
-    let (from, to) = text.split_once(['-', '–']).ok_or(BAD)?;
-    let (from, to) = (minute(from)?, minute(to)?);
-    if from == to {
-        return Err(BAD);
-    }
-    Ok(Some([from, to]))
+/// `UTC+3`, `UTC-5:30`.
+pub fn offset_text(seconds: i32) -> String {
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.abs() / 60;
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    if rest == 0 { format!("UTC{sign}{hours}") } else { format!("UTC{sign}{hours}:{rest:02}") }
 }
 
 /// Accepts only what grammers can dial: SOCKS5 with a host and port, optional login.
@@ -332,12 +393,14 @@ mod tests {
     #[test]
     fn sleep_window_in_the_legends_zone() {
         let mut registry = Registry::default();
-        for (zone, sleep) in [("UTC+15", ""), ("+3:75", ""), ("abc", ""), ("", "23:00"), ("", "25:00-07:00"), ("", "07:00-07:00")] {
-            assert!(registry.set_schedule("main", zone, sleep).is_err(), "{zone} {sleep}");
+        for sleep in [[420, 420], [0, 1440]] {
+            assert!(registry.set_sleep("main", Some(sleep)).is_err(), "{sleep:?}");
         }
-        registry.set_schedule("main", "UTC+3", "23:00-07:00").unwrap();
+        assert!(registry.set_zone("main", Some("Mars/Base")).is_err());
+        registry.set_zone("main", Some("Europe/Moscow")).unwrap();
+        registry.set_sleep("main", Some([23 * 60, 7 * 60])).unwrap();
         let passport = registry.persona("main").unwrap().1.passport.clone();
-        assert_eq!((passport.zone_text(), passport.sleep_text()), ("UTC+3".into(), "23:00-07:00".into()));
+        assert_eq!((passport.zone_text(0), passport.sleep_text()), ("Москва · UTC+3".into(), "23:00-07:00".into()));
         // 2030-01-01 00:00 UTC is 03:00 for the legend: asleep until 07:00 legend = 04:00 UTC.
         let midnight_utc = 1_893_456_000;
         assert_eq!(passport.asleep_until(midnight_utc, 0), Some(midnight_utc + 4 * 3600));
@@ -345,11 +408,42 @@ mod tests {
         assert_eq!(passport.asleep_until(midnight_utc + 12 * 3600, 0), None);
         assert_eq!(passport.asleep_until(midnight_utc + 20 * 3600 + 1800, 0), Some(midnight_utc + 28 * 3600));
         // A daytime window that does not wrap, in this PC's zone (+1 h).
-        registry.set_schedule("main", "", "13:00-14:00").unwrap();
+        registry.set_zone("main", None).unwrap();
+        registry.set_sleep("main", Some([13 * 60, 14 * 60])).unwrap();
         let passport = registry.persona("main").unwrap().1.passport.clone();
         assert_eq!(passport.asleep_until(midnight_utc + 12 * 3600 + 30, 3600), Some(midnight_utc + 13 * 3600));
         assert_eq!(passport.asleep_until(midnight_utc + 13 * 3600, 3600), None);
-        assert_eq!(parse_zone("-5:30"), Ok(Some(-330)));
+        assert_eq!(offset_text(-330 * 60), "UTC-5:30");
+    }
+
+    #[test]
+    fn every_city_resolves_and_kyiv_follows_daylight_saving() {
+        for (city, zone) in CITIES {
+            assert!(zone_offset(zone, 0).is_some(), "{city}");
+        }
+        // 2030-01-01 and 2030-07-01.
+        assert_eq!(zone_offset("Europe/Kyiv", 1_893_456_000), Some(2 * 3600));
+        assert_eq!(zone_offset("Europe/Kyiv", 1_909_094_400), Some(3 * 3600));
+        // A list saved with a fixed offset keeps it.
+        let old: Passport = serde_json::from_str(r#"{"utc_offset_minutes":180}"#).unwrap();
+        assert_eq!((old.offset_seconds(0, 0), old.zone_text(0)), (3 * 3600, "UTC+3".into()));
+    }
+
+    #[test]
+    fn groups_live_without_personas() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Registry::default();
+        let games = registry.add_group("Игры").unwrap();
+        assert!(registry.add_group("Игры").is_err());
+        assert!(registry.rename_group(&games, "Основа").is_err());
+        registry.rename_group(&games, "Игры").unwrap();
+        registry.save(directory.path()).unwrap();
+        assert_eq!(Registry::load(directory.path()).unwrap(), registry);
+        let anya = registry.add("Игры", "Аня").unwrap();
+        assert!(registry.remove_group(&games).is_err());
+        registry.remove(&anya).unwrap();
+        registry.remove_group(&games).unwrap();
+        assert_eq!(registry.groups.len(), 1);
     }
 
     #[test]

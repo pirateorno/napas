@@ -75,7 +75,7 @@ impl App {
         }
         self.chat.sleep_confirmed = Some(channel.clone());
         self.chat.sleep_wake = Some(wake);
-        let offset = passport.utc_offset_minutes.map_or(i64::from(local), |minutes| i64::from(minutes) * 60);
+        let offset = i64::from(passport.offset_seconds(now, local));
         let legend = (now + offset).rem_euclid(86_400) / 60;
         self.status(
             cx,

@@ -2432,56 +2432,123 @@ script_mod! {
                                         }
                                         Line{}
                                         View{
-                                            width: Fill, height: Fit, flow: Down, spacing: 4
-                                            StrongLabel{ text: "Папка профиля" }
-                                            profile_path := SmallLabel{ width: Fill }
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4
+                                                StrongLabel{ text: "Папка профиля" }
+                                                profile_path := SmallLabel{ width: Fill }
+                                            }
+                                            open_folder := SegmentButton{ width: 160, height: 34, text: "Открыть папку", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
                                         }
                                     }
                                 }
                                 page_persona := View{
-                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
-                                    ModuleCard{
-                                        flow: Down, align: Align{ y: 0.0 }, spacing: 8
-                                        SmallLabel{ width: Fill, text: "У каждой персоны свои аккаунты, сообщения, медиа и сессия Telegram в отдельной папке. Работает только выбранная в шапке; остальные не занимают память и сеть." }
-                                        View{
-                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                            persona_group := PillInput{ width: 180, height: 36, empty_text: "Группа" }
-                                            persona_name := PillInput{ width: 180, height: 36, empty_text: "Персона" }
-                                            persona_add := SegmentButton{ width: 110, text: "Создать", height: 34 }
-                                            persona_rename := SegmentButton{ width: 190, text: "Переименовать текущую", height: 34 }
-                                        }
-                                        Line{}
-                                        StrongLabel{ text: "Паспорт текущей персоны" }
-                                        persona_proxy_state := SmallLabel{ width: Fill }
-                                        View{
-                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                            persona_proxy := PillInput{ width: Fill, height: 36, empty_text: "socks5://логин:пароль@хост:порт — пусто, чтобы убрать", is_password: true }
-                                            persona_proxy_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
-                                        }
-                                        SmallLabel{ width: Fill, text: "Весь Telegram этой персоны (и медиа) идёт только через прокси: если он не отвечает, персона остаётся офлайн, без прямого подключения." }
-                                        StrongLabel{ text: "Режим сна" }
-                                        SmallLabel{ width: Fill, text: "Если по легенде персона спит, отправка сначала предупредит и предложит отложить сообщение до её пробуждения." }
-                                        View{
-                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                            persona_zone := PillInput{ width: 170, height: 36, empty_text: "UTC+3 (пусто — как на ПК)" }
-                                            persona_sleep := PillInput{ width: 170, height: 36, empty_text: "Сон: 23:00-07:00" }
-                                            persona_schedule_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
-                                        }
-                                        View{
-                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                            View{
-                                                width: Fill, height: Fit, flow: Down, spacing: 4
-                                                StrongLabel{ text: "Режим призрака" }
-                                                SmallLabel{ width: Fill, text: "Чаты открываются без отметки «прочитано» и без статуса «печатает». Отметить вручную — «⋯ → Отметить прочитанным»." }
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 8
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                        SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "У каждой персоны свои аккаунты, сообщения и медиа. Работает только активная." }
+                                        group_add := SegmentButton{ width: 120, height: 34, text: "Группа", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                    }
+                                    persona_status := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+                                    persona_box := View{
+                                        width: Fill, height: 480
+                                        persona_list := PortalList{
+                                            width: Fill, height: Fill, clip_x: true, clip_y: true
+                                            GroupRow := View{
+                                                width: Fill, height: Fit, padding: Inset{ top: 8, bottom: 2 }
+                                                RoundedView{
+                                                    width: Fill, height: 46, flow: Right, spacing: 8, align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 8 }
+                                                    show_bg: true, draw_bg +: { color: (C_CONTROL), border_radius: #(skin::pick4(10.0, 10.0, 10.0, 1.0)) }
+                                                    group_dot := View{
+                                                        width: 10, height: 10, show_bg: true
+                                                        draw_bg +: {
+                                                            color: #5b8cff
+                                                            pixel: fn() {
+                                                                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                                                sdf.circle(5.0, 5.0, 5.0);
+                                                                sdf.fill(self.color);
+                                                                return sdf.result;
+                                                            }
+                                                        }
+                                                    }
+                                                    group_name := StrongLabel{ draw_text +: { text_style +: { font_size: 12 } } }
+                                                    group_count := SmallLabel{ width: Fill }
+                                                    group_edit := IconAction{ text: "Изменить группу", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                                    person_add := SegmentButton{ width: 118, height: 32, text: "Персона", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                                }
                                             }
-                                            persona_ghost := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                            PersonRow := View{
+                                                width: Fill, height: 56, flow: Right, spacing: 12, align: Align{ y: 0.5 }, padding: Inset{ left: 12, right: 8 }
+                                                person_avatar := Avatar{ width: 36, height: 36 }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2
+                                                    person_name := StrongLabel{ width: Fill }
+                                                    person_info := SmallLabel{ width: Fill }
+                                                }
+                                                person_active := SmallLabel{ text: "Активна", draw_text +: { color: (C_ACCENT_TEXT) } }
+                                                person_switch := SegmentButton{ width: 120, height: 32, text: "Переключить" }
+                                                person_edit := IconAction{ text: "Настройки персоны", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                            }
+                                            GroupNew := View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }, padding: Inset{ left: 12, right: 12, top: 6, bottom: 6 }
+                                                form_name := PillInput{ width: Fill, height: 36, empty_text: "Название группы" }
+                                                form_save := SegmentButton{ width: 110, height: 34, text: "Создать" }
+                                                form_cancel := SegmentButton{ width: 90, height: 34, text: "Отмена" }
+                                            }
+                                            GroupForm := View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }, padding: Inset{ left: 12, right: 12, top: 6, bottom: 6 }
+                                                form_name := PillInput{ width: Fill, height: 36, empty_text: "Название группы" }
+                                                form_delete := SegmentButton{ width: 100, height: 34, text: "Удалить" }
+                                                form_save := SegmentButton{ width: 110, height: 34, text: "Сохранить" }
+                                                form_cancel := SegmentButton{ width: 90, height: 34, text: "Отмена" }
+                                            }
+                                            PersonNew := View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }, padding: Inset{ left: 12, right: 12, top: 6, bottom: 6 }
+                                                form_name := PillInput{ width: Fill, height: 36, empty_text: "Имя новой персоны" }
+                                                form_save := SegmentButton{ width: 110, height: 34, text: "Создать" }
+                                                form_cancel := SegmentButton{ width: 90, height: 34, text: "Отмена" }
+                                            }
+                                            PersonForm := View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 8, padding: Inset{ left: 60, right: 12, top: 4, bottom: 16 }
+                                                SmallLabel{ text: "Имя" }
+                                                form_name := PillInput{ width: Fill, height: 36, empty_text: "Персона" }
+                                                form_proxy_state := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                    form_proxy := PillInput{ width: Fill, height: 36, empty_text: "socks5://логин:пароль@хост:порт", is_password: true }
+                                                    form_proxy_drop := SegmentButton{ width: 140, height: 34, text: "Убрать прокси" }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 8
+                                                    View{
+                                                        width: Fill, height: Fit, flow: Down, spacing: 4
+                                                        SmallLabel{ text: "Часовой пояс" }
+                                                        form_zone := SegmentButton{ width: Fill, height: 36 }
+                                                    }
+                                                    View{
+                                                        width: Fill, height: Fit, flow: Down, spacing: 4
+                                                        SmallLabel{ text: "Сон" }
+                                                        form_sleep := SegmentButton{ width: Fill, height: 36 }
+                                                    }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                                    View{
+                                                        width: Fill, height: Fit, flow: Down, spacing: 2
+                                                        StrongLabel{ text: "Режим призрака" }
+                                                        SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Без отметки «прочитано» и статуса «печатает»." }
+                                                    }
+                                                    form_ghost := ToggleFlat{ text: "", draw_bg +: { color_active: (C_PRIMARY) } }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                    form_save := SegmentButton{ width: 110, height: 34, text: "Сохранить" }
+                                                    form_cancel := SegmentButton{ width: 90, height: 34, text: "Отмена" }
+                                                    View{ width: Fill, height: 1 }
+                                                    form_delete := SegmentButton{ width: 220, height: 34, text: "Удалить" }
+                                                }
+                                            }
                                         }
-                                        persona_remove_row := View{
-                                            visible: false, width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                            persona_remove_pick := DropDown{ width: 240 }
-                                            persona_remove := SegmentButton{ width: 110, text: "Удалить", height: 34 }
-                                        }
-                                        persona_status := SmallLabel{ width: Fill }
                                     }
                                 }
                                 own_profile_form := View{
@@ -3054,36 +3121,59 @@ script_mod! {
                     }
                     }
                     // Persona switcher: groups on click, the group's personas on hover.
-                    persona_groups := View{
-                        width: 220, height: Fit, visible: false
+                    persona_menu := View{
+                        width: 290, height: Fit, visible: false
                         FrostedSurface{
-                            height: Fit, flow: Down, padding: 8, spacing: 2
-                                persona_group_0 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                persona_group_1 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                persona_group_2 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                persona_group_3 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                persona_group_4 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                persona_group_5 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                persona_group_6 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                persona_group_7 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                            height: Fit, flow: Down, padding: 8
+                            persona_menu_box := View{
+                                width: Fill, height: 300
+                                persona_menu_list := PortalList{
+                                    width: Fill, height: Fill, clip_x: true, clip_y: true
+                                    MenuHead := View{
+                                        width: Fill, height: 26, align: Align{ y: 0.5 }, padding: Inset{ left: 12 }
+                                        head := SmallLabel{ draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                                    }
+                                    MenuRow := View{
+                                        width: Fill, height: 34, flow: Overlay, align: Align{ x: 1.0, y: 0.5 }
+                                        pick := SelectorButton{ width: Fill, height: 32, align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 12, right: 12 } }
+                                        detail := SmallLabel{ margin: Inset{ right: 12 } }
+                                    }
+                                }
+                            }
                         }
                     }
-                    persona_people := View{
-                        width: 220, height: Fit, visible: false
+                    sleep_menu := View{
+                        width: 340, height: Fit, visible: false
                         FrostedSurface{
-                            height: Fit, flow: Down, padding: 8, spacing: 2
-                                persona_person_0 := MessageMenuItem{ visible: false }
-                                persona_person_1 := MessageMenuItem{ visible: false }
-                                persona_person_2 := MessageMenuItem{ visible: false }
-                                persona_person_3 := MessageMenuItem{ visible: false }
-                                persona_person_4 := MessageMenuItem{ visible: false }
-                                persona_person_5 := MessageMenuItem{ visible: false }
-                                persona_person_6 := MessageMenuItem{ visible: false }
-                                persona_person_7 := MessageMenuItem{ visible: false }
-                                persona_person_8 := MessageMenuItem{ visible: false }
-                                persona_person_9 := MessageMenuItem{ visible: false }
-                                persona_person_10 := MessageMenuItem{ visible: false }
-                                persona_person_11 := MessageMenuItem{ visible: false }
+                            height: Fit, flow: Down, padding: 12, spacing: 10
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 6
+                                sleep_early := SelectorButton{ width: Fill, height: 32, text: "22:00–06:00" }
+                                sleep_usual := SelectorButton{ width: Fill, height: 32, text: "23:00–07:00" }
+                                sleep_late := SelectorButton{ width: Fill, height: 32, text: "00:00–08:00" }
+                            }
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 8
+                                StrongLabel{ width: Fill, text: "Засыпает" }
+                                StrongLabel{ width: Fill, text: "Просыпается" }
+                            }
+                            View{
+                                width: Fill, height: 190, flow: Right, spacing: 8
+                                sleep_from := PortalList{
+                                    width: Fill, height: Fill, clip_x: true, clip_y: true
+                                    TimeRow := View{ width: Fill, height: 34, pick := SelectorButton{ width: Fill, height: 32 } }
+                                }
+                                sleep_to := PortalList{
+                                    width: Fill, height: Fill, clip_x: true, clip_y: true
+                                    TimeRow := View{ width: Fill, height: 34, pick := SelectorButton{ width: Fill, height: 32 } }
+                                }
+                            }
+                            View{
+                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                sleep_note := SmallLabel{ width: Fill }
+                                sleep_none := SegmentButton{ width: 90, height: 34, text: "Не спит" }
+                                sleep_done := SegmentButton{ width: 90, height: 34, text: "Готово" }
+                            }
                         }
                     }
                 }
@@ -3308,17 +3398,13 @@ pub struct App {
     personas: napas_core::personas::Registry,
     #[rust]
     personas_loaded: bool,
-    /// The group whose people the open persona menu shows.
     #[rust]
-    persona_menu_group: Option<usize>,
+    persona_ui: chat_ui::personas::PersonaUi,
     #[rust]
     persona_error: Option<String>,
     #[rust]
     /// `personas.json` exists but could not be read: no network (its proxy is unknown), no saves.
     personas_broken: bool,
-    /// The Persona the next click on «Удалить» erases.
-    #[rust]
-    persona_confirm: Option<String>,
     #[cfg(windows)]
     #[rust]
     /// A slow vault settings job (TPM key, Argon2id password change): the status label and the
@@ -4225,14 +4311,16 @@ mod tests {
         // The legend sleeps now (UTC zone, a window around the current minute): the first
         // press only warns, the second sends anyway.
         let minute = (napas_discord::local::unix_millis() / 1000).rem_euclid(86_400) / 60;
-        let at = |minute: i64| format!("{:02}:{:02}", minute.rem_euclid(1440) / 60, minute.rem_euclid(1440) % 60);
+        let at = |minute: i64| minute.rem_euclid(1440) as u16;
         let active = app.personas.active.clone();
-        app.personas.set_schedule(&active, "UTC+0", &format!("{}-{}", at(minute - 60), at(minute + 60))).unwrap();
+        app.personas.set_zone(&active, Some("UTC")).unwrap();
+        app.personas.set_sleep(&active, Some([at(minute - 60), at(minute + 60)])).unwrap();
         click(&mut app, &mut cx, send_button.clone(), None);
         assert!(requests.try_recv().is_err(), "sending waits while the legend sleeps");
         assert!(app.chat.sleep_wake.is_some());
         click(&mut app, &mut cx, send_button, None);
-        app.personas.set_schedule(&active, "", "").unwrap();
+        app.personas.set_zone(&active, None).unwrap();
+        app.personas.set_sleep(&active, None).unwrap();
         let Ok(Request::Send(mut server)) = requests.try_recv() else {
             panic!("sends a Telegram draft")
         };

@@ -624,12 +624,11 @@ fn session_end_silences_the_old_callback_and_hides_private_overlays() {
         playing: true,
         ..Playback::default()
     };
-    let panels = [ids!(persona_groups), ids!(persona_people), ids!(modal), ids!(send_options)];
+    let panels = [ids!(persona_menu), ids!(sleep_menu), ids!(modal), ids!(send_options)];
     app.chat.modal = Some(super::overlays::Modal::Profile(
         EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: "1".into() },
         None,
     ));
-    app.persona_menu_group = Some(0);
     for panel in panels {
         app.ui.view(&cx, panel).set_visible(&mut cx, true);
         assert!(app.ui.view(&cx, panel).visible());
@@ -641,7 +640,6 @@ fn session_end_silences_the_old_callback_and_hides_private_overlays() {
     voice::render(&playback, f64::from(voice::RATE), &mut data, 8);
     assert_eq!(data, [0.0; 8]);
     assert!(playback.lock().unwrap().samples.is_empty());
-    assert!(app.persona_menu_group.is_none());
     for panel in panels {
         assert!(!app.ui.view(&cx, panel).visible());
     }

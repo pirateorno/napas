@@ -107,6 +107,11 @@ impl App {
             self.close_settings(cx);
             return true;
         }
+        if self.ui.button(cx, ids!(open_folder)).clicked(actions) {
+            let folder = self.persona_directory();
+            open_link(cx, &folder.display().to_string());
+            return true;
+        }
         for (page, tab, ..) in APP_PAGES.into_iter().chain(TELEGRAM_PAGES) {
             if self.ui.button(cx, tab).clicked(actions) {
                 self.open_settings(cx, page);

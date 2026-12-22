@@ -678,6 +678,7 @@ pub struct ChatUi {
     peer_timer: Timer,
     compact: bool,
     window_width: f64,
+    window_height: f64,
     nav_open: bool,
     align_chat_top: bool,
     chat_insets: ChatInsets,
@@ -1408,6 +1409,7 @@ impl App {
                     workspace.layout.padding.bottom = inset;
                 }
                 self.chat.window_width = change.new_geom.inner_size.x - 2.0 * inset;
+                self.chat.window_height = change.new_geom.inner_size.y - inset;
                 self.fit_page_panels(cx);
                 self.chat.compact = self.chat.window_width < 900.0;
                 self.refresh_chat(cx);
@@ -1799,6 +1801,10 @@ impl App {
                 panel.walk.width = Size::Fixed(width);
             }
         }
+        // The Persona list scrolls by itself, so it takes the height left under the page header.
+        if let Some(mut list) = self.ui.view(cx, ids!(persona_box)).borrow_mut() {
+            list.walk.height = Size::Fixed((self.chat.window_height - 230.0).max(260.0));
+        }
     }
 }
 
@@ -2003,7 +2009,7 @@ fn open_link(_: &mut Cx, url: &str) {
     use std::ptr::null;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
-    // ShellExecute receives a validated HTTP(S) URL as a file argument, without a command shell.
+    // ShellExecute receives a validated HTTP(S) URL or our own folder as a file argument, without a command shell.
     unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),

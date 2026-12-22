@@ -22,6 +22,13 @@ impl PackSticker {
             PackItem::Gif(doc) => doc,
         }
     }
+    pub fn emoji(&self) -> Option<&str> {
+        match self.0.as_ref() {
+            PackItem::Sticker(s) => Some(s.emoji()),
+            PackItem::Gif(_) => None,
+        }
+    }
+
     pub fn is_gif(&self) -> bool {
         matches!(self.0.as_ref(), PackItem::Gif(_))
     }
@@ -81,6 +88,19 @@ impl PackSticker {
 }
 
 impl TelegramClient {
+    pub fn suggested_stickers(&self, emoticon: String) -> impl Future<Output = Result<Vec<PackSticker>>> + use<> {
+        let client = self.client.clone();
+        async move {
+            let tl::enums::messages::Stickers::Stickers(items) = client
+                .invoke(&tl::functions::messages::GetStickers { emoticon, hash: 0 })
+                .await?
+            else {
+                return Err(TelegramError::MediaUnavailable);
+            };
+            Ok(items.stickers.into_iter().filter_map(PackSticker::from_document).take(8).collect())
+        }
+    }
+
     pub fn saved_gifs(&self) -> impl Future<Output = Result<Vec<PackSticker>>> + use<> {
         let client = self.client.clone();
         async move {

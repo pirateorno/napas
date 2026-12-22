@@ -10,6 +10,7 @@ impl App {
     /// Opens the profile box of a chat, from its header avatar or title.
     pub(super) fn open_profile(&mut self, cx: &mut Cx, channel: EntityId) {
         if self.queue_telegram_action(cx, Request::Profile(channel.clone())) {
+            self.select_gallery(cx, None);
             self.chat.profile_photos.clear();
             self.chat.profile_photo_at = 0;
             for id in [ids!(profile_phone_row), ids!(profile_about_row), ids!(profile_username_row)] {
@@ -133,6 +134,7 @@ impl App {
 
     pub(super) fn profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         let Some(channel) = self.profile_channel() else { return false };
+        if self.gallery_actions(cx, actions) { return true; }
         if self.ui.button(cx, ids!(profile_avatar_open)).clicked(actions) {
             self.open_profile_photos(cx);
             return true;

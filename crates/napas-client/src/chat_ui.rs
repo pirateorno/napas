@@ -62,6 +62,10 @@ mod schedule;
 mod share;
 #[cfg(feature = "telegram")]
 mod stickers;
+#[cfg(feature = "telegram")]
+mod suggestions;
+#[cfg(feature = "telegram")]
+mod gallery;
 
 mod actions;
 #[cfg(feature = "telegram")]
@@ -433,6 +437,10 @@ enum DesktopResult {
 
 #[derive(Default)]
 pub struct ChatUi {
+    #[cfg(feature = "telegram")]
+    suggestions: suggestions::Suggestions,
+    #[cfg(feature = "telegram")]
+    gallery: gallery::Gallery,
     #[cfg(feature = "telegram")]
     picker: stickers::Picker,
     #[cfg(feature = "telegram")]
@@ -1389,7 +1397,9 @@ impl App {
             #[cfg(feature = "telegram")]
             _ if self.chat.draft_timer.is_event(event).is_some() => self.save_open_draft(cx),
             #[cfg(feature = "telegram")]
-            _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
+            _ if self.chat.suggestions.timer.is_event(event).is_some() => self.ask_stickers(cx),
+    #[cfg(feature = "telegram")]
+    _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
             #[cfg(feature = "telegram")]
             _ if self.island_event(cx, event) => {}
             _ if self.chat.chat_search_focus.is_event(event).is_some() => {

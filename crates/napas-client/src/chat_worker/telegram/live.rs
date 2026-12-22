@@ -649,6 +649,24 @@ impl Live {
                 });
                 return;
             }
+            Request::Gallery(rev, channel, tab, offset) => {
+                let page = self.client.gallery(channel, tab, offset);
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(&output, Response::Gallery(rev, rpc(page).await));
+                    None
+                });
+                return;
+            }
+            Request::Suggest(emoji) => {
+                let items = self.client.suggested_stickers(emoji.clone());
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(&output, Response::Suggested(emoji, rpc(items).await));
+                    None
+                });
+                return;
+            }
             Request::StickerPacks(rev) => {
                 let sets = self.client.sticker_packs();
                 let output = output.clone();

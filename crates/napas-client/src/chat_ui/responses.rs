@@ -204,6 +204,9 @@ impl App {
                     self.chat.notifications.clear();
                     self.chat.own_profile = None;
                     self.chat.inline = Default::default();
+                    self.chat.suggestions = Default::default();
+                    self.ui.view(cx, ids!(suggestions)).set_visible(cx, false);
+                    self.chat.gallery = Default::default();
                     self.chat.attachment_drafts.clear();
                     self.chat.links = Default::default();
                     self.chat.stored_drafts.clear();
@@ -771,6 +774,19 @@ impl App {
                 return;
             }
             #[cfg(feature = "telegram")]
+            Response::Suggested(emoji, result) => {
+                if let Ok(items) = result {
+                    self.chat.suggestions.cache.insert(emoji, items);
+                }
+                self.render_suggestions(cx);
+                return;
+            }
+            #[cfg(feature = "telegram")]
+            Response::Gallery(rev, page) => {
+                self.gallery_response(cx, rev, page.ok());
+                return;
+            }
+            #[cfg(feature = "telegram")]
             reply @ (Response::StickerPacks(..)
             | Response::PackStickers(..)
             | Response::PackPreview(..)) => {
@@ -851,6 +867,9 @@ impl App {
                     id,
                     preview,
                 );
+                if self.chat.gallery.tab.is_some() && self.profile_channel().is_some() {
+                    self.ui.portal_list(cx, ids!(gallery_list)).redraw(cx);
+                }
                 self.ui.portal_list(cx, ids!(chat)).redraw(cx);
                 return;
             }

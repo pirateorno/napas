@@ -23,6 +23,13 @@ pub fn plain_text(markdown: &str) -> String {
     text
 }
 
+pub fn web_links(body: &str) -> impl Iterator<Item = String> + '_ {
+    Parser::new(body).filter_map(|event| match event {
+        Event::Start(Tag::Link { dest_url, .. }) if is_web_link(&dest_url) => Some(dest_url.into_string()),
+        _ => None,
+    })
+}
+
 pub fn is_web_link(value: &str) -> bool {
     url::Url::parse(value).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")

@@ -79,7 +79,7 @@ impl App {
         cx: &mut Cx,
         row: &ChatMessage,
         kind: VideoKind,
-        texture: Texture,
+        texture: Option<Texture>,
         revealed: Option<i64>,
     ) {
         let filename = row
@@ -110,7 +110,7 @@ impl App {
         self.ui.button(cx, ids!(lightbox_next)).set_visible(cx, false);
         self.ui
             .image(cx, ids!(lightbox_image))
-            .set_texture(cx, Some(texture));
+            .set_texture(cx, texture);
         self.ui
             .button(cx, ids!(lightbox_save))
             .set_visible(cx, cfg!(not(target_os = "android")));

@@ -1994,6 +1994,15 @@ script_mod! {
                                             }
                                         }
                                     }
+                                    suggestions := View{
+                                        visible: false, width: Fill, height: 64, flow: Right, spacing: 4
+                                        suggestion_a := StickerTile{height: 64}
+                                        suggestion_b := StickerTile{height: 64}
+                                        suggestion_c := StickerTile{height: 64}
+                                        suggestion_d := StickerTile{height: 64}
+                                        suggestion_e := StickerTile{height: 64}
+                                        suggestion_f := StickerTile{height: 64}
+                                    }
                                     composer := View{
                                         width: Fill, height: Fit
                                         padding: Inset{ left: 12, top: 8, bottom: 12, right: 12 }
@@ -2724,8 +2733,31 @@ script_mod! {
                                                 profile_username := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
                                                 SmallLabel{ text: "Имя пользователя" }
                                             }
+                                            View{
+                                                width: Fill, height: 32, flow: Right, spacing: 4
+                                                gallery_info := SegmentButton{ width: Fill, height: Fill, text: "Инфо" }
+                                                gallery_media := SegmentButton{ width: Fill, height: Fill, text: "Медиа" }
+                                                gallery_files := SegmentButton{ width: Fill, height: Fill, text: "Файлы" }
+                                                gallery_links := SegmentButton{ width: Fill, height: Fill, text: "Ссылки" }
+                                            }
+                                            gallery_panel := View{
+                                                visible: false, width: Fill, height: 316, flow: Down
+                                                gallery_status := SmallLabel{ width: Fill }
+                                                gallery_list := PortalList{
+                                                    width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
+                                                    GalleryRow := View{
+                                                        width: Fill, height: 64, flow: Overlay, event_order: EventOrder.Up
+                                                        View{
+                                                            width: Fill, height: Fill, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                            gallery_thumb := Image{width: 60, height: 60, fit: Smallest}
+                                                            gallery_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
+                                                        }
+                                                        gallery_open := ChatAction{width: Fill, height: Fill, text: ""}
+                                                    }
+                                                }
+                                            }
                                             profile_scroll := ScrollYView{
-                                                width: Fill, height: 360, flow: Down
+                                                width: Fill, height: 316, flow: Down
                                                 profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true } }
                                             }
                                         }

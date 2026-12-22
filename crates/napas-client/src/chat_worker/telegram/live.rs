@@ -43,6 +43,7 @@ impl Live {
             bots: HashSet::new(),
             dialog_states,
             presence: HashMap::new(),
+            cards: mpsc::unbounded_channel(),
             dialog_updates_during_refresh: None,
             presence_during_refresh: HashMap::new(),
             channel: None,
@@ -659,6 +660,7 @@ impl Live {
                 }
             }
             Request::Profile(channel) => {
+                let seen = self.cards.0.clone();
                 let photos = self.client.profile_photos(&channel, 10);
                 let slots = photo_slots.clone();
                 let photo_output = output.clone();
@@ -682,6 +684,9 @@ impl Live {
                         .await
                         .map(Box::new)
                         .map_err(|error| error.to_string());
+                    if let Ok(card) = &card {
+                        let _ = seen.send((**card).clone());
+                    }
                     publish(&output, Response::Profile(channel, card));
                     None
                 });
@@ -1217,6 +1222,62 @@ impl Live {
             .any(|entry| &entry.id == channel)
     }
 
+    /// Writes one of Napas's own markers ("start", "stop", "offline", "online").
+    pub(super) fn mark(&self, kind: &str) {
+        let now = napas_discord::local::unix_millis();
+        if let Err(error) = self.store.log_event(&service(), now, kind, None, "") {
+            eprintln!("events log: {error}");
+        }
+    }
+
+    pub(super) fn prune_events(&self) {
+        const KEEP_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+        if let Err(error) = self.store.prune_events(napas_discord::local::unix_millis() - KEEP_MS) {
+            eprintln!("events log: {error}");
+        }
+    }
+
+    fn observe(&mut self, user: &EntityId, field: &str, value: &str) {
+        if *user == self.client.account().id {
+            return;
+        }
+        let now = napas_discord::local::unix_millis();
+        if let Err(error) = self.store.record_profile(user, field, value.trim(), now) {
+            eprintln!("events log: {error}");
+        }
+    }
+
+    /// Profile fields of everyone with a private chat, as a dialog refresh brought them.
+    pub(super) fn observe_dialogs(&mut self, dialogs: &TelegramDialogs) {
+        for user in &dialogs.snapshot.users {
+            let Some(username) = dialogs.usernames.get(&user.id) else { continue };
+            self.observe(&user.id, "name", &user.display_name);
+            self.observe(&user.id, "username", username);
+            if let Some(state) = dialogs.states.get(&user.id) {
+                let photo = state.photo_id.map(|id| id.to_string()).unwrap_or_default();
+                self.observe(&user.id, "photo", &photo);
+            }
+        }
+    }
+
+    /// Profile cards loaded in the background since the last call: the only source of bios.
+    pub(super) fn observe_cards(&mut self) {
+        while let Ok(card) = self.cards.1.try_recv() {
+            // Groups and channels are not people.
+            if !matches!(card.kind, ProfileKind::Person | ProfileKind::Bot) {
+                continue;
+            }
+            if !card.title.is_empty() {
+                self.observe(&card.channel, "name", &card.title);
+            }
+            // The card lacks collectible usernames, so a missing one proves nothing.
+            if let Some(username) = &card.username {
+                self.observe(&card.channel, "username", username);
+            }
+            self.observe(&card.channel, "bio", card.about.as_deref().unwrap_or_default());
+        }
+    }
+
     /// Presence tracker: every status Telegram pushes (it pushes them for the accounts this
     /// one talks to) lands in presence_log as online intervals.
     pub(super) fn record_presence(&self, user: &EntityId, presence: UserPresence) {
@@ -1469,6 +1530,12 @@ impl Live {
                 user,
                 active,
             } => {
+                if active
+                    && user != self.client.account().id
+                    && let Err(error) = self.store.log_typing(&channel, &user, napas_discord::local::unix_millis())
+                {
+                    eprintln!("events log: {error}");
+                }
                 if let Some(output) = output {
                     publish(output, Response::Typing(channel, user, active));
                 }
@@ -1484,6 +1551,12 @@ impl Live {
                 {
                     publish(output, Response::TelegramPresence(user, presence));
                 }
+            }
+            TelegramEvent::UserName { user, name, username } => {
+                if !name.is_empty() {
+                    self.observe(&user, "name", &name);
+                }
+                self.observe(&user, "username", &username);
             }
             TelegramEvent::Draft(draft) => {
                 if self.remote_draft(draft)?

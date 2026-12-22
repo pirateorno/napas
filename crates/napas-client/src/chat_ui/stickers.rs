@@ -490,7 +490,7 @@ impl App {
                             } else {
                                 "[Стикер]"
                             },
-                            Some(item.clone()),
+                            Some(compose::Special::Sticker(item.clone())),
                         );
                         return true;
                     }

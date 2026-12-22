@@ -16,25 +16,34 @@ impl ChatUi {
 }
 
 impl App {
+    /// The open popup of the send button or the paperclip.
+    fn composer_menu(&self, cx: &Cx) -> Option<ViewRef> {
+        [ids!(send_options), ids!(attach_options)]
+            .into_iter()
+            .map(|id| self.ui.view(cx, id))
+            .find(|menu| menu.visible())
+    }
+
     pub(crate) fn message_menu_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
         match event {
             Event::MouseDown(mouse) => {
                 #[cfg(feature = "telegram")]
-                {
-                    let menu = self.ui.view(cx, ids!(send_options));
-                    let send = self.ui.widget(cx, ids!(send)).area();
+                for (anchor, menu, enabled, right) in [
+                    (ids!(send), ids!(send_options), !self.chat.schedule_open, true),
+                    (ids!(attach_file), ids!(attach_options), true, false),
+                ] {
+                    let menu = self.ui.view(cx, menu);
+                    let anchor = self.ui.widget(cx, anchor).area();
                     if mouse.button.is_secondary()
                         && self.can_compose_telegram()
-                        && !self.chat.schedule_open
-                        && area_contains(cx, send, mouse.abs)
+                        && enabled
+                        && area_contains(cx, anchor, mouse.abs)
                     {
-                        // Right-aligned to the button, 8 px above it.
-                        let rect = send.clipped_rect(cx);
+                        // Aligned to the button's outer edge, 8 px above it.
+                        let rect = anchor.clipped_rect(cx);
+                        let x = if right { rect.pos.x + rect.size.x - 240.0 } else { rect.pos.x };
                         if let Some(mut view) = menu.borrow_mut() {
-                            view.walk.abs_pos = Some(dvec2(
-                                rect.pos.x + rect.size.x - 240.0,
-                                rect.pos.y - 80.0 - 8.0,
-                            ));
+                            view.walk.abs_pos = Some(dvec2(x, rect.pos.y - 80.0 - 8.0));
                         }
                         menu.set_visible(cx, true);
                         self.ui.redraw(cx);
@@ -133,8 +142,8 @@ impl App {
                 true
             }
             Event::KeyDown(key) if key.key_code == KeyCode::Escape => {
-                if self.ui.view(cx, ids!(send_options)).visible() {
-                    self.ui.view(cx, ids!(send_options)).set_visible(cx, false);
+                if let Some(menu) = self.composer_menu(cx) {
+                    menu.set_visible(cx, false);
                     return true;
                 }
                 if self.dismiss_message_menu(cx) {
@@ -151,8 +160,7 @@ impl App {
                 }
                 false
             }
-            Event::MouseUp(_) | Event::MouseMove(_)
-                if self.ui.view(cx, ids!(send_options)).visible() =>
+            Event::MouseUp(_) | Event::MouseMove(_) if self.composer_menu(cx).is_some() =>
             {
                 // The right button that opened the menu must not pick an item on release.
                 if !matches!(event, Event::MouseUp(up) if !up.button.is_primary()) {

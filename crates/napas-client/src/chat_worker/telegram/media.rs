@@ -28,6 +28,13 @@ impl Actor {
                 let owner = Owner::Upload(row.message.id.clone());
                 self.spawn_owned(owner, async move { MediaResult::Sent(Box::new((row, rpc(send).await, None))) });
             }
+            Request::SendShared(row, media) => {
+                let send = live.client.send_shared(&row, media);
+                self.uploads
+                    .insert(row.message.id.clone(), row.message.channel.clone());
+                let owner = Owner::Upload(row.message.id.clone());
+                self.spawn_owned(owner, async move { MediaResult::Sent(Box::new((row, rpc(send).await, None))) });
+            }
             Request::Schedule(row, None, at) => {
                 let (id, channel) = (row.message.id, row.message.channel);
                 let send =

@@ -117,6 +117,9 @@ pub enum Request {
     PackPreview(u64, napas_telegram::PackSticker),
     #[cfg(feature = "telegram")]
     SendSticker(ChatMessage, napas_telegram::PackSticker),
+    /// A typed location or contact.
+    #[cfg(feature = "telegram")]
+    SendShared(ChatMessage, napas_telegram::SharedMedia),
     #[cfg(feature = "telegram")]
     Schedule(ChatMessage, Option<MediaDraft>, i64),
     #[cfg(feature = "telegram")]
@@ -649,6 +652,7 @@ fn start_worker(
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)
                 | Request::SendSticker(..)
+                | Request::SendShared(..)
                 | Request::Quiet(..)
                 | Request::NextPin(..)
                 | Request::SendMedia(..)
@@ -762,6 +766,7 @@ fn start_worker(
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)
                 | Request::SendSticker(..)
+                | Request::SendShared(..)
                 | Request::Quiet(..)
                 | Request::NextPin(..)
                 | Request::SendMedia(..)

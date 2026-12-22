@@ -6,6 +6,13 @@ use super::*;
 #[cfg(feature = "telegram")]
 const DRAFT_SAVE_DELAY: f64 = 2.0;
 
+/// What goes out instead of the draft: its text and attachment stay untouched.
+#[cfg(feature = "telegram")]
+pub(crate) enum Special {
+    Sticker(napas_telegram::PackSticker),
+    Shared(napas_telegram::SharedMedia),
+}
+
 impl App {
     pub(crate) fn search(&mut self, cx: &mut Cx, query: String) {
         let query: String = query.trim().chars().take(256).collect();
@@ -249,7 +256,7 @@ impl App {
         &mut self,
         cx: &mut Cx,
         text: &str,
-        #[cfg(feature = "telegram")] sticker: Option<napas_telegram::PackSticker>,
+        #[cfg(feature = "telegram")] special: Option<Special>,
     ) {
         if self.chat.read_only() {
             return;
@@ -260,7 +267,7 @@ impl App {
             return;
         };
         #[cfg(feature = "telegram")]
-        let sending_sticker = sticker.is_some();
+        let sending_sticker = special.is_some();
         #[cfg(feature = "telegram")]
         if self
             .chat
@@ -372,9 +379,11 @@ impl App {
             #[cfg(feature = "telegram")]
             let request = if self.chat.quiet {
                 Request::Quiet(row.clone(), attachment.clone())
-            } else if let Some(sticker) = sticker {
+            } else if let Some(Special::Sticker(sticker)) = special {
                 row.message.attachments.push(sticker.attachment());
                 Request::SendSticker(row.clone(), sticker)
+            } else if let Some(Special::Shared(media)) = special {
+                Request::SendShared(row.clone(), media)
             } else if let Some(attachment) = &attachment {
                 Request::SendMedia(row.clone(), attachment.clone())
             } else {

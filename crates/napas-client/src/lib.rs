@@ -1936,6 +1936,26 @@ script_mod! {
                                         schedule_cancel := ChatAction{text: "Отмена"}
                                         schedule_submit := ChatAction{ text: "Запланировать", height: 32 }
                                     }
+                                    location_bar := View{
+                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
+                                        padding: Inset{ left: 12, right: 12 }
+                                        SmallLabel{ text: "Геопозиция" }
+                                        location_lat := SearchInput{ width: 120, empty_text: "Широта" }
+                                        location_lon := SearchInput{ width: 120, empty_text: "Долгота" }
+                                        location_cancel := ChatAction{text: "Отмена"}
+                                        location_send := ChatAction{ text: "Отправить", height: 32 }
+                                    }
+                                    contact_bar := View{
+                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
+                                        padding: Inset{ left: 12, right: 12 }
+                                        SmallLabel{ text: "Контакт" }
+                                        contact_phone := SearchInput{ width: 150, empty_text: "Телефон" }
+                                        contact_first := SearchInput{ width: 120, empty_text: "Имя" }
+                                        contact_last := SearchInput{ width: 120, empty_text: "Фамилия" }
+                                        contact_cancel := ChatAction{text: "Отмена"}
+                                        contact_own := ChatAction{ visible: false, text: "Поделиться своим контактом" }
+                                        contact_send := ChatAction{ text: "Отправить", height: 32 }
+                                    }
                                     round_preview := View{
                                         visible: false, width: Fill, height: Fit, align: Align{ x: 0.5 }
                                         padding: Inset{ top: 8 }
@@ -2444,6 +2464,15 @@ script_mod! {
                             }
 
                             // Right-click menu of a chat in the list, and the header's "⋯".
+                            // Right click on the paperclip: what else can be attached.
+                            attach_options := View{
+                                width: 240, height: 80, visible: false
+                                FrostedSurface{
+                                    height: Fit, flow: Down, padding: 8, spacing: 4
+                                    attach_location := MessageMenuItem{ text: "Геопозиция…", draw_icon +: { svg: crate_resource("self:resources/icons/map-pin.svg") } }
+                                    attach_contact := MessageMenuItem{ text: "Контакт…", draw_icon +: { svg: crate_resource("self:resources/icons/contact.svg") } }
+                                }
+                            }
                             // Right click on the send button, above it like Telegram's.
                             send_options := View{
                                 width: 240, height: 80, visible: false

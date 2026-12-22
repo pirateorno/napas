@@ -407,7 +407,7 @@ impl App {
             };
             let mine = self.chat.owned(&message.author);
             let time = local_time(message.sent_at_unix_ms);
-            let date = time.map(|time| time.date_naive());
+            let date = time.as_ref().map(|time| time.date());
             let previous = index
                 .checked_sub(1)
                 .map(|index| &self.chat.rows[index].message);
@@ -415,14 +415,14 @@ impl App {
                 && date
                     != previous
                         .and_then(|message| local_time(message.sent_at_unix_ms))
-                        .map(|time| time.date_naive());
+                        .map(|time| time.date());
             let grouped = !new_day && index > 0 && grouped_rows(&self.chat.rows[index - 1], row);
             let local = mine && !broadcast;
             let show_author = !direct && !local && (broadcast || !grouped);
             let group_end = mosaic
                 || !self.chat.rows.get(index + 1).is_some_and(|next| {
                     grouped_rows(row, next)
-                        && date == local_time(next.message.sent_at_unix_ms).map(|t| t.date_naive())
+                        && date == local_time(next.message.sent_at_unix_ms).map(|t| t.date())
                 });
             let busy = self.chat.pending.contains_key(&message.id)
                 || self.chat.saving.contains(&message.id);
@@ -499,7 +499,7 @@ impl App {
             let available =
                 (lane_width - horizontal_gutters).clamp(1.0, if broadcast { 456.0 } else { 660.0 });
             let mut details =
-                time.map_or_else(String::new, |time| time.format("%H:%M").to_string());
+                time.map_or_else(String::new, |time| time.strftime("%H:%M").to_string());
             if !mosaic && row.grouped_id.is_some() && !grouped {
                 details.insert_str(0, "Альбом · ");
             }

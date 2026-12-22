@@ -12,7 +12,7 @@ impl App {
 
     pub(crate) fn show_home(&mut self, cx: &mut Cx, visible: bool) {
         self.chat.home = visible;
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         {
             self.chat.music.open = false;
         }
@@ -27,9 +27,9 @@ impl App {
     }
 
     pub(crate) fn refresh_screen(&mut self, cx: &mut Cx) {
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         let music = self.chat.home && self.chat.music.open;
-        #[cfg(not(all(windows, feature = "telegram")))]
+        #[cfg(not(all(windows, feature = "spotify")))]
         let music = false;
         self.ui.view(cx, ids!(music_screen)).set_visible(cx, music);
         let home = self.chat.home;
@@ -216,9 +216,9 @@ impl App {
             }
             toggle.set_text(if enabled { "Вкл" } else { "Выкл" });
         }
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         let music = chat.home && chat.music.open;
-        #[cfg(not(all(windows, feature = "telegram")))]
+        #[cfg(not(all(windows, feature = "spotify")))]
         let music = false;
         self.ui
             .button(cx, ids!(music_service))

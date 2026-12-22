@@ -82,7 +82,7 @@ impl FileSession {
 
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
         // Holds the MTProto auth keys: sealed with the vault key like the rest of the profile.
-        let state = match fs::read(&path).and_then(napas_core::vault::unseal) {
+        let state = match fs::read(&path).and_then(|bytes| napas_core::vault::unseal(&path, bytes)) {
             Ok(bytes) => {
                 let state: State = sonic_rs::from_slice(&bytes).map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidData, "invalid Telegram session file")
@@ -158,7 +158,7 @@ impl FileSession {
                 .unwrap_or_else(|| std::path::Path::new(".")),
         )?;
         let json = zeroize::Zeroizing::new(sonic_rs::to_vec(&next).map_err(io::Error::other)?);
-        file.write_all(&napas_core::vault::seal(&json)?)?;
+        file.write_all(&napas_core::vault::seal(&self.path, &json)?)?;
         file.as_file().sync_all()?;
         file.persist(&self.path).map_err(|error| error.error)?;
         *state = next;
@@ -326,5 +326,33 @@ mod tests {
         assert_eq!(full.channels.len(), 40);
         assert_eq!(full.channels.iter().find(|c| c.id == 3).unwrap().pts, 7);
         assert_eq!(full.channels.iter().map(|c| c.id).collect::<HashSet<_>>().len(), 40);
+    }
+
+    /// Cost of one checkpoint with a big account: 5000 peers, 300 channels, 2000 dialogs.
+    /// `cargo test --release -p napas-telegram measure_commit -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn measure_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = FileSession::open(directory.path().join("telegram.session")).unwrap();
+        let mut state = session.state().unwrap();
+        for id in 0..5000 {
+            state.cache_peers(vec![PeerInfo::User {
+                id,
+                auth: Some(grammers_session::types::PeerAuth::from_hash(id * 7)),
+                bot: Some(false),
+                is_self: Some(false),
+            }]);
+        }
+        state.updates.channels = (0..300).map(|id| ChannelState { id, pts: 1000 }).collect();
+        let template = state.clone();
+        let runs = 50;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            session.commit(&mut state, template.clone()).unwrap();
+        }
+        let per = started.elapsed() / runs;
+        let bytes = std::fs::metadata(directory.path().join("telegram.session")).unwrap().len();
+        println!("MEASURE commit: {per:?} per checkpoint, file {} KiB", bytes / 1024);
     }
 }

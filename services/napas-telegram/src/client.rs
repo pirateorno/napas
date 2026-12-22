@@ -1246,7 +1246,8 @@ impl TelegramClient {
             None if !drop_author => self.client.forward_messages(destination, &ids, source).await?,
             topic => {
                 let random_id: Vec<i64> = ids.iter().map(|_| forum::random_id()).collect();
-                self.client
+                let updates = self
+                    .client
                     .invoke(&tl::functions::messages::ForwardMessages {
                         silent: false,
                         background: false,
@@ -1272,8 +1273,24 @@ impl TelegramClient {
                         from_ephemeral: false,
                     })
                     .await?;
-                // shortcut: no echo rows for raw forwards; they arrive through live updates.
-                Vec::new()
+                // The reply carries only the new IDs (UpdateMessageId); fetch those rows, so the
+                // chat shows them now. Live updates bring the same IDs later and overwrite, no dupes.
+                let sent: Vec<i32> = match &updates {
+                    tl::enums::Updates::Updates(tl::types::Updates { updates, .. })
+                    | tl::enums::Updates::Combined(tl::types::UpdatesCombined { updates, .. }) => updates
+                        .iter()
+                        .filter_map(|update| match update {
+                            tl::enums::Update::MessageId(update) => Some(update.id),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                if sent.is_empty() {
+                    Vec::new()
+                } else {
+                    self.client.get_messages_by_id(destination, &sent).await?
+                }
             }
         };
         Ok(messages

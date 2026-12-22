@@ -65,7 +65,7 @@ impl App {
         self.login.lookup_timer = cx.start_timeout(LOOKUP_WAIT_SECS);
         self.login
             .send(LoginCommand::Restore(self.login.generation));
-        self.set_login_status("Ищу сохранённый вход в системном хранилище…");
+        self.set_login_status("Ищу сохранённый вход…");
         self.show_login(cx, true);
         true
     }

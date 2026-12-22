@@ -6,7 +6,7 @@ use napas_core::{
     model::{ChatMessage, EntityId, ServiceId},
 };
 use napas_discord::{
-    DiscordClient, GatewayEvent, Ready,
+    DiscordClient, DiscordError, DiscordMessage, GatewayEvent, Ready,
     local::{LocalError, LocalSession, validate_body},
 };
 use tokio::{runtime::Runtime, sync::mpsc};
@@ -21,6 +21,18 @@ pub(super) struct Live {
     runtime: Runtime,
     incoming: mpsc::Receiver<GatewayEvent>,
     gateway: Option<tokio::task::JoinHandle<Result<(), napas_discord::DiscordError>>>,
+    /// REST calls run on the runtime's own thread; their results come back here, so a slow
+    /// Discord never holds the shared command dispatcher (Telegram's commands go on meanwhile).
+    done: mpsc::UnboundedReceiver<Done>,
+    finished: mpsc::UnboundedSender<Done>,
+}
+
+/// A finished REST call, applied to the cache and the UI by `drain`.
+enum Done {
+    History(u64, EntityId, Result<Vec<DiscordMessage>, DiscordError>),
+    Sent(ChatMessage, Result<DiscordMessage, DiscordError>),
+    Edited(EntityId, EntityId, Result<DiscordMessage, DiscordError>),
+    Deleted(EntityId, EntityId, Result<(), DiscordError>),
 }
 
 impl Live {
@@ -41,11 +53,14 @@ impl Live {
             .join(user.to_string());
         let cache = LocalSession::open_remote(&path, ready.to_snapshot(), bus)
             .map_err(|error| error.to_string())?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        // One worker thread: REST and the Gateway run there between the dispatcher's calls.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
         let (send, incoming) = mpsc::channel(128);
+        let (finished, done) = mpsc::unbounded_channel();
         let gateway = client.clone();
         let gateway = runtime.spawn(async move { gateway.run_gateway(send).await });
         Ok(Self {
@@ -55,6 +70,8 @@ impl Live {
             runtime,
             incoming,
             gateway: Some(gateway),
+            done,
+            finished,
         })
     }
 
@@ -80,32 +97,21 @@ impl Live {
                         ))
                         .map_err(|_| ());
                 }
-                let warning = if anchor.is_none() {
-                    self.history(&channel, output).err()
-                } else {
-                    None
-                };
-                let mut result = self.cache.open_channel(&channel, anchor.as_ref());
-                if let Some(error) = warning {
-                    match &result {
-                        Ok((rows, _)) if !rows.is_empty() => {
-                            output
-                                .send(Response::Opened(
-                                    revision,
-                                    anchor,
-                                    result.map_err(Into::into),
-                                ))
-                                .map_err(|_| ())?;
-                            return output
-                                .send(Response::Status(format!(
-                                    "Показана история из кэша. Discord: {error}"
-                                )))
-                                .map_err(|_| ());
+                if anchor.is_none() {
+                    // The latest page comes from Discord first; `drain` opens the chat then.
+                    let channel_id = match remote(&channel) {
+                        Ok(id) => id,
+                        Err(error) => {
+                            return output.send(Response::Opened(revision, anchor, Err(error.into()))).map_err(|_| ());
                         }
-                        _ => result = Err(error),
-                    }
+                    };
+                    let (client, finished) = (self.client.clone(), self.finished.clone());
+                    self.runtime.spawn(async move {
+                        let _ = finished.send(Done::History(revision, channel, client.messages(channel_id, None, 50).await));
+                    });
+                    return Ok(());
                 }
-                Response::Opened(revision, anchor, result.map_err(Into::into))
+                Response::Opened(revision, anchor.clone(), self.cache.open_channel(&channel, anchor.as_ref()).map_err(Into::into))
             }
             Request::Search(revision, query, _) => {
                 Response::Search(revision, self.cache.search(&query).map_err(Into::into))
@@ -113,19 +119,18 @@ impl Live {
             Request::MessageEdits(revision, id) => {
                 Response::MessageEdits(revision, self.cache.message_edits(&id).map_err(Into::into))
             }
-            Request::Send(row) => Response::Saved(
-                row.message.id.clone(),
-                row.message.channel.clone(),
-                self.send(&row).map(Some).map_err(Into::into),
-            ),
-            Request::Edit(id, channel, body) => {
-                let result = self.edit(&id, &channel, &body).map(Some);
-                Response::Saved(id, channel, result.map_err(Into::into))
-            }
-            Request::Delete(id, channel) => {
-                let result = self.delete(&id, &channel).map(|()| None);
-                Response::Saved(id, channel, result.map_err(Into::into))
-            }
+            Request::Send(row) => match self.send(&row) {
+                Ok(()) => return Ok(()),
+                Err(error) => Response::Saved(row.message.id, row.message.channel, Err(error.into())),
+            },
+            Request::Edit(id, channel, body) => match self.edit(&id, &channel, &body) {
+                Ok(()) => return Ok(()),
+                Err(error) => Response::Saved(id, channel, Err(error.into())),
+            },
+            Request::Delete(id, channel) => match self.delete(&id, &channel) {
+                Ok(()) => return Ok(()),
+                Err(error) => Response::Saved(id, channel, Err(error.into())),
+            },
             Request::Typing(..) => return Ok(()),
             Request::Session(_) | Request::SetModule(..) | Request::Cache(_) => unreachable!(),
             #[cfg(all(feature = "telegram", not(target_os = "android")))]
@@ -189,70 +194,99 @@ impl Live {
         output.send(response).map_err(|_| ())
     }
 
-    fn history(
-        &mut self,
-        channel: &EntityId,
-        output: &ToUISender<Response>,
-    ) -> Result<(), LocalError> {
-        let messages = self
-            .runtime
-            .block_on(self.client.messages(remote(channel)?, None, 50))?;
-        self.cache
-            .cache_remote(messages.iter().map(|message| message.to_chat()))?;
-        let _ = output.send(Response::Users(
-            messages
-                .iter()
-                .map(|message| message.author.to_unified())
-                .collect(),
-        ));
+    /// Starts the send; `drain` reports it. Bad input fails here, before any network.
+    fn send(&mut self, row: &ChatMessage) -> Result<(), LocalError> {
+        let channel = remote(&row.message.channel)?;
+        let body = validate_body(&row.message.body)?.to_owned();
+        let reply = row.reply_to.as_ref().map(remote).transpose()?;
+        let (client, finished, row) = (self.client.clone(), self.finished.clone(), row.clone());
+        self.runtime.spawn(async move {
+            let result = client.send_chat_message(channel, &body, reply).await;
+            let _ = finished.send(Done::Sent(row, result));
+        });
         Ok(())
     }
 
-    fn send(&mut self, row: &ChatMessage) -> Result<ChatMessage, LocalError> {
-        let message = self.runtime.block_on(self.client.send_chat_message(
-            remote(&row.message.channel)?,
-            validate_body(&row.message.body)?,
-            row.reply_to.as_ref().map(remote).transpose()?,
-        ))?;
-        let mut saved = message.to_chat();
-        saved.reply_preview.clone_from(&row.reply_preview);
-        // Already delivered: a local cache failure must not look like a failed send (a retry
-        // would post it twice). The next history load caches it.
-        if let Err(error) = self.cache.cache_remote([saved.clone()]) {
-            eprintln!("Discord cache: {error}");
-        }
-        Ok(saved)
-    }
-
-    fn edit(
-        &mut self,
-        id: &EntityId,
-        channel: &EntityId,
-        body: &str,
-    ) -> Result<ChatMessage, LocalError> {
-        let row = self
-            .runtime
-            .block_on(self.client.edit_message(
-                remote(channel)?,
-                remote(id)?,
-                validate_body(body)?,
-            ))?
-            .to_chat();
-        // Edited on the server already: show the server's row even if caching it failed.
-        if let Err(error) = self.cache.cache_remote([row.clone()]) {
-            eprintln!("Discord cache: {error}");
-            return Ok(row);
-        }
-        Ok(self.cache.remote_message(id)?.unwrap_or(row))
+    fn edit(&mut self, id: &EntityId, channel: &EntityId, body: &str) -> Result<(), LocalError> {
+        let (channel_id, message) = (remote(channel)?, remote(id)?);
+        let body = validate_body(body)?.to_owned();
+        let (client, finished, id, channel) = (self.client.clone(), self.finished.clone(), id.clone(), channel.clone());
+        self.runtime.spawn(async move {
+            let result = client.edit_message(channel_id, message, &body).await;
+            let _ = finished.send(Done::Edited(id, channel, result));
+        });
+        Ok(())
     }
 
     fn delete(&mut self, id: &EntityId, channel: &EntityId) -> Result<(), LocalError> {
-        self.runtime
-            .block_on(self.client.delete_message(remote(channel)?, remote(id)?))?;
-        self.cache.remove_remote(id)
+        let (channel_id, message) = (remote(channel)?, remote(id)?);
+        let (client, finished, id, channel) = (self.client.clone(), self.finished.clone(), id.clone(), channel.clone());
+        self.runtime.spawn(async move {
+            let result = client.delete_message(channel_id, message).await;
+            let _ = finished.send(Done::Deleted(id, channel, result));
+        });
+        Ok(())
+    }
+
+    /// Applies a finished REST call to the cache and tells the UI, as the blocking calls did.
+    fn finish(&mut self, done: Done, output: &ToUISender<Response>) {
+        let response = match done {
+            Done::History(revision, channel, fetched) => {
+                let warning = fetched.map_err(LocalError::from).and_then(|messages| {
+                    self.cache.cache_remote(messages.iter().map(|message| message.to_chat()))?;
+                    let _ = output.send(Response::Users(messages.iter().map(|message| message.author.to_unified()).collect()));
+                    Ok(())
+                });
+                let result = self.cache.open_channel(&channel, None);
+                match (warning, result) {
+                    (Ok(()), result) => Response::Opened(revision, None, result.map_err(Into::into)),
+                    // Offline but cached: show what is here and say so.
+                    (Err(error), Ok((rows, more))) if !rows.is_empty() => {
+                        let _ = output.send(Response::Opened(revision, None, Ok((rows, more))));
+                        Response::Status(format!("Показана история из кэша. Discord: {error}"))
+                    }
+                    (Err(error), _) => Response::Opened(revision, None, Err(error.into())),
+                }
+            }
+            Done::Sent(row, result) => {
+                let result = result.map(|message| {
+                    let mut saved = message.to_chat();
+                    saved.reply_preview.clone_from(&row.reply_preview);
+                    // Already delivered: a local cache failure must not look like a failed send
+                    // (a retry would post it twice). The next history load caches it.
+                    if let Err(error) = self.cache.cache_remote([saved.clone()]) {
+                        eprintln!("Discord cache: {error}");
+                    }
+                    Some(saved)
+                });
+                Response::Saved(row.message.id, row.message.channel, result.map_err(Into::into))
+            }
+            Done::Edited(id, channel, result) => {
+                let result = result.map(|message| {
+                    let row = message.to_chat();
+                    // Edited on the server already: show the server's row even if caching failed.
+                    match self.cache.cache_remote([row.clone()]) {
+                        Ok(()) => self.cache.remote_message(&id).ok().flatten().unwrap_or(row),
+                        Err(error) => {
+                            eprintln!("Discord cache: {error}");
+                            row
+                        }
+                    }
+                });
+                Response::Saved(id, channel, result.map(Some).map_err(Into::into))
+            }
+            Done::Deleted(id, channel, result) => {
+                let result = result.map_err(LocalError::from).and_then(|()| self.cache.remove_remote(&id));
+                Response::Saved(id, channel, result.map(|()| None).map_err(Into::into))
+            }
+        };
+        let _ = output.send(response);
     }
 
     pub(super) fn drain(&mut self, output: &ToUISender<Response>) {
+        while let Ok(done) = self.done.try_recv() {
+            self.finish(done, output);
+        }
         if self.gateway.is_none() {
             return;
         }

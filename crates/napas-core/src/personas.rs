@@ -78,7 +78,7 @@ impl Default for Registry {
 impl Registry {
     pub fn load(root: &Path) -> io::Result<Self> {
         let bytes = match std::fs::read(root.join(FILE)) {
-            Ok(bytes) => crate::vault::unseal(bytes)?,
+            Ok(bytes) => crate::vault::unseal(&root.join(FILE), bytes)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(error),
         };
@@ -95,7 +95,8 @@ impl Registry {
     pub fn save(&self, root: &Path) -> io::Result<()> {
         std::fs::create_dir_all(root)?;
         let json = serde_json::to_vec(self).map_err(io::Error::other)?;
-        crate::storage::persist(&root.join(FILE), &[&crate::vault::seal(&json)?])
+        let path = root.join(FILE);
+        crate::storage::persist(&path, &[&crate::vault::seal(&path, &json)?])
     }
 
     /// The Persona's own folder: the root for the original Persona, `personas/<id>` otherwise.
@@ -404,4 +405,23 @@ mod tests {
         registry.save(directory.path()).unwrap();
         assert!(Registry::load(directory.path()).is_err());
     }
+
+    /// One save of a 20-Persona list (the UI thread does this on every setting change).
+    /// `cargo test --release -p napas-core measure_registry_save -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn measure_registry_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Registry::default();
+        for at in 0..20 {
+            registry.add("Группа", &format!("Персона {at}")).unwrap();
+        }
+        let runs = 50;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            registry.save(directory.path()).unwrap();
+        }
+        println!("MEASURE registry save: {:?}", started.elapsed() / runs);
+    }
 }
+

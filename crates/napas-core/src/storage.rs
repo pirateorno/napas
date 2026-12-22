@@ -130,7 +130,7 @@ impl StorageEngine {
         if bytes.len() > MAX_SNAPSHOT_BYTES {
             return Err(StorageError::InvalidSnapshot);
         }
-        let sealed = crate::vault::seal(&[SNAPSHOT_HEADER.as_slice(), &bytes].concat())?;
+        let sealed = crate::vault::seal(&self.snapshot, &[SNAPSHOT_HEADER.as_slice(), &bytes].concat())?;
         persist(&self.snapshot, &[&sealed])?;
         Ok(())
     }
@@ -152,7 +152,7 @@ impl StorageEngine {
         }
         let mut raw = Vec::new();
         file.take(limit).read_to_end(&mut raw)?;
-        let plain = crate::vault::unseal(raw)?;
+        let plain = crate::vault::unseal(&self.snapshot, raw)?;
         let payload = plain
             .strip_prefix(SNAPSHOT_HEADER.as_slice())
             .filter(|payload| (1..=MAX_SNAPSHOT_BYTES).contains(&payload.len()))
@@ -418,6 +418,55 @@ mod tests {
             sent_at_unix_ms: 42,
             attachments: Vec::new(),
         }
+    }
+
+    /// A history page (50 rows) read back after Telegram returns it: one cached statement
+    /// (now) against one fresh `query_row` per row (before).
+    /// `cargo test --release -p napas-core measure_history_page -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn measure_history_page() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        let ids: Vec<EntityId> = (0..50)
+            .map(|at| {
+                let mut message = sample();
+                message.id.remote = format!("m{at}");
+                engine
+                    .save_chat_message(&ChatMessage {
+                        grouped_id: None,
+                        voice_waveform: None,
+                        voice_duration: None,
+                        message: message.clone(),
+                        reply_to: None,
+                        reply_preview: None,
+                        edited_at_ms: None,
+                        deleted_at_ms: None,
+                        has_edits: false,
+                        reactions: Vec::new(),
+                        comments: None,
+                        extras: Default::default(),
+                    })
+                    .unwrap();
+                message.id
+            })
+            .collect();
+        let sql = "SELECT m.record FROM messages m LEFT JOIN messages o ON o.service = m.service AND o.id = m.reply_to
+             WHERE m.service = ?1 AND m.id = ?2";
+        let runs = 200;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            for id in &ids {
+                let _: Vec<u8> = engine.messages.query_row(sql, rusqlite::params![id.service.0, id.remote], |row| row.get(0)).unwrap();
+            }
+        }
+        let before = started.elapsed() / runs;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            assert_eq!(engine.chat_messages(&ids).unwrap().len(), 50);
+        }
+        let after = started.elapsed() / runs;
+        println!("MEASURE history page (50 rows): before {before:?}, after {after:?}");
     }
 
     #[test]

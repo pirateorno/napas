@@ -398,8 +398,9 @@ pub(super) struct DecodedPostPreview {
 }
 
 pub(super) fn modules(profile: &Path) -> [bool; 2] {
-    let disabled = match fs::read_to_string(profile.join("disabled-modules")) {
-        Ok(text) => text,
+    let path = profile.join("disabled-modules");
+    let disabled = match fs::read(&path).and_then(|bytes| napas_core::vault::unseal(&path, bytes)) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         // Unknown settings: nothing connects on its own until they can be read again.
         Err(_) => return [false; 2],
@@ -434,7 +435,7 @@ pub(super) fn start_at(
 fn start_worker(
     output: ToUISender<Response>,
     profile: PathBuf,
-    passport: Passport,
+    #[cfg_attr(not(feature = "telegram"), allow(unused_variables))] passport: Passport,
     mut enabled: [bool; 2],
 ) -> (SyncSender<Request>, JoinHandle<()>) {
     let (send, recv) = mpsc::sync_channel(32);
@@ -528,10 +529,12 @@ fn start_worker(
                         .filter(|(_, on)| !on)
                         .map(|(name, _)| format!("{name}\n"))
                         .collect();
-                    let temporary = profile.join("disabled-modules.tmp");
+                    // Sealed: which services a Persona uses is itself worth hiding.
+                    let (temporary, path) = (profile.join("disabled-modules.tmp"), profile.join("disabled-modules"));
                     if let Err(error) = fs::create_dir_all(&profile)
-                        .and_then(|()| fs::write(&temporary, disabled))
-                        .and_then(|()| fs::rename(&temporary, profile.join("disabled-modules")))
+                        .and_then(|()| napas_core::vault::seal(&path, disabled.as_bytes()))
+                        .and_then(|sealed| fs::write(&temporary, sealed))
+                        .and_then(|()| fs::rename(&temporary, &path))
                     {
                         let _ = output.send(Response::ModuleStatus(format!(
                             "Не удалось сохранить настройки модулей: {error}"

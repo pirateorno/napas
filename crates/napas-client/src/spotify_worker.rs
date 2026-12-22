@@ -72,7 +72,8 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
     send(SpotifyUpdate::Island(!flag(ISLAND_OFF).exists()));
     let mut lyrics_on = !flag(LYRICS_OFF).exists();
     send(SpotifyUpdate::LyricsOn(lyrics_on));
-    // Shared by every Persona: no Persona proxy applies to it.
+    // Shared by every Persona: no Persona proxy applies to it, and its token sits at the root.
+    napas_spotify::seal_tokens_at(crate::chat_worker::profile().join("spotify.token"));
     let mut spotify = match Spotify::with_proxy(None) {
         Ok(spotify) => spotify,
         Err(error) => {

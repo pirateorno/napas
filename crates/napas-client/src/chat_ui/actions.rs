@@ -173,7 +173,7 @@ impl App {
         if self.selection_actions(cx, actions) || self.message_menu_action(cx, actions) {
             return;
         }
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         if self.music_actions(cx, actions) {
             return;
         }

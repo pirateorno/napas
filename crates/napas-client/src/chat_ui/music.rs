@@ -189,8 +189,9 @@ impl App {
             face.label(cx, ids!(island_elapsed)).set_text(cx, &elapsed);
             face.label(cx, ids!(island_left)).set_text(cx, &left);
             face.label(cx, ids!(island_lyric)).set_text(cx, &lyric);
+            // Only the island's own area: the chat list and the rest of the window stay cached.
+            face.redraw(cx);
         }
-        self.ui.redraw(cx);
     }
 
     /// The tab and the island's play/pause follow Spotify's state.

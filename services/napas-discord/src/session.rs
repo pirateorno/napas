@@ -27,10 +27,13 @@ pub enum SessionConfigError {
     Keyring,
 }
 
-/// Stores one opaque local Authorization value per profile in the native credential store.
+/// Stores one opaque local Authorization value per profile: sealed in the vault when a file is
+/// given and the vault is open, else in the native credential store. An entry left in the OS
+/// store from before moves into the vault on first load.
 pub struct SessionKeyring {
     #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
     entry: keyring::Entry,
+    file: Option<std::path::PathBuf>,
 }
 
 impl SessionKeyring {
@@ -66,14 +69,45 @@ impl SessionKeyring {
             let entry = store
                 .and_then(|store| store.build(service, profile, None))
                 .map_err(keyring_error)?;
-            Ok(Self { entry })
+            Ok(Self { entry, file: None })
         }
         #[cfg(not(any(windows, target_os = "macos", target_os = "ios", target_os = "linux")))]
         Err(SessionConfigError::UnsupportedKeyring)
     }
 
+    /// Keeps the secret in `file` inside the open vault instead of the OS store.
+    pub fn sealed_at(mut self, file: std::path::PathBuf) -> Self {
+        self.file = Some(file);
+        self
+    }
+
+    /// The vault file, when it is the store to use now.
+    fn vault_file(&self) -> Option<&Path> {
+        self.file.as_deref().filter(|_| napas_core::vault::is_open())
+    }
+
+    /// The raw secret: from the vault file, else the OS store (moved into the vault if open).
+    #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
+    fn secret(&self) -> Result<zeroize::Zeroizing<Vec<u8>>, SessionConfigError> {
+        let Some(file) = self.vault_file() else {
+            return Ok(zeroize::Zeroizing::new(self.entry.get_secret().map_err(keyring_error)?));
+        };
+        if let Some(secret) = napas_core::vault::load_secret(file).map_err(|_| SessionConfigError::Keyring)? {
+            return Ok(secret);
+        }
+        let secret = zeroize::Zeroizing::new(self.entry.get_secret().map_err(keyring_error)?);
+        // Move, not copy: once sealed in the vault the OS store forgets it.
+        if napas_core::vault::save_secret(file, &secret).is_ok() {
+            let _ = self.entry.delete_credential();
+        }
+        Ok(secret)
+    }
+
     pub fn save(&self, authorization: &str) -> Result<(), SessionConfigError> {
         authorization_header(authorization.as_bytes())?;
+        if let Some(file) = self.vault_file() {
+            return napas_core::vault::save_secret(file, authorization.as_bytes()).map_err(|_| SessionConfigError::Keyring);
+        }
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
         return self
             .entry
@@ -92,7 +126,7 @@ impl SessionKeyring {
     pub fn load_secret(&self) -> Result<SessionSecret, SessionConfigError> {
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
         {
-            let bytes = zeroize::Zeroizing::new(self.entry.get_secret().map_err(keyring_error)?);
+            let bytes = self.secret()?;
             std::str::from_utf8(&bytes)
                 .ok()
                 .and_then(|text| SessionSecret::new(text).ok())
@@ -105,7 +139,7 @@ impl SessionKeyring {
     pub fn load(&self) -> Result<HeaderValue, SessionConfigError> {
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
         {
-            let secret = zeroize::Zeroizing::new(self.entry.get_secret().map_err(keyring_error)?);
+            let secret = self.secret()?;
             authorization_header(&secret)
         }
         #[cfg(not(any(windows, target_os = "macos", target_os = "ios", target_os = "linux")))]
@@ -113,6 +147,9 @@ impl SessionKeyring {
     }
 
     pub fn remove(&self) -> Result<(), SessionConfigError> {
+        if let Some(file) = self.vault_file() {
+            napas_core::vault::remove_secret(file).map_err(|_| SessionConfigError::Keyring)?;
+        }
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
         return match self.entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

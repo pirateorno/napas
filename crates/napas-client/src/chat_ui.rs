@@ -45,7 +45,7 @@ mod island;
 mod notifications;
 #[cfg(all(windows, feature = "telegram"))]
 mod taskbar;
-#[cfg(all(windows, feature = "telegram"))]
+#[cfg(all(windows, feature = "spotify"))]
 mod music;
 #[cfg(feature = "telegram")]
 mod moderation;
@@ -62,7 +62,7 @@ mod camera;
 mod compose;
 #[cfg(feature = "telegram")]
 mod links;
-#[cfg(all(windows, feature = "telegram"))]
+#[cfg(all(windows, feature = "link-inspector"))]
 mod inspector;
 #[cfg(feature = "telegram")]
 mod media;
@@ -480,9 +480,9 @@ pub struct ChatUi {
     /// Whether the open profile's person is watched by the presence tracker (None: not known yet).
     profile_watched: Option<bool>,
     /// Link inspector: the unwound redirect chain of the open link, or why it failed.
-    #[cfg(all(windows, feature = "telegram"))]
+    #[cfg(all(windows, feature = "link-inspector"))]
     link_hops: Option<Result<Vec<crate::link_worker::Hop>, String>>,
-    #[cfg(all(windows, feature = "telegram"))]
+    #[cfg(all(windows, feature = "link-inspector"))]
     link_incoming: ToUIReceiver<crate::link_worker::Unwound>,
     /// Forums whose topic list was asked for and has not failed since.
     #[cfg(feature = "telegram")]
@@ -610,7 +610,7 @@ pub struct ChatUi {
     notifications: notifications::Notifications,
     #[cfg(all(windows, feature = "telegram"))]
     badge: taskbar::Badge,
-    #[cfg(all(windows, feature = "telegram"))]
+    #[cfg(all(windows, feature = "spotify"))]
     music: music::Music,
     peer_typing: Option<EntityId>,
     peer_timer: Timer,
@@ -1280,7 +1280,7 @@ impl App {
         self.ui
             .label(cx, ids!(profile_path))
             .set_text(cx, &profile.display().to_string());
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         if self.chat.music.outgoing.is_none() {
             self.start_music(cx);
         }
@@ -1490,9 +1490,13 @@ fn avatar_photo_is_shared_by_chat_list_header_and_message_rows() {
     }
 }
 
-fn local_time(milliseconds: i64) -> Option<chrono::DateTime<chrono::Local>> {
-    chrono::DateTime::from_timestamp_millis(milliseconds)
-        .map(|time| time.with_timezone(&chrono::Local))
+fn local_time(milliseconds: i64) -> Option<jiff::ZonedDateTime> {
+    Some(jiff::Timestamp::from_millisecond(milliseconds).ok()?.to_zoned_datetime(jiff::tz::TimeZone::system()))
+}
+
+/// This PC's UTC offset now, in seconds.
+fn local_offset_seconds() -> i32 {
+    jiff::ZonedDateTime::now().offset().seconds()
 }
 
 #[cfg(feature = "telegram")]
@@ -1506,12 +1510,12 @@ fn presence_label(presence: napas_telegram::UserPresence, now: i64) -> Option<St
             }
             let time = local_time(i64::from(time) * 1_000)?;
             let now = local_time(now * 1_000)?;
-            let format = if time.date_naive() == now.date_naive() {
+            let format = if time.date() == now.date() {
                 "%H:%M"
             } else {
                 "%d.%m.%Y %H:%M"
             };
-            Some(format!("Был(а) в {}", time.format(format)))
+            Some(format!("Был(а) в {}", time.strftime(format)))
         }
         UserPresence::Recently => Some("Был(а) недавно".into()),
         UserPresence::LastWeek => Some("Был(а) на этой неделе".into()),
@@ -1531,17 +1535,16 @@ fn receipt_id(message: &UnifiedMessage) -> Option<i32> {
 
 fn dialog_time(milliseconds: i64) -> String {
     local_time(milliseconds).map_or_else(String::new, |time| {
-        let format = if time.date_naive() == chrono::Local::now().date_naive() {
+        let format = if time.date() == jiff::ZonedDateTime::now().date() {
             "%H:%M"
         } else {
             "%d.%m.%y"
         };
-        time.format(format).to_string()
+        time.strftime(format).to_string()
     })
 }
 
-fn date_title(date: chrono::NaiveDate) -> String {
-    use chrono::Datelike;
+fn date_title(date: jiff::civil::Date) -> String {
     const MONTHS: [&str; 12] = [
         "января",
         "февраля",
@@ -1556,8 +1559,8 @@ fn date_title(date: chrono::NaiveDate) -> String {
         "ноября",
         "декабря",
     ];
-    let title = format!("{} {}", date.day(), MONTHS[date.month0() as usize]);
-    if date.year() == chrono::Local::now().year() {
+    let title = format!("{} {}", date.day(), MONTHS[date.month() as usize - 1]);
+    if date.year() == jiff::ZonedDateTime::now().year() {
         title
     } else {
         format!("{title} {}", date.year())
@@ -1876,9 +1879,9 @@ fn open_link(_: &mut Cx, url: &str) {
 impl App {
     /// A web link from a message: shown in the link inspector first where it exists.
     pub(crate) fn open_web_link(&mut self, cx: &mut Cx, url: &str) {
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "link-inspector"))]
         self.inspect_link(cx, url);
-        #[cfg(not(all(windows, feature = "telegram")))]
+        #[cfg(not(all(windows, feature = "link-inspector")))]
         open_link(cx, url);
     }
 }

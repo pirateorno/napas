@@ -228,19 +228,16 @@ async fn route(
     };
     match (method, message) {
         ("POST", None) => {
-            let timestamp =
-                chrono::DateTime::from_timestamp_millis(napas_discord::local::unix_millis())
-                    .expect("current timestamp");
+            let timestamp = napas_discord::local::unix_millis();
             // Snowflake layout with enough distinct low bits for this local process.
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let base = timestamp
-                .timestamp_millis()
                 .saturating_sub(1_420_070_400_000) as u64;
             let id = ((base << 22)
                 | (NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 0x3fffff))
                 .to_string();
             let mut row = json!({"id":id,"channel_id":channel,"author":user,"content":content,
-                "timestamp":timestamp.to_rfc3339(),"attachments":[]});
+                "timestamp":jiff::Timestamp::from_millisecond(timestamp).expect("current timestamp").to_string(),"attachments":[]});
             if let Some(reference) = request.get("message_reference") {
                 row.as_object_mut()
                     .unwrap()
@@ -256,10 +253,9 @@ async fn route(
             }) else {
                 return not_found();
             };
-            let edited =
-                chrono::DateTime::from_timestamp_millis(napas_discord::local::unix_millis())
-                    .expect("current timestamp")
-                    .to_rfc3339();
+            let edited = jiff::Timestamp::from_millisecond(napas_discord::local::unix_millis())
+                .expect("current timestamp")
+                .to_string();
             let object = row.as_object_mut().unwrap();
             object.insert("content", Value::from(content));
             object.insert("edited_timestamp", Value::from(edited.as_str()));

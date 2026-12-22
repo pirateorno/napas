@@ -1,5 +1,4 @@
 use super::*;
-use chrono::{Local, NaiveDateTime};
 
 const FORMAT: &str = "%d.%m.%Y %H:%M";
 
@@ -12,9 +11,10 @@ pub(super) struct Pending {
 }
 
 fn timestamp(date: &str, now: i64) -> Option<i64> {
-    let local = NaiveDateTime::parse_from_str(date.trim(), FORMAT).ok()?;
+    let local = jiff::civil::DateTime::strptime(FORMAT, date.trim()).ok()?;
     // Reject non-existent or ambiguous local times around DST changes.
-    let at = local.and_local_timezone(Local).single()?.timestamp();
+    let zone = jiff::tz::TimeZone::system();
+    let at = zone.to_ambiguous_timestamp(local).unambiguous().ok()?.as_second();
     (at >= now.saturating_add(60) && at < i64::from(i32::MAX - 1)).then_some(at)
 }
 
@@ -44,12 +44,11 @@ impl App {
                     .chat
                     .sleep_wake
                     .filter(|wake| *wake > unix_millis() / 1000 + 60)
-                    .and_then(|wake| chrono::DateTime::from_timestamp(wake, 0))
-                    .map(|wake| wake.with_timezone(&Local));
-                let default = wake.unwrap_or_else(|| Local::now() + chrono::Duration::minutes(11));
+                    .and_then(|wake| local_time(wake * 1000));
+                let default = wake.unwrap_or_else(|| jiff::ZonedDateTime::now() + jiff::SignedDuration::from_mins(11));
                 self.ui
                     .text_input(cx, ids!(schedule_date))
-                    .set_text(cx, &default.format(FORMAT).to_string());
+                    .set_text(cx, &default.strftime(FORMAT).to_string());
             }
             self.refresh_chat(cx);
             return true;
@@ -65,7 +64,7 @@ impl App {
     /// prefills scheduled sending with the wake-up time. Returns whether sending must stop.
     pub(super) fn legend_asleep(&mut self, cx: &mut Cx, channel: &EntityId) -> bool {
         let now = unix_millis() / 1000;
-        let local = Local::now().offset().local_minus_utc();
+        let local = local_offset_seconds();
         let passport = self.persona_passport();
         let Some(wake) = passport.asleep_until(now, local) else {
             return false;
@@ -147,7 +146,7 @@ fn schedule_uses_local_time_and_rejects_invalid_or_out_of_range_dates() {
     let date = "12.01.2030 15:45";
     let at = timestamp(date, 0).unwrap();
     assert_eq!(
-        local_time(at * 1000).unwrap().format(FORMAT).to_string(),
+        local_time(at * 1000).unwrap().strftime(FORMAT).to_string(),
         date
     );
     assert_eq!(timestamp(date, at - 59), None);

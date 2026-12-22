@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+napas-core.workspace = true
 base64 = "0.23"
 dotenvy = "0.15"
 getrandom = "0.4.4"

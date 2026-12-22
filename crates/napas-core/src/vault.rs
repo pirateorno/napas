@@ -3,7 +3,11 @@
 //! `vault.bin` = magic | salt | Argon2 m/t/p | nonce | XChaCha20-Poly1305(DEK).
 //! The header is the AEAD's associated data, so a tampered salt or cost fails like a wrong password.
 
-use std::{io, path::Path, sync::RwLock};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::RwLock,
+};
 
 #[cfg(windows)]
 mod tpm;
@@ -35,9 +39,9 @@ pub enum VaultError {
     Io(#[from] io::Error),
 }
 
-/// The data key; wiped from memory when dropped (copies too).
+/// The data key and its profile root; the key is wiped from memory when dropped (copies too).
 #[derive(Clone)]
-pub struct Key(Zeroizing<[u8; 32]>);
+pub struct Key(Zeroizing<[u8; 32]>, PathBuf);
 
 impl Key {
     /// Makes this key encrypt the profile's files (SQLite, snapshot, media, Telegram session).
@@ -46,6 +50,7 @@ impl Key {
         *DATA_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"napas/files"));
         *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = Some(subkey(&self.0, b"napas/sqlite"));
         *FINGERPRINT.write().unwrap_or_else(|poison| poison.into_inner()) = Some(*subkey(&self.0, b"napas/fingerprint"));
+        *ROOT.write().unwrap_or_else(|poison| poison.into_inner()) = Some(self.1.clone());
         #[cfg(windows)]
         for slot in [&DATA_KEY, &DATABASE_KEY] {
             // Keeps the keys' page in RAM: never written to pagefile.sys (hiberfil.sys can still hold it).
@@ -74,6 +79,39 @@ pub fn deactivate() {
     *DATABASE_KEY.write().unwrap_or_else(|poison| poison.into_inner()) = None;
 }
 
+/// The vault is open now: secrets then live in sealed files, not in the OS keyring.
+pub fn is_open() -> bool {
+    DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).is_some()
+}
+
+/// Saves a secret (a token) sealed into `path`. Refused with the vault closed: a token is never
+/// written in plaintext.
+pub fn save_secret(path: &Path, secret: &[u8]) -> io::Result<()> {
+    if !is_open() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт"));
+    }
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    crate::storage::persist(path, &[&seal(path, secret)?])
+}
+
+/// The secret saved at `path`, None when there is none.
+pub fn load_secret(path: &Path) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(Zeroizing::new(unseal(path, bytes)?))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn remove_secret(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Not secret: identifies the vault opened first, so another one is refused after a lock.
 static FINGERPRINT: RwLock<Option<[u8; 32]>> = RwLock::new(None);
 
@@ -89,8 +127,24 @@ fn was_opened() -> bool {
 
 static DATA_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
 static DATABASE_KEY: RwLock<Option<Zeroizing<[u8; 32]>>> = RwLock::new(None);
-/// Prefix of files sealed with the data key.
+/// The open vault's profile root: sealed files are bound to their path inside it.
+static ROOT: RwLock<Option<PathBuf>> = RwLock::new(None);
+/// Prefix of files sealed with the data key, bound to nothing (read only, for older profiles).
 const SEALED: &[u8; 10] = b"NAPAS-ENC1";
+/// Prefix of files sealed for their own path: the AEAD's associated data names the file
+/// relative to the profile root, so a file copied over another one (another purpose, another
+/// Persona's copy) fails to open instead of being read as the wrong thing.
+const SEALED_AT: &[u8; 10] = b"NAPAS-ENC2";
+
+/// Associated data for `path`: the prefix and the path inside the profile, `/`-separated.
+fn context(path: &Path) -> Vec<u8> {
+    let root = ROOT.read().unwrap_or_else(|poison| poison.into_inner());
+    let inside = root.as_deref().and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
+    let mut aad = SEALED_AT.to_vec();
+    aad.push(0);
+    aad.extend(inside.to_string_lossy().replace('\\', "/").bytes());
+    aad
+}
 
 fn subkey(key: &[u8; 32], purpose: &[u8]) -> Zeroizing<[u8; 32]> {
     use blake2::{Blake2sMac256, digest::Mac};
@@ -104,54 +158,60 @@ pub(crate) fn database_key() -> Option<Zeroizing<[u8; 32]>> {
     DATABASE_KEY.read().unwrap_or_else(|poison| poison.into_inner()).clone()
 }
 
-/// Encrypts file contents with the open vault's key; without a vault they stay as they are.
-pub fn seal(plain: &[u8]) -> io::Result<Vec<u8>> {
+/// Encrypts the contents of the file at `path` with the open vault's key, bound to that path;
+/// without a vault they stay as they are.
+pub fn seal(path: &Path, plain: &[u8]) -> io::Result<Vec<u8>> {
     match DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
-        Some(key) => seal_with(key, plain),
+        Some(key) => seal_with(key, &context(path), plain),
         None if was_opened() => Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")),
         None => Ok(plain.to_vec()),
     }
 }
 
-/// Decrypts what [`seal`] wrote. With the vault open a plaintext file is refused: it can only
-/// have been planted.
-pub fn unseal(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+/// Decrypts what [`seal`] wrote for `path`. With the vault open a plaintext file is refused:
+/// it can only have been planted. Files from before path binding (`NAPAS-ENC1`) still open and
+/// move to the new format on their next write.
+pub fn unseal(path: &Path, bytes: Vec<u8>) -> io::Result<Vec<u8>> {
     let key = DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner());
-    if !bytes.starts_with(SEALED) {
+    let aad = if bytes.starts_with(SEALED_AT) {
+        context(path)
+    } else if bytes.starts_with(SEALED) {
+        SEALED.to_vec()
+    } else {
         return if key.is_none() && !was_opened() {
             Ok(bytes)
         } else {
             Err(io::Error::new(io::ErrorKind::InvalidData, "незашифрованный файл в защищённом профиле"))
         };
-    }
+    };
     match key.as_ref() {
-        Some(key) => open_with(key, &bytes),
+        Some(key) => open_with(key, &aad, &bytes),
         None => Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")),
     }
 }
 
-fn seal_with(key: &[u8; 32], plain: &[u8]) -> io::Result<Vec<u8>> {
+fn seal_with(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> io::Result<Vec<u8>> {
     let mut nonce = [0; NONCE];
     getrandom::fill(&mut nonce).map_err(io::Error::other)?;
     let sealed = XChaCha20Poly1305::new(key.into())
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad: SEALED })
+        .encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad })
         .map_err(|_| io::Error::other("encrypt"))?;
-    let mut bytes = Vec::with_capacity(SEALED.len() + NONCE + sealed.len());
-    bytes.extend_from_slice(SEALED);
+    let mut bytes = Vec::with_capacity(SEALED_AT.len() + NONCE + sealed.len());
+    bytes.extend_from_slice(&aad[..SEALED_AT.len()]);
     bytes.extend_from_slice(&nonce);
     bytes.extend_from_slice(&sealed);
     Ok(bytes)
 }
 
-fn open_with(key: &[u8; 32], bytes: &[u8]) -> io::Result<Vec<u8>> {
+fn open_with(key: &[u8; 32], aad: &[u8], bytes: &[u8]) -> io::Result<Vec<u8>> {
     let rest = &bytes[SEALED.len()..];
     if rest.len() < NONCE + 16 {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "обрезанный файл"));
     }
     let (nonce, sealed) = rest.split_at(NONCE);
     XChaCha20Poly1305::new(key.into())
-        .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: SEALED })
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "файл повреждён или чужой ключ"))
+        .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad })
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "файл повреждён, чужой ключ или чужое место"))
 }
 
 pub fn exists(profile: &Path) -> bool {
@@ -168,7 +228,7 @@ pub fn create(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
     getrandom::fill(&mut dek[..]).map_err(io::Error::other)?;
     // No-clobber: two first launches racing through Argon2 must not overwrite each other's DEK.
     wrap(profile, password, &dek, false)?;
-    Ok(Key(dek))
+    Ok(Key(dek, profile.to_path_buf()))
 }
 
 /// Re-wraps the same DEK under a new password: only `vault.bin` changes, no data is re-encrypted.
@@ -224,7 +284,7 @@ pub fn unlock(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
     );
     let mut key = Zeroizing::new([0; 32]);
     key.copy_from_slice(&dek);
-    Ok(Key(key))
+    Ok(Key(key, profile.to_path_buf()))
 }
 
 fn derive(password: &[u8], salt: &[u8], [m, t, p]: [u32; 3]) -> Result<Zeroizing<[u8; 32]>, VaultError> {
@@ -239,6 +299,17 @@ fn derive(password: &[u8], salt: &[u8], [m, t, p]: [u32; 3]) -> Result<Zeroizing
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_unbound_files_still_open() {
+        // `NAPAS-ENC1` files, from before path binding, use the bare prefix as associated data.
+        let key = [7; 32];
+        let mut legacy = seal_with(&key, SEALED, b"old").unwrap();
+        assert!(legacy.starts_with(SEALED));
+        assert_eq!(open_with(&key, SEALED, &legacy).unwrap(), b"old");
+        legacy[SEALED.len() + NONCE] ^= 1;
+        assert!(open_with(&key, SEALED, &legacy).is_err());
+    }
 
     #[test]
     fn unlocks_only_with_the_right_password() {
@@ -264,11 +335,13 @@ mod tests {
     #[test]
     fn sealed_files_need_the_same_key() {
         let key = [7; 32];
-        let sealed = seal_with(&key, b"secret").unwrap();
-        assert!(sealed.starts_with(SEALED) && !sealed.windows(6).any(|w| w == b"secret"));
-        assert_eq!(open_with(&key, &sealed).unwrap(), b"secret");
-        assert!(open_with(&[8; 32], &sealed).is_err());
-        assert!(open_with(&key, &sealed[..SEALED.len() + 5]).is_err());
+        let aad = context(Path::new("a/file"));
+        let sealed = seal_with(&key, &aad, b"secret").unwrap();
+        assert!(sealed.starts_with(SEALED_AT) && !sealed.windows(6).any(|w| w == b"secret"));
+        assert_eq!(open_with(&key, &aad, &sealed).unwrap(), b"secret");
+        assert!(open_with(&[8; 32], &aad, &sealed).is_err());
+        assert!(open_with(&key, &aad, &sealed[..SEALED.len() + 5]).is_err());
+        assert!(open_with(&key, &context(Path::new("a/other")), &sealed).is_err());
         assert_ne!(*subkey(&key, b"a"), *subkey(&key, b"b"));
     }
 

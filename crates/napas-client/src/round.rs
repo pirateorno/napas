@@ -522,9 +522,13 @@ mod tests {
         for i in 0..45u64 {
             let mut nv12 = vec![128u8; SIDE * SIDE * 3 / 2];
             nv12[..SIDE * SIDE].fill(40 + i as u8 * 4);
-            encoder.push(nv12, 1_000 + i * 33_333_333, VideoMatrix::Bt601);
-            // The queue drops frames when full; pace like a camera would.
-            std::thread::sleep(Duration::from_millis(33));
+            // The queue drops frames when full (right for a camera, flaky for a test on a busy
+            // PC): offer each frame again until the encoder takes it.
+            let before = encoder.last_pts;
+            while encoder.last_pts == before {
+                encoder.push(nv12.clone(), 1_000 + i * 33_333_333, VideoMatrix::Bt601);
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         let audio: Vec<f32> = (0..44_100).map(|i| (i as f32 * 0.06).sin() * 0.3).collect();
         let file = encoder
@@ -544,7 +548,7 @@ mod tests {
             timestamp_ns: 0,
             width: 4,
             height: 2,
-            pixels: vec![0xffff_0000, 0xffff_0000, 0xffff_ffff, 0xffff_ffff].repeat(2),
+            pixels: [0xffff_0000, 0xffff_0000, 0xffff_ffff, 0xffff_ffff].repeat(2),
         };
         let mut out = Vec::new();
         assert!(bgra_square_nv12(&frame, 2, &mut out));

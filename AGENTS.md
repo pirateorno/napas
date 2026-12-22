@@ -50,7 +50,7 @@ napas/
    - `events.rs` — `EventBus` на ограниченном `tokio::sync::broadcast` (`NapasEvent`, `ConnectionState`).
    - `extensions.rs` — трейты-заглушки для будущих модулей без затягивания их зависимостей в ядро: `AudioEngine`, `McpRegistry`, `SyncEngine`, `PluginHost`.
    - `markdown.rs` — общий разбор Markdown (`pulldown-cmark`).
-   - `vault.rs` — сейф мастер-пароля: Argon2id → KEK → случайный DEK в `vault.bin` профиля (XChaCha20-Poly1305, заголовок — AAD, стоимость Argon2 из файла ограничена). После `Key::activate()` подключи DEK шифруют профиль: `vault::seal`/`unseal` для `state.rkyv`, `MediaCache` и `telegram.session` (при открытом сейфе незашифрованный файл или база отклоняются: миграции нет), ключ SQLite — в `storage::connect`. `vault/tpm.rs` (Windows) — вход по PIN: DEK дополнительно обёрнут RSA-ключом в TPM (`vault.tpm`); тест с настоящим TPM помечен `#[ignore]`, т.к. тратит попытку счётчика блокировки.
+   - `vault.rs` — сейф мастер-пароля: Argon2id → KEK → случайный DEK в `vault.bin` профиля (XChaCha20-Poly1305, заголовок — AAD, стоимость Argon2 из файла ограничена). После `Key::activate()` подключи DEK шифруют профиль: `vault::seal`/`unseal` для `state.rkyv`, `MediaCache` и `telegram.session` (при открытом сейфе незашифрованный файл или база отклоняются: миграции нет), ключ SQLite — в `storage::connect`. `vault/tpm.rs` (Windows) — вход по PIN: DEK дополнительно обёрнут RSA-ключом в TPM (`vault.tpm`); тест с настоящим TPM помечен `#[ignore]`, т.к. тратит попытку счётчика блокировки. Файлы запечатываются под свой путь (`NAPAS-ENC2`: AAD — путь внутри профиля, файл, скопированный на чужое место или в другую Персону, не откроется); старые `NAPAS-ENC1` читаются и переписываются при следующей записи. Токены Discord (`<папка Персоны>/discord.token`) и Spotify (`spotify.token` в корне) — `vault::save_secret`/`load_secret`; запись из keyring при первом чтении переезжает в сейф.
    - **Бывший Prism:** всё в коде, файлах и ОС называется Napas (крейты `napas-*`, сигнатуры `NAPAS-*`, keyring `napas-*`, переменные `NAPAS_*`).
    - `links.rs` — инспектор ссылок без сети: очистка трекеров, предупреждения, разбор редиректов. Сеть — в `napas-client/src/link_worker.rs` (`wreq` + socks5h прокси персоны), окно — `chat_ui/inspector.rs`; веб-ссылки открывай через `App::open_web_link`, не `open_link` напрямую.
    - `personas.rs` — Группы и Персоны: `Registry` в `personas.json` (запечатан сейфом). Данные Персоны — в `personas/<id>/`, а у первой (`main`) — в корне профиля. Корень (`chat_worker::profile()`) хранит только общее: `vault.bin`, `vault.tpm`, `personas.json`.
@@ -64,7 +64,7 @@ napas/
    - **SQLite = SQLite3 Multiple Ciphers:** `vendor/libsqlite3-sys` (форк 0.41.0 через `[patch.crates-io]`) собирает `sqlite3mc-src` вместо обычного `sqlite3.c`. При обновлении `rusqlite` обнови и форк, иначе шифрование базы пропадёт.
    - `chat_worker.rs` + `chat_worker/{network.rs, telegram.rs}`, `login_worker.rs` — фоновые Tokio-воркеры; обновление UI идёт через `ToUISender<Response>` + `SignalToUI`.
    - Фичи в `crates/napas-client/Cargo.toml`:
-     - `default = ["fixture-preview", "telegram"]` — без BoringSSL на Android; на Windows BoringSSL приходит всегда через `napas-spotify` (вкладка «Музыка», `NAPAS_SPOTIFY_CLIENT_ID` в `.env`).
+     - `default = ["fixture-preview", "telegram", "spotify", "link-inspector"]`. `spotify` (вкладка «Музыка») и `link-inspector` (инспектор ссылок) тянут BoringSSL на Windows; без них сборка обходится без него.
      - `fixture-preview` — предпросмотр на данных `services/napas-discord/tests/sample_ready.json`.
      - `telegram` — интеграция с `napas-telegram`, декодирование картинок (`image`), буфер обмена (`arboard`) и диалог файлов (`rfd`) на десктопе.
      - `discord-login` — включает нативный экран входа Discord (`napas-discord/transport` + BoringSSL) и модули `chat_worker/network.rs` и `login_worker.rs` (`network`).
@@ -141,6 +141,9 @@ cargo check --locked -p napas-client --features discord-login
 
 # Проверка TLS-зависимостей (запрет openssl-sys, наличие boring-sys/btls-sys)
 ./scripts/check-tls-deps.ps1
+
+# Всё сразу: 6 комбинаций фич по очереди (-j 2), тесты, Clippy, cargo audit, TLS. -Quick — без тестов
+./scripts/check-all.ps1
 
 # Сборка нативной библиотеки для Android ARM64 (NDK 27.1+, API 29)
 cargo rustc --locked -p napas-client --lib --target aarch64-linux-android --crate-type cdylib

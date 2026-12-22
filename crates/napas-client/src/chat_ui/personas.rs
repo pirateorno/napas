@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use makepad_widgets::*;
 use napas_core::personas::Registry;
 
-use super::ChatUi;
 use crate::{App, chat_worker};
 
 // shortcut: the menus have fixed rows, 8 groups and 12 people per group are shown; make them PortalLists if more are needed.
@@ -32,7 +31,7 @@ impl App {
         let active_group = self.personas.persona(&self.personas.active).map(|(group, _)| group.id.clone());
         for (index, row) in PERSONA_GROUP_ROWS.iter().enumerate() {
             let group = self.personas.groups.get(index);
-            let button = self.ui.button(cx, *row);
+            let button = self.ui.button(cx, row);
             button.set_visible(cx, group.is_some());
             if let Some(group) = group {
                 let mark = if Some(&group.id) == active_group.as_ref() { "• " } else { "" };
@@ -62,7 +61,7 @@ impl App {
         let (row, menu) = (row.clipped_rect(cx), menu.clipped_rect(cx));
         for (slot, row_id) in PERSONA_PEOPLE_ROWS.iter().enumerate() {
             let persona = group.personas.get(slot);
-            let button = self.ui.button(cx, *row_id);
+            let button = self.ui.button(cx, row_id);
             button.set_visible(cx, persona.is_some());
             if let Some(persona) = persona {
                 let mark = if persona.id == self.personas.active { "✓ " } else { "" };
@@ -94,7 +93,7 @@ impl App {
         match event {
             Event::MouseMove(mouse) => {
                 let hovered = PERSONA_GROUP_ROWS.iter().position(|row| {
-                    let button = self.ui.widget(cx, *row);
+                    let button = self.ui.widget(cx, row);
                     button.visible() && super::area_contains(cx, button.area(), mouse.abs)
                 });
                 if let Some(index) = hovered {
@@ -203,13 +202,13 @@ impl App {
         }
         // A click on a group opens its people too, for touch where there is no hover.
         for (index, row) in PERSONA_GROUP_ROWS.iter().enumerate() {
-            if self.ui.button(cx, *row).clicked(actions) {
+            if self.ui.button(cx, row).clicked(actions) {
                 self.show_persona_people(cx, index);
                 return true;
             }
         }
         for (index, row) in PERSONA_PEOPLE_ROWS.iter().enumerate() {
-            if self.ui.button(cx, *row).clicked(actions) {
+            if self.ui.button(cx, row).clicked(actions) {
                 let id = self.persona_menu_group.and_then(|group| self.personas.groups.get(group)).and_then(|group| group.personas.get(index)).map(|persona| persona.id.clone());
                 self.close_persona_menu(cx);
                 if let Some(id) = id {
@@ -414,11 +413,11 @@ impl App {
             self.cancel_recording(cx);
             self.chat.voice.shutdown(cx);
         }
-        #[cfg_attr(not(all(windows, feature = "telegram")), allow(unused_mut))]
-        let mut old = std::mem::replace(&mut self.chat, ChatUi::default());
-        #[cfg(not(all(windows, feature = "telegram")))]
+        #[cfg_attr(not(all(windows, feature = "spotify")), allow(unused_mut))]
+        let mut old = std::mem::take(&mut self.chat);
+        #[cfg(not(all(windows, feature = "spotify")))]
         let _ = keep_music;
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         if keep_music {
             self.chat.music = std::mem::take(&mut old.music);
         }

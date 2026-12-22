@@ -8,7 +8,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use chrono::DateTime;
 use url::Url;
 use wreq::header::{COOKIE, HeaderMap, HeaderValue, SET_COOKIE};
 
@@ -160,9 +159,9 @@ fn parse_set_cookie(raw: &str, request_path: &str, now: u64) -> Option<ParsedCoo
             max_age = Some(secs);
         } else if key.eq_ignore_ascii_case("expires")
             && let Some(raw_date) = attr_val
-            && let Ok(parsed) = DateTime::parse_from_rfc2822(raw_date)
+            && let Ok(parsed) = jiff::fmt::rfc2822::parse(raw_date)
         {
-            let ts = parsed.timestamp().max(0) as u64;
+            let ts = parsed.timestamp().as_second().max(0) as u64;
             expires = Some(ts.min(now.saturating_add(MAX_LIFETIME.as_secs())));
         }
     }

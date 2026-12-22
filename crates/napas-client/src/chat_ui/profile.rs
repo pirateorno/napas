@@ -219,7 +219,7 @@ impl App {
         let watch = self.ui.button(cx, ids!(profile_watch));
         watch.set_visible(cx, true);
         watch.set_text(cx, if watched { "Не следить" } else { "Следить" });
-        let summary = presence_summary(&spans, unix_millis() / 1000, chrono::Local::now().offset().local_minus_utc());
+        let summary = presence_summary(&spans, unix_millis() / 1000, local_offset_seconds());
         let label = self.ui.label(cx, ids!(profile_presence));
         label.set_visible(cx, watched || !spans.is_empty());
         label.set_text(cx, &summary);

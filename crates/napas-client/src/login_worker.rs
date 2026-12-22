@@ -67,7 +67,12 @@ pub fn start(
     proxy: Option<String>,
 ) -> Option<SyncSender<LoginCommand>> {
     let path = std::env::var_os("NAPAS_ENV_FILE").map_or_else(|| ".env".into(), Into::into);
-    Some(network::start_at(output, path, persona, proxy))
+    // The token lives in the Persona's folder, sealed by the vault.
+    let folder = napas_core::personas::Registry::directory(
+        &crate::chat_worker::profile(),
+        persona.as_deref().unwrap_or(napas_core::personas::MAIN),
+    );
+    Some(network::start_at(output, path, persona, proxy, folder.join("discord.token")))
 }
 
 #[cfg(feature = "discord-login")]
@@ -146,6 +151,15 @@ pub(super) mod network {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        // The detail (server replies) is sealed by the open vault, as in crashes.log; only the
+        // time and the step stay readable.
+        let detail = match napas_core::vault::seal(&path, detail.as_bytes()) {
+            Ok(sealed) if napas_core::vault::is_open() => sealed.iter().map(|byte| format!("{byte:02x}")).collect(),
+            // No vault in this process (the loopback bench): plain, as before.
+            Ok(_) => detail.to_owned(),
+            // Locked: nothing readable is written.
+            Err(_) => String::new(),
+        };
         let line = format!("{timestamp} {attempt}: {detail}\n");
         let append = || -> io::Result<()> {
             fs::create_dir_all(folder)?;
@@ -165,6 +179,7 @@ pub(super) mod network {
         env: PathBuf,
         persona: Option<String>,
         proxy: Option<String>,
+        token_file: PathBuf,
     ) -> SyncSender<LoginCommand> {
         let (send, recv) = mpsc::sync_channel(8);
         std::thread::spawn(move || {
@@ -181,7 +196,7 @@ pub(super) mod network {
                 }
             };
             let (config, keyring) = match TransportConfig::login_settings(&env, persona.as_deref()) {
-                Ok((config, keyring)) => (config.with_proxy(proxy), keyring),
+                Ok((config, keyring)) => (config.with_proxy(proxy), keyring.sealed_at(token_file)),
                 Err(error) => {
                     let _ = output.send(LoginEvent::Unavailable(format!(
                         "Вход недоступен: {}",

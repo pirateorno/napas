@@ -34,7 +34,7 @@ fn recent_file() -> std::path::PathBuf {
 pub(super) fn load_recent() -> Vec<String> {
     let text = std::fs::read(recent_file())
         .ok()
-        .and_then(|bytes| napas_core::vault::unseal(bytes).ok())
+        .and_then(|bytes| napas_core::vault::unseal(&recent_file(), bytes).ok())
         .and_then(|plain| String::from_utf8(plain).ok())
         .unwrap_or_default();
     text.split('\n').filter(|emoji| !emoji.is_empty()).take(RECENT).map(str::to_owned).collect()
@@ -48,7 +48,7 @@ fn remember(recent: &mut Vec<String>, emoji: &str) {
 
 fn save_recent(recent: &[String]) {
     // Best effort: losing the recent row is harmless.
-    if let Ok(sealed) = napas_core::vault::seal(recent.join("\n").as_bytes()) {
+    if let Ok(sealed) = napas_core::vault::seal(&recent_file(), recent.join("\n").as_bytes()) {
         let _ = std::fs::write(recent_file(), sealed);
     }
 }

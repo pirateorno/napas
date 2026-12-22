@@ -62,7 +62,7 @@ fn glyph() -> TrayImage {
             // Rounded body 3..29 x 4..23, radius 6, and a tail down to the left.
             let (dx, dy) = ((x - 16.0).abs() - 7.0, (y - 13.5).abs() - 3.5);
             let body = (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0)) - 6.0;
-            let tail = (x >= 7.0 && y >= 20.0 && y <= 28.0 && x <= 7.0 + (28.0 - y) * 0.9) as u8 as f32;
+            let tail = (x >= 7.0 && (20.0..=28.0).contains(&y) && x <= 7.0 + (28.0 - y) * 0.9) as u8 as f32;
             let inside = (0.5 - body).clamp(0.0, 1.0).max(tail);
             (inside * 255.0) as u8
         })

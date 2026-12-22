@@ -73,7 +73,7 @@ impl MediaCache {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "файл кэша больше бюджета"));
         }
         self.insert(key, length);
-        Ok(Some(Sealed { file: Some((file, self.budget)), plain: io::Cursor::new(Vec::new()) }))
+        Ok(Some(Sealed { file: Some((file, self.budget, self.path(key))), plain: io::Cursor::new(Vec::new()) }))
     }
 
     pub fn put(&mut self, key: u128, bytes: &[u8]) -> io::Result<bool> {
@@ -81,7 +81,7 @@ impl MediaCache {
         if bytes.len() as u64 > self.budget {
             return Ok(false);
         }
-        let sealed = crate::vault::seal(bytes)?;
+        let sealed = crate::vault::seal(&self.path(key), bytes)?;
         let bytes = sealed.as_slice();
         if bytes.is_empty() || bytes.len() as u64 > self.budget {
             return Ok(false);
@@ -165,16 +165,16 @@ fn parse_name(name: &str) -> Option<u128> {
 /// A cache file read and decrypted on first use: in RAM only, media never reaches the disk in
 /// plaintext once the vault is open.
 struct Sealed {
-    file: Option<(File, u64)>,
+    file: Option<(File, u64, std::path::PathBuf)>,
     plain: io::Cursor<Vec<u8>>,
 }
 
 impl Read for Sealed {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if let Some((file, budget)) = self.file.take() {
+        if let Some((file, budget, path)) = self.file.take() {
             let mut raw = Vec::new();
             file.take(budget).read_to_end(&mut raw)?;
-            self.plain = io::Cursor::new(crate::vault::unseal(raw)?);
+            self.plain = io::Cursor::new(crate::vault::unseal(&path, raw)?);
         }
         self.plain.read(buffer)
     }
@@ -222,4 +222,24 @@ mod tests {
         assert!(cache.entries.is_empty());
         assert_eq!(fs::read_dir(&cache.directory).unwrap().count(), 0);
     }
+
+    /// Startup with a full cache: 4096 entries in the flat folder.
+    /// `cargo test --release -p napas-core measure_open_full_cache -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn measure_open_full_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut cache = MediaCache::open(directory.path().to_path_buf(), u64::MAX).unwrap();
+        for key in 0..4096u128 {
+            cache.put(key, &[1; 512]).unwrap();
+        }
+        drop(cache);
+        let runs = 20;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            drop(MediaCache::open(directory.path().to_path_buf(), u64::MAX).unwrap());
+        }
+        println!("MEASURE media cache open (4096 files): {:?}", started.elapsed() / runs);
+    }
 }
+

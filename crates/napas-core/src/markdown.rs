@@ -3,7 +3,6 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-use chrono::DateTime;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
 
 pub fn plain_text(markdown: &str) -> String {
@@ -158,7 +157,7 @@ fn timestamp(source: &str, now: i64) -> Option<(usize, String)> {
     let end = rest.find('>')?;
     let (number, kind) = rest[..end].split_once(':').unwrap_or((&rest[..end], "f"));
     let value: i64 = number.parse().ok()?;
-    let date = DateTime::from_timestamp(value, 0)?;
+    let date = jiff::Timestamp::from_second(value).ok()?;
     let format = match kind {
         "t" => "%H:%M",
         "T" => "%H:%M:%S",
@@ -187,5 +186,5 @@ fn timestamp(source: &str, now: i64) -> Option<(usize, String)> {
         }
         _ => return None,
     };
-    Some((end + 4, format!("<code>{} UTC</code>", date.format(format))))
+    Some((end + 4, format!("<code>{} UTC</code>", date.strftime(format))))
 }

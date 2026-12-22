@@ -156,9 +156,9 @@ impl App {
     /// Picks what the island shows and where, and starts it growing there.
     pub(crate) fn update_island(&mut self, cx: &mut Cx) {
         let island = &self.chat.island;
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         let (music, off) = (self.music_on_island(island.background), self.chat.music.island_off);
-        #[cfg(not(all(windows, feature = "telegram")))]
+        #[cfg(not(all(windows, feature = "spotify")))]
         let (music, off) = (false, false);
         let target = if off || self.vault_locked() {
             None
@@ -292,11 +292,11 @@ impl App {
             self.chat.island.hover = hover;
             self.update_island(cx);
         }
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         self.tick_music_island(cx);
         // About once a second: Win+D («Show desktop») hides even topmost windows.
         self.chat.island.ticks = self.chat.island.ticks.wrapping_add(1);
-        if self.chat.island.notice && self.chat.island.ticks % 8 == 0 {
+        if self.chat.island.notice && self.chat.island.ticks.is_multiple_of(8) {
             self.apply_island_size(cx);
         }
     }
@@ -314,7 +314,7 @@ impl App {
         // Once Makepad has made the island window it hides until it is needed.
         #[cfg(windows)]
         self.chat.island.window.ready();
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         if matches!(event, Event::MouseDown(_)) {
             self.chat.island.bar_press = self.music_bar_event(cx, event);
         } else {
@@ -377,7 +377,7 @@ impl App {
             self.open_chat(cx, chat, None);
             self.update_island(cx);
         } else {
-            #[cfg(all(windows, feature = "telegram"))]
+            #[cfg(all(windows, feature = "spotify"))]
             self.show_music(cx);
         }
         true

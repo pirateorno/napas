@@ -380,9 +380,7 @@ impl DiscordMessage {
 }
 
 fn timestamp_ms(timestamp: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(timestamp)
-        .ok()
-        .map(|time| time.timestamp_millis())
+    timestamp.parse::<jiff::Timestamp>().ok().map(|time| time.as_millisecond())
 }
 
 impl DiscordAttachment {

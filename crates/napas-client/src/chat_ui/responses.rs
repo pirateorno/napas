@@ -9,9 +9,9 @@ const MAX_LOADED_ROWS: usize = 5000;
 impl App {
     pub(crate) fn drain_chat_responses(&mut self, cx: &mut Cx) {
         let start = Instant::now();
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "spotify"))]
         self.drain_music(cx);
-        #[cfg(all(windows, feature = "telegram"))]
+        #[cfg(all(windows, feature = "link-inspector"))]
         self.drain_link_inspector(cx);
         #[cfg(all(windows, feature = "telegram"))]
         self.drain_notifications(cx);
@@ -380,7 +380,7 @@ impl App {
                         .rev()
                         .map(|(time, body)| {
                             let time = local_time(time).map_or_else(String::new, |date| {
-                                date.format("%d.%m.%Y %H:%M:%S").to_string()
+                                date.strftime("%d.%m.%Y %H:%M:%S").to_string()
                             });
                             let body = if body.is_empty() {
                                 "(пустой текст)"
@@ -935,9 +935,9 @@ impl App {
                 offset += self.chat.chat_insets.top;
                 let row = &self.chat.rows[0].message;
                 let previous = &older[added - 1].message;
-                let date = local_time(row.sent_at_unix_ms).map(|time| time.date_naive());
+                let date = local_time(row.sent_at_unix_ms).map(|time| time.date());
                 if date.is_some()
-                    && date == local_time(previous.sent_at_unix_ms).map(|time| time.date_naive())
+                    && date == local_time(previous.sent_at_unix_ms).map(|time| time.date())
                     && let Some((_, item)) = list.get_item(0)
                 {
                     offset += drawn_height(cx, item.view(cx, ids!(date_line)).area());

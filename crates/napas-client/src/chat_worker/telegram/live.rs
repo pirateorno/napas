@@ -1392,3 +1392,42 @@ fn merging_users_updates_in_place_and_evicts_the_oldest_but_the_account() {
     assert_eq!(snapshot.users[2].display_name, "b");
     assert_eq!(snapshot.users.last().unwrap().id.remote, (MAX_USERS + 1).to_string());
 }
+
+/// A 1000-user batch from a big group merged into a full 5000-user snapshot: the old linear
+/// scan per user against the one-pass index.
+/// `cargo test --release -p napas-client --all-features measure_merge_users -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn measure_merge_users() {
+    let user = |remote: usize| UnifiedUser {
+        id: EntityId { service: ServiceId("telegram".into()), remote: remote.to_string() },
+        display_name: format!("user {remote}"),
+        avatar_url: None,
+    };
+    let full = StateSnapshot { users: (0..MAX_USERS).map(user).collect(), ..Default::default() };
+    let batch: Vec<_> = (MAX_USERS - 500..MAX_USERS + 500).map(user).collect();
+    let runs = 20;
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        let mut snapshot = full.clone();
+        for user in &batch {
+            match snapshot.users.iter_mut().find(|entry| entry.id == user.id) {
+                Some(existing) => *existing = user.clone(),
+                None => {
+                    if snapshot.users.len() >= MAX_USERS {
+                        snapshot.users.remove(1);
+                    }
+                    snapshot.users.push(user.clone());
+                }
+            }
+        }
+    }
+    let before = started.elapsed() / runs;
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        let mut snapshot = full.clone();
+        merge_users(&mut snapshot, &mut batch.clone());
+    }
+    let after = started.elapsed() / runs;
+    println!("MEASURE merge 1000 users into 5000: before {before:?}, after {after:?}");
+}

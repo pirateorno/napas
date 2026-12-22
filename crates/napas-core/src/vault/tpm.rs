@@ -104,7 +104,7 @@ pub fn unlock_pin(profile: &Path, pin: &str) -> Result<Key, VaultError> {
     if length != 32 {
         return Err(VaultError::Corrupt);
     }
-    Ok(Key(dek))
+    Ok(Key(dek, profile.to_path_buf()))
 }
 
 /// Removes the PIN: deletes the TPM key and `vault.tpm`. The password still opens the vault.
@@ -195,7 +195,7 @@ mod tests {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let key = Key(Zeroizing::new([9; 32]));
+        let key = Key(Zeroizing::new([9; 32]), directory.path().to_path_buf());
         if let Err(error) = enable_pin(directory.path(), &key, "482916") {
             panic!("enable_pin: {error}");
         }

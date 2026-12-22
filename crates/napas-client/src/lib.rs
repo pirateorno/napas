@@ -2,9 +2,9 @@
 mod chat_worker;
 #[cfg(all(windows, feature = "telegram"))]
 mod island_window;
-#[cfg(all(windows, feature = "telegram"))]
+#[cfg(all(windows, feature = "spotify"))]
 mod spotify_worker;
-#[cfg(all(windows, feature = "telegram"))]
+#[cfg(all(windows, feature = "link-inspector"))]
 mod link_worker;
 mod skin;
 mod login_ui;
@@ -2897,9 +2897,9 @@ fn log_panics() {
             .map(|text| text.to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_default();
-        let sealed = napas_core::vault::seal(text.as_bytes()).ok();
-        let line = crash_line(napas_discord::local::unix_millis(), info.location(), sealed.as_deref());
         let path = chat_worker::profile().join("crashes.log");
+        let sealed = napas_core::vault::seal(&path, text.as_bytes()).ok();
+        let line = crash_line(napas_discord::local::unix_millis(), info.location(), sealed.as_deref());
         // Kept short: a file over 64 KiB starts over.
         let append = std::fs::metadata(&path).is_ok_and(|meta| meta.len() < 64 * 1024);
         let file = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&path);
@@ -2933,7 +2933,7 @@ pub(crate) fn read_crash_log(text: &str) -> String {
                     .step_by(2)
                     .map(|i| hex.get(i..i + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok()))
                     .collect();
-                let plain = bytes.and_then(|bytes| napas_core::vault::unseal(bytes).ok());
+                let plain = bytes.and_then(|bytes| napas_core::vault::unseal(&chat_worker::profile().join("crashes.log"), bytes).ok());
                 let plain = plain.map_or_else(|| "<не открыть: другой сейф или повреждено>".into(), |plain| String::from_utf8_lossy(&plain).into_owned());
                 format!("{head}: {plain}")
             }

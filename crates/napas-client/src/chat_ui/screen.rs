@@ -123,6 +123,8 @@ impl App {
                 && !matches!(chat.compose, Some(Compose::Edit(_))),
         );
         #[cfg(feature = "telegram")]
+        self.show_poll_button(cx);
+        #[cfg(feature = "telegram")]
         {
             let attachment = chat
                 .channel

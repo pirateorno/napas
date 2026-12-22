@@ -1158,6 +1158,12 @@ script_mod! {
         draw_text +: { text_style: theme.font_regular { font_size: 12 } }
     }
     // The darker strip Telegram puts between groups of settings.
+    let PollRow = View{
+        width: Fill, height: Fit, flow: Right, spacing: 6, align: Align{ y: 0.5 }, visible: false
+        poll_correct := CheckBox{ visible: false, text: "" }
+        poll_option := SearchInput{ width: Fill, empty_text: "Вариант ответа" }
+        poll_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+    }
     let SettingsGap = View{ width: Fill, height: 8, margin: Inset{ top: 4, bottom: 4 }, show_bg: true, draw_bg +: { color: #00000030 } }
     let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
     // Previous, play or pause, next: in the «Музыка» tab and on the island.
@@ -1956,6 +1962,7 @@ script_mod! {
                                             spacing: 8, align: Align{ y: 0.5 }
                                             draw_bg +: { tint: (C_SURFACE_RAISED), transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
                                             attach_file := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/paperclip.svg") } }
+                                            create_poll := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chart-bar.svg") } }
                                             draft := TextInput{
                                                 width: Fill, height: Fit{ min: FitBound.Abs(40), max: FitBound.Abs(160) }, margin: 0
                                                 is_multiline: true, submit_on_enter: true
@@ -2645,6 +2652,27 @@ script_mod! {
                                                 link_copy := SegmentButton{ width: Fit, height: 34, text: "Копировать" }
                                                 link_open := SegmentButton{ width: Fit, height: 34, text: "Открыть как есть" }
                                             }
+                                        }
+                                        poll_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
+                                            poll_question := SearchInput{ width: Fill, empty_text: "Вопрос" }
+                                            poll_hint := SmallLabel{ width: Fill, visible: false, text: "Отметьте правильный ответ." }
+                                            poll_row_0 := PollRow{}
+                                            poll_row_1 := PollRow{}
+                                            poll_row_2 := PollRow{}
+                                            poll_row_3 := PollRow{}
+                                            poll_row_4 := PollRow{}
+                                            poll_row_5 := PollRow{}
+                                            poll_row_6 := PollRow{}
+                                            poll_row_7 := PollRow{}
+                                            poll_row_8 := PollRow{}
+                                            poll_row_9 := PollRow{}
+                                            poll_add := SegmentButton{ width: Fit, height: 34, text: "Добавить вариант" }
+                                            poll_anonymous := CheckBox{ text: "Анонимный" }
+                                            poll_multiple := CheckBox{ text: "Несколько ответов" }
+                                            poll_quiz := CheckBox{ text: "Викторина" }
+                                            poll_error := SmallLabel{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_DANGER) } }
+                                            poll_send := SegmentButton{ width: Fit, height: 34, text: "Отправить" }
                                         }
                                         moderation_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 4, visible: false

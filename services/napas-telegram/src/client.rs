@@ -41,6 +41,8 @@ mod folders;
 pub use folders::FolderEdit;
 mod albums;
 mod stickers;
+mod polls;
+pub use polls::PollDraft;
 pub use stickers::{PackSticker, StickerPack};
 mod drafts;
 mod forum;

@@ -23,6 +23,7 @@ pub(crate) enum Modal {
     /// The chat and its card text, None while it loads.
     Profile(EntityId, Option<String>),
     Moderation { group: EntityId, author: EntityId, name: String },
+    Poll(super::polls::PollForm),
     /// Link inspector for this web link.
     #[cfg(all(windows, feature = "link-inspector"))]
     Link(String),
@@ -409,6 +410,7 @@ impl App {
         self.ui.view(cx, ids!(settings_page)).set_visible(cx, page(0));
         self.ui.view(cx, ids!(profile_page)).set_visible(cx, page(1));
         self.ui.view(cx, ids!(moderation_page)).set_visible(cx, page(2));
+        self.ui.view(cx, ids!(poll_page)).set_visible(cx, matches!(modal, Some(Modal::Poll(_))));
         #[cfg(all(windows, feature = "link-inspector"))]
         self.ui.view(cx, ids!(link_page)).set_visible(cx, matches!(modal, Some(Modal::Link(_))));
         let title = match modal {
@@ -446,6 +448,10 @@ impl App {
                 self.ui.label(cx, ids!(link_report)).set_text(cx, &self.link_report(link));
                 "Проверка ссылки".to_owned()
             }
+            Some(Modal::Poll(_)) => {
+                self.render_poll(cx);
+                "Новый опрос".to_owned()
+            }
             None => String::new(),
         };
         self.ui.label(cx, ids!(modal_title)).set_text(cx, &title);
@@ -455,6 +461,9 @@ impl App {
     pub(crate) fn modal_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         #[cfg(all(windows, feature = "link-inspector"))]
         if self.inspector_actions(cx, actions) {
+            return true;
+        }
+        if self.poll_actions(cx, actions) {
             return true;
         }
         if self.ui.button(cx, ids!(rail_settings)).clicked(actions) {

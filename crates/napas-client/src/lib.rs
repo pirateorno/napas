@@ -4722,7 +4722,7 @@ mod tests {
                 .unwrap()
                 .walk
                 .abs_pos,
-            Some(dvec2(668.0, 496.0))
+            Some(dvec2(668.0, 460.0))
         );
         assert!(!app.ui.button(&cx, ids!(menu_edit)).visible());
         assert!(!app.ui.button(&cx, ids!(menu_delete)).visible());

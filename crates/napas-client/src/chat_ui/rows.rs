@@ -785,21 +785,27 @@ impl App {
                 && row.reactions.is_empty()
                 && comments.is_none()
                 && text.borrow_mut().is_some_and(|html| {
-                    let laid = html.draw_text.layout(
-                        cx,
-                        0.0,
-                        0.0,
-                        Some(inner as f32),
-                        true,
-                        Align::default(),
-                        plain.trim_end(),
-                    );
-                    laid.rows.last().is_some_and(|last| {
-                        f64::from(last.width_in_lpxs - last.hanging_width_in_lpxs)
-                            + details_width
-                            + 10.0
-                            <= inner
-                    })
+                    let font_size = f64::from(html.font_size);
+                    let last = match formatted.last_row {
+                        Some((size, width, last)) if size == font_size && width == inner => last,
+                        _ => {
+                            let laid = html.draw_text.layout(
+                                cx,
+                                0.0,
+                                0.0,
+                                Some(inner as f32),
+                                true,
+                                Align::default(),
+                                plain.trim_end(),
+                            );
+                            let last = laid.rows.last().map(|last| {
+                                f64::from(last.width_in_lpxs - last.hanging_width_in_lpxs)
+                            });
+                            formatted.last_row = Some((font_size, inner, last));
+                            last
+                        }
+                    };
+                    last.is_some_and(|last| last + details_width + 10.0 <= inner)
                 });
             if let Some(mut strip) = item.widget(cx, ids!(reactions)).borrow_mut::<ReactionStrip>() {
                 strip.layout.padding.right = if beside_reactions { details_width + 8.0 } else { 0.0 };

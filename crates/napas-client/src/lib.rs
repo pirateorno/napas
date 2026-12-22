@@ -2949,7 +2949,6 @@ pub struct App {
     ui: WidgetRef,
     #[rust]
     chat: ChatUi,
-    #[cfg(feature = "telegram")]
     #[rust]
     main_focused: bool,
     #[rust]
@@ -3032,11 +3031,12 @@ impl AppMain for App {
         self::script_mod(vm)
     }
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
-        #[cfg(feature = "telegram")]
         if let Event::WindowGotFocus(id) | Event::WindowLostFocus(id) = event
             && Some(*id) == self.ui.window(cx, ids!(main_window)).window_id()
         {
             self.main_focused = matches!(event, Event::WindowGotFocus(_));
+            self.show_weather(cx);
+            #[cfg(feature = "telegram")]
             if self.main_focused && self.chat.pending_read.is_some() {
                 self.ui.redraw(cx);
             }

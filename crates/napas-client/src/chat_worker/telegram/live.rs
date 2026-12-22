@@ -724,30 +724,62 @@ impl Live {
                 }
             }
             Request::PostPreview(generation, channel, id, None, revealed) => {
+                // Spoilers opened for one view stay out of the cache, like full photos; an edit
+                // changes the key, so a stale preview is never shown.
+                let key = revealed.is_none().then(|| {
+                    let edited_at = self
+                        .store
+                        .chat_message(&id)
+                        .ok()
+                        .flatten()
+                        .and_then(|row| row.edited_at_ms);
+                    let mut hash = DefaultHasher::new();
+                    (&channel, &id, edited_at).hash(&mut hash);
+                    (u128::from_be_bytes(*b"tgpostpv\0\0\0\0\0\0\0\0") | u128::from(hash.finish()))
+                });
+                let cached = key.and_then(|key| self.store.media().get(key).ok().flatten());
                 let slots = self.chat_slots.clone();
                 let output = output.clone();
                 let preview = self.client.post_preview(channel, id.clone(), revealed);
                 previews.spawn(async move {
                     let result = tokio::time::timeout(RPC_TIMEOUT, async {
                         let slot = slots.acquire_owned().await.ok()?;
-                        let preview = preview.await.ok().flatten()?;
+                        let hit = match cached {
+                            Some(file) => tokio::task::spawn_blocking(move || {
+                                let mut bytes = Vec::new();
+                                file.take(MAX_CACHED_POST_PREVIEW as u64 + 1)
+                                    .read_to_end(&mut bytes)
+                                    .ok()?;
+                                decode_post_preview(&bytes)
+                            })
+                            .await
+                            .ok()
+                            .flatten(),
+                            None => None,
+                        };
+                        let (preview, write) = match hit {
+                            Some(preview) => (preview, None),
+                            None => {
+                                let preview = preview.await.ok().flatten()?;
+                                let write = key.zip(encode_post_preview(&preview));
+                                (preview, write)
+                            }
+                        };
                         let image = match preview.image {
                             Some(bytes) => decode_image(slot, bytes, 640).await?.0,
                             None => None,
                         };
-                        Some(DecodedPostPreview {
-                            image,
-                            link: preview.link,
-                        })
+                        Some((DecodedPostPreview { image, link: preview.link }, write))
                     })
                     .await
                     .ok()
                     .flatten();
+                    let (result, write) = result.map_or((None, None), |(preview, write)| (Some(preview), write));
                     publish(
                         &output,
                         Response::PostPreview(generation, id, revealed, result),
                     );
-                    None
+                    write
                 });
                 return;
             }
@@ -1374,6 +1406,80 @@ pub(super) fn merge_users(snapshot: &mut StateSnapshot, users: &mut Vec<UnifiedU
 }
 
 const MAX_USERS: usize = 5000;
+
+/// Biggest post preview kept on disk: a 2 MiB image document plus the link text.
+const MAX_CACHED_POST_PREVIEW: usize = 2 * 1024 * 1024 + 64 * 1024;
+
+/// A post preview as one `MediaCache` entry: a flags byte (1 = link, 2 = image), the link's four
+/// fields as u32-length-prefixed UTF-8, then the raw image bytes. None when it would not fit.
+fn encode_post_preview(preview: &napas_telegram::PostPreview) -> Option<Vec<u8>> {
+    let mut out = vec![u8::from(preview.link.is_some()) | (u8::from(preview.image.is_some()) << 1)];
+    if let Some(link) = &preview.link {
+        for field in [&link.url, &link.site, &link.title, &link.description] {
+            out.extend_from_slice(&u32::try_from(field.len()).ok()?.to_le_bytes());
+            out.extend_from_slice(field.as_bytes());
+        }
+    }
+    out.extend_from_slice(preview.image.as_deref().unwrap_or_default());
+    (out.len() <= MAX_CACHED_POST_PREVIEW).then_some(out)
+}
+
+fn decode_post_preview(mut bytes: &[u8]) -> Option<napas_telegram::PostPreview> {
+    if bytes.len() > MAX_CACHED_POST_PREVIEW {
+        return None;
+    }
+    let (&flags, rest) = bytes.split_first()?;
+    bytes = rest;
+    if flags > 3 {
+        return None;
+    }
+    let link = if flags & 1 != 0 {
+        let mut field = || {
+            let (length, rest) = bytes.split_first_chunk::<4>()?;
+            let length = u32::from_le_bytes(*length) as usize;
+            let text = std::str::from_utf8(rest.get(..length)?).ok()?.to_owned();
+            bytes = &rest[length..];
+            Some(text)
+        };
+        Some(napas_telegram::LinkPreview { url: field()?, site: field()?, title: field()?, description: field()? })
+    } else {
+        None
+    };
+    let image = (flags & 2 != 0).then(|| bytes.to_vec());
+    if image.is_none() && !bytes.is_empty() {
+        return None;
+    }
+    Some(napas_telegram::PostPreview { image, link })
+}
+
+#[test]
+fn post_preview_cache_round_trips_and_rejects_junk() {
+    let link = napas_telegram::LinkPreview {
+        url: "https://example.com".into(),
+        site: "Пример".into(),
+        title: "Заголовок".into(),
+        description: String::new(),
+    };
+    let both = napas_telegram::PostPreview { image: Some(vec![1, 2, 3]), link: Some(link) };
+    let decoded = decode_post_preview(&encode_post_preview(&both).unwrap()).unwrap();
+    assert_eq!(decoded.image.as_deref(), Some(&[1, 2, 3][..]));
+    let decoded_link = decoded.link.unwrap();
+    assert_eq!((decoded_link.site.as_str(), decoded_link.description.as_str()), ("Пример", ""));
+    let photo = napas_telegram::PostPreview { image: Some(Vec::new()), link: None };
+    assert_eq!(decode_post_preview(&encode_post_preview(&photo).unwrap()).unwrap().image, Some(Vec::new()));
+    let empty = napas_telegram::PostPreview { image: None, link: None };
+    let decoded = decode_post_preview(&encode_post_preview(&empty).unwrap()).unwrap();
+    assert!(decoded.image.is_none() && decoded.link.is_none());
+    // Truncated link text, unknown flags and trailing bytes without an image are refused.
+    let mut encoded = encode_post_preview(&both).unwrap();
+    encoded.truncate(10);
+    assert!(decode_post_preview(&encoded).is_none());
+    assert!(decode_post_preview(&[4]).is_none());
+    assert!(decode_post_preview(&[0, 9]).is_none());
+    assert!(decode_post_preview(&[]).is_none());
+    let huge = napas_telegram::PostPreview { image: Some(vec![0; MAX_CACHED_POST_PREVIEW]), link: None };
+    assert!(encode_post_preview(&huge).is_none());
+}
 
 #[test]
 fn merging_users_updates_in_place_and_evicts_the_oldest_but_the_account() {

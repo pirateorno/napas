@@ -238,6 +238,8 @@ struct FormattedBody {
     plain: String,
     /// (font size, measured width of the trimmed plain text)
     width: Option<(f64, f64)>,
+    /// (font size, wrap width, width of the last wrapped row) for the time beside the text.
+    last_row: Option<(f64, f64, Option<f64>)>,
 }
 
 impl FormattedBody {
@@ -247,6 +249,7 @@ impl FormattedBody {
             html: markdown::render(body, revealed.unwrap_or(&default), unix_millis() / 1_000),
             plain: markdown::plain_text(body),
             width: None,
+            last_row: None,
         }
     }
 }
@@ -510,6 +513,8 @@ pub struct ChatUi {
     guild: Option<EntityId>,
     pub(crate) channel: Option<EntityId>,
     nav: Vec<NavEntry>,
+    /// The sidebar's last-message line per chat, with the hash of the body it came from.
+    nav_previews: HashMap<EntityId, (u64, String)>,
     #[cfg(feature = "telegram")]
     pub(super) photo_generation: u64,
     #[cfg(feature = "telegram")]
@@ -1015,7 +1020,10 @@ impl ChatUi {
         } else {
             channels.sort_by_key(|channel| channel.position.unwrap_or(0));
         }
-        let entry = |channel: &napas_core::model::UnifiedChannel, pinned: bool| {
+        // Only the chats listed now stay cached, so the map never outgrows the sidebar.
+        let mut old_previews = std::mem::take(&mut self.nav_previews);
+        let mut previews = HashMap::new();
+        let mut entry = |channel: &napas_core::model::UnifiedChannel, pinned: bool| {
             let label = match channel.kind {
                 ChannelKind::Text => format!("# {}", channel.name),
                 // Telegram forums open like folders: their topics follow them.
@@ -1065,10 +1073,8 @@ impl ChatUi {
                     Some(draft) => format!("Черновик: {}", preview(draft)),
                     None => latest.get(&channel.id).map_or_else(
                         || "Нет сообщений".to_owned(),
-                        |message| match message.body.trim() {
-                            "" => "Вложение или служебное сообщение".to_owned(),
-                            body if body.contains("||") => "Сообщение со спойлером".to_owned(),
-                            body => preview(body),
+                        |message| {
+                            message_preview(&mut old_previews, &mut previews, &channel.id, &message.body)
                         },
                     ),
                 },
@@ -1102,6 +1108,7 @@ impl ChatUi {
             }
         }
         self.nav.extend(entries);
+        self.nav_previews = previews;
         #[cfg(feature = "telegram")]
         if telegram && !query.is_empty() {
             let mut global = self
@@ -1735,6 +1742,29 @@ fn pointer_ignores_rectangles_from_an_earlier_draw() {
     assert!(!area_contains(&cx, area, point));
 }
 
+/// The last message's sidebar line, parsed again only when its body changes (edits included).
+fn message_preview(
+    old: &mut HashMap<EntityId, (u64, String)>,
+    fresh: &mut HashMap<EntityId, (u64, String)>,
+    channel: &EntityId,
+    body: &str,
+) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    body.hash(&mut hasher);
+    let hash = hasher.finish();
+    let line = match old.remove(channel) {
+        Some((seen, line)) if seen == hash => line,
+        _ => match body.trim() {
+            "" => "Вложение или служебное сообщение".to_owned(),
+            body if body.contains("||") => "Сообщение со спойлером".to_owned(),
+            body => preview(body),
+        },
+    };
+    fresh.insert(channel.clone(), (hash, line.clone()));
+    line
+}
+
 fn preview(text: &str) -> String {
     markdown::plain_text(text)
         .split_whitespace()
@@ -1858,6 +1888,22 @@ fn preview_flattens_formatting_and_preserves_escaped_punctuation() {
     );
     assert_eq!(preview("[Фото]"), "[Фото]");
     assert_eq!(preview(&"я".repeat(101)), "я".repeat(100));
+}
+
+#[cfg(test)]
+#[test]
+fn message_preview_is_reused_until_the_body_changes() {
+    let chat = EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: "chat:1".into() };
+    let (mut old, mut fresh) = (HashMap::new(), HashMap::new());
+    assert_eq!(message_preview(&mut old, &mut fresh, &chat, "**привет**"), "привет");
+    // A marked cached line proves the same body is not parsed again.
+    fresh.get_mut(&chat).unwrap().1 = "из кэша".into();
+    let mut old = std::mem::take(&mut fresh);
+    assert_eq!(message_preview(&mut old, &mut fresh, &chat, "**привет**"), "из кэша");
+    // An edit gives a new body: the line is rebuilt.
+    let mut old = std::mem::take(&mut fresh);
+    assert_eq!(message_preview(&mut old, &mut fresh, &chat, "пока ||тайна||"), "Сообщение со спойлером");
+    assert!(old.is_empty());
 }
 
 #[cfg(windows)]

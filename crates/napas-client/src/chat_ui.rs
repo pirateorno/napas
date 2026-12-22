@@ -51,6 +51,8 @@ mod music;
 #[cfg(feature = "telegram")]
 mod moderation;
 #[cfg(feature = "telegram")]
+mod polls;
+#[cfg(feature = "telegram")]
 mod profile;
 #[cfg(feature = "telegram")]
 mod schedule;

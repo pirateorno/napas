@@ -22,7 +22,7 @@ use grammers_client::{InvocationError, SignInError};
 
 pub use client::{
     DialogFolder, FolderEdit, ForumTopic, GlobalPeer, LinkPreview, LinkTarget, MAX_PHOTO_BYTES,
-    MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MediaSource, Moderation, PackSticker, PostPreview,
+    MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MediaSource, Moderation, PackSticker, PollDraft, PostPreview,
     InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, StickerPack, TelegramClient,
     TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, VoiceNote,
 };
@@ -80,6 +80,8 @@ pub enum TelegramError {
     ScheduleTime,
     #[error("Название темы: от 1 до 128 символов")]
     InvalidTopicTitle,
+    #[error("{0}")]
+    InvalidPoll(&'static str),
     #[error("Telegram translation unavailable")]
     TranslationUnavailable,
     #[error("attachment is unavailable")]

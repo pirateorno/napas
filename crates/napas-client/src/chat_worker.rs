@@ -120,6 +120,8 @@ pub enum Request {
     #[cfg(feature = "telegram")]
     SendSticker(ChatMessage, napas_telegram::PackSticker),
     #[cfg(feature = "telegram")]
+    SendPoll(ChatMessage, napas_telegram::PollDraft),
+    #[cfg(feature = "telegram")]
     Schedule(ChatMessage, Option<MediaDraft>, i64),
     #[cfg(feature = "telegram")]
     Quiet(ChatMessage, Option<MediaDraft>),
@@ -654,6 +656,7 @@ fn start_worker(
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)
                 | Request::SendSticker(..)
+                | Request::SendPoll(..)
                 | Request::Quiet(..)
                 | Request::NextPin(..)
                 | Request::SendMedia(..)
@@ -768,6 +771,7 @@ fn start_worker(
                 | Request::PackStickers(..)
                 | Request::PackPreview(..)
                 | Request::SendSticker(..)
+                | Request::SendPoll(..)
                 | Request::Quiet(..)
                 | Request::NextPin(..)
                 | Request::SendMedia(..)

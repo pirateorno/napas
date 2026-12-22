@@ -194,7 +194,7 @@ impl App {
             self.ui.button(cx, button).set_visible(cx, on);
         }
         self.ui.view(cx, ids!(topic_create_row)).set_visible(cx, topic_row);
-        let muted = state.muted(unix_millis() / 1000);
+        let muted = chat.chat_muted(id, unix_millis() / 1000);
         self.ui.button(cx, ids!(mute_dialog)).set_text(
             cx,
             if muted { "Включить уведомления" } else { "Выключить уведомления" },
@@ -322,7 +322,7 @@ impl App {
             Request::ClearHistory(channel)
         } else if clicked(self, cx, ids!(mute_dialog)) {
             let now = unix_millis() / 1000;
-            if state.muted(now) {
+            if self.chat.chat_muted(&channel, now) {
                 Request::MuteChat(channel, 0)
             } else {
                 if let Some(menu) = self.chat.dialog_menu.as_mut() {
@@ -418,6 +418,8 @@ impl App {
                 self.render_settings_header(cx);
                 if self.ui.view(cx, ids!(own_profile_form)).visible() {
                     "Мой аккаунт".to_owned()
+                } else if let Some(title) = self.render_account_settings(cx) {
+                    title.to_owned()
                 } else {
                     "Настройки".to_owned()
                 }
@@ -473,7 +475,9 @@ impl App {
         }
         match self.chat.modal {
             Some(Modal::Settings) => {
-                self.own_profile_actions(cx, actions) || self.settings_folder_actions(cx, actions)
+                self.own_profile_actions(cx, actions)
+                    || self.settings_folder_actions(cx, actions)
+                    || self.account_settings_actions(cx, actions)
             }
             Some(Modal::Moderation { .. }) => self.moderation_actions(cx, actions),
             Some(Modal::Profile(..)) => self.profile_actions(cx, actions),

@@ -117,6 +117,7 @@ pub(super) fn reply_unavailable(
         }
         Request::Profile(channel) => Response::Profile(channel, Err(reason.into())),
         Request::OwnProfile(_) => Response::OwnProfile(Err(reason.into())),
+        Request::AccountSettings(_) => Response::AccountSettings(Err(reason.into())),
         Request::Vote(..) | Request::BotButton(..) => Response::Status(reason.into()),
         Request::InlineQuery(revision, ..) => Response::InlineResults(revision, Err(reason.into())),
         Request::SendInline(channel, ..) => Response::InlineSent(channel, Err(reason.into())),

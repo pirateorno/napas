@@ -31,6 +31,8 @@ use crate::{
 };
 
 #[cfg(feature = "telegram")]
+mod account_settings;
+#[cfg(feature = "telegram")]
 mod folders;
 pub(crate) mod personas;
 #[cfg(feature = "telegram")]
@@ -597,6 +599,8 @@ pub struct ChatUi {
     #[cfg(feature = "telegram")]
     own_profile: Option<napas_telegram::OwnProfile>,
     #[cfg(feature = "telegram")]
+    account: account_settings::AccountUi,
+    #[cfg(feature = "telegram")]
     lightbox_revision: u64,
     typing: Option<EntityId>,
     typing_timer: Timer,
@@ -856,7 +860,7 @@ impl ChatUi {
             .iter()
             .filter(|c| unread.contains(&c.id))
         {
-            let muted = self.dialog_state(&channel.id).muted(now);
+            let muted = self.chat_muted(&channel.id, now);
             for ((folder, _), (count, quiet)) in entries.iter().zip(&mut counts) {
                 if !(muted && *folder == TelegramFolder::All)
                     && self.in_folder(*folder, channel, true)

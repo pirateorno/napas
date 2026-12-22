@@ -86,6 +86,7 @@ impl App {
             }
             #[cfg(feature = "telegram")]
             Response::TelegramDialogStates(dialogs, presence) => {
+                self.chat.load_notify_defaults();
                 let changed = |id: &EntityId| {
                     dialogs.get(id).and_then(|state| state.photo_id)
                         != self
@@ -143,6 +144,7 @@ impl App {
                     #[cfg(windows)]
                     self.chat.notifications.clear();
                     self.chat.own_profile = None;
+                    self.chat.account = Default::default();
                     self.chat.inline = Default::default();
                     self.chat.attachment_drafts.clear();
                     self.chat.links = Default::default();
@@ -351,6 +353,8 @@ impl App {
             Response::Presence(user, watched, spans) => self.presence_response(cx, user, watched, spans),
             #[cfg(feature = "telegram")]
             Response::OwnProfile(result) => self.own_profile_response(cx, result),
+            #[cfg(feature = "telegram")]
+            Response::AccountSettings(result) => self.account_settings_response(cx, result),
             #[cfg(feature = "telegram")]
             Response::InlineResults(revision, results) => self.inline_results(cx, revision, results),
             #[cfg(feature = "telegram")]

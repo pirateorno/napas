@@ -90,6 +90,24 @@ pub enum OwnProfileEdit {
     Photo(Option<std::path::PathBuf>),
 }
 
+/// Telegram privacy and default notifications from the settings box.
+#[cfg(feature = "telegram")]
+#[derive(Debug)]
+pub enum AccountSettingsEdit {
+    LoadPrivacy,
+    SetPrivacy(napas_telegram::PrivacyKey, napas_telegram::PrivacyOption),
+    LoadNotify,
+    SetNotify(napas_telegram::NotifyScope, napas_telegram::NotifyDefault),
+}
+
+/// What changed: every key or scope after a load, the one written after a change.
+#[cfg(feature = "telegram")]
+#[derive(Debug)]
+pub enum AccountSettings {
+    Privacy(Vec<(napas_telegram::PrivacyKey, napas_telegram::PrivacyRule)>),
+    Notify(Vec<(napas_telegram::NotifyScope, napas_telegram::NotifyDefault)>),
+}
+
 pub enum Request {
     SetModule(Service, bool),
     Cache(bool),
@@ -163,6 +181,8 @@ pub enum Request {
     /// Loads or changes the account's own profile.
     #[cfg(feature = "telegram")]
     OwnProfile(OwnProfileEdit),
+    #[cfg(feature = "telegram")]
+    AccountSettings(AccountSettingsEdit),
     /// Chosen poll options; empty retracts the vote.
     #[cfg(feature = "telegram")]
     Vote(EntityId, EntityId, Vec<Vec<u8>>),
@@ -342,6 +362,8 @@ pub enum Response {
     /// The own profile after `Load`, `None` after a saved change, or the error.
     #[cfg(feature = "telegram")]
     OwnProfile(Result<Option<napas_telegram::OwnProfile>, String>),
+    #[cfg(feature = "telegram")]
+    AccountSettings(Result<AccountSettings, String>),
     #[cfg(feature = "telegram")]
     /// The bot's results and their decoded previews, in the same order.
     InlineResults(u64, Result<(napas_telegram::InlineResults, Vec<Option<makepad_widgets::image_cache::ImageBuffer>>), String>),
@@ -631,6 +653,7 @@ fn start_worker(
                 | Request::OpenComments(..)
                 | Request::Profile(_)
                 | Request::OwnProfile(_)
+                | Request::AccountSettings(_)
                 | Request::Vote(..)
                 | Request::BotButton(..)
                 | Request::InlineQuery(..)
@@ -744,6 +767,7 @@ fn start_worker(
                 | Request::OpenComments(..)
                 | Request::Profile(_)
                 | Request::OwnProfile(_)
+                | Request::AccountSettings(_)
                 | Request::Vote(..)
                 | Request::BotButton(..)
                 | Request::InlineQuery(..)

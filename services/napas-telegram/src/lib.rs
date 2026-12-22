@@ -26,6 +26,7 @@ pub use client::{
     InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, StickerPack, TelegramClient,
     TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, VoiceNote,
 };
+pub use client::{NotifyDefault, NotifyScope, PrivacyKey, PrivacyOption, PrivacyRule};
 pub use config::TelegramConfig;
 pub use convert::split_topic;
 pub use dialog_state::{DialogChange, DialogState, UserPresence};

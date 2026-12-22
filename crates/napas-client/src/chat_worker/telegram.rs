@@ -232,6 +232,10 @@ fn is_action(request: &Request) -> bool {
         request,
         Request::Moderate(..)
             | Request::OwnProfile(crate::chat_worker::OwnProfileEdit::Save(..) | crate::chat_worker::OwnProfileEdit::Photo(_))
+            | Request::AccountSettings(
+                crate::chat_worker::AccountSettingsEdit::SetPrivacy(..)
+                    | crate::chat_worker::AccountSettingsEdit::SetNotify(..)
+            )
             | Request::SendInline(..)
             | Request::BotButton(..)
             | Request::Vote(..)

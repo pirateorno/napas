@@ -18,7 +18,7 @@ use napas_core::{
 };
 use napas_telegram::{
     DialogChange, DialogFolder, DialogState, LoginState, MAX_PHOTO_BYTES, TelegramClient,
-    TelegramConfig, TelegramDialogs, TelegramEvent, TelegramMessage, TelegramSession, UserPresence,
+    ProfileCard, ProfileKind, TelegramConfig, TelegramDialogs, TelegramEvent, TelegramMessage, TelegramSession, UserPresence,
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot},
@@ -337,6 +337,9 @@ struct Actor {
     downloads: HashMap<PathBuf, EntityId>,
     photo_slots: Arc<Semaphore>,
     reconnect_at: Option<Instant>,
+    /// Events log markers: "start" was written; "offline" was written and not yet closed.
+    collecting: bool,
+    offline: bool,
     probe: Option<JoinHandle<ChatResult<()>>>,
     reconnect_delay: Duration,
     reconnect_channel: Option<EntityId>,
@@ -373,6 +376,8 @@ impl Actor {
             downloads: HashMap::new(),
             photo_slots: Arc::new(Semaphore::new(6)),
             reconnect_at: None,
+            collecting: false,
+            offline: false,
             probe: None,
             reconnect_delay: FIRST_RETRY,
             reconnect_channel: None,
@@ -398,6 +403,7 @@ impl Actor {
                 let _ = live.store_local_draft(channel, body);
             }
         }
+        self.mark_stop();
         self.stop_live().await;
         if let Some(session) = self.session.take() {
             let _ = session.close().await;
@@ -443,6 +449,9 @@ impl Actor {
                 }
                 _ = wake_tick.tick() => {
                     let now = std::time::SystemTime::now();
+                    if let Some(live) = &mut self.live {
+                        live.observe_cards();
+                    }
                     if let Some(live) = &self.live {
                         match live.store.take_due_reminder(napas_discord::local::unix_millis()) {
                             Ok(Some((channel, id, text))) => {
@@ -774,6 +783,7 @@ impl Actor {
                             self.emit(Response::Status("Загружаю список чатов Telegram…".into()));
                         }
                         self.live = Some(live);
+                        self.mark_live();
                         self.start_refresh();
                     }
                     Err(error) => self.step(LoginStep::Retry, error.to_string()),
@@ -796,6 +806,7 @@ impl Actor {
             Some(live) => matches!(tokio::time::timeout(Duration::from_secs(5), live.client.sign_out()).await, Ok(Ok(()))),
             None => false,
         };
+        self.mark_stop();
         self.stop_live().await;
         if let Some(session) = self.session.take() {
             let _ = session.close().await;
@@ -854,7 +865,37 @@ impl Actor {
         }
     }
 
+    fn mark_live(&mut self) {
+        let Some(live) = &self.live else { return };
+        if !self.collecting {
+            live.prune_events();
+            live.mark("start");
+        } else if self.offline {
+            live.mark("online");
+        }
+        self.collecting = true;
+        self.offline = false;
+    }
+
+    fn mark_offline(&mut self) {
+        if !self.offline && let Some(live) = &self.live {
+            live.mark("offline");
+            self.offline = true;
+        }
+    }
+
+    // shortcut: no database is open while reconnects fail, so a stop then is not written (the
+    // "offline" row stands); keep the account's storage open across reconnects if that matters.
+    fn mark_stop(&mut self) {
+        if let Some(live) = &self.live {
+            live.mark("stop");
+        }
+        self.collecting = false;
+        self.offline = false;
+    }
+
     fn schedule_reconnect(&mut self) {
+        self.mark_offline();
         self.emit(Response::TelegramConnecting(true));
         self.reconnect_at = Some(Instant::now() + self.reconnect_delay);
         self.reconnect_delay = (self.reconnect_delay * 2).min(MAX_RETRY);
@@ -865,6 +906,7 @@ impl Actor {
         if let Some(live) = &self.live {
             self.reconnect_channel.clone_from(&live.channel);
         }
+        self.mark_offline();
         self.stop_live().await;
         let result = match rpc(TelegramSession::resume(&self.profile, self.passport.proxy.as_deref())).await {
             Ok(session) if session.login_state() == LoginState::Authorized => {
@@ -888,6 +930,7 @@ impl Actor {
                 self.emit(live.dialog_states_response());
                 self.emit(Response::Status(String::new()));
                 self.live = Some(live);
+                self.mark_live();
                 self.start_refresh();
                 self.start_pinned_load();
             }
@@ -996,6 +1039,8 @@ struct Live {
     bots: HashSet<EntityId>,
     dialog_states: HashMap<EntityId, DialogState>,
     presence: HashMap<EntityId, UserPresence>,
+    /// Loaded profile cards, on their way from the request task to the events log.
+    cards: (mpsc::UnboundedSender<ProfileCard>, mpsc::UnboundedReceiver<ProfileCard>),
     dialog_updates_during_refresh: Option<Vec<(EntityId, DialogChange)>>,
     presence_during_refresh: HashMap<EntityId, UserPresence>,
     channel: Option<EntityId>,

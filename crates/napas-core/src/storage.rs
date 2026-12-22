@@ -1,6 +1,7 @@
 mod chat;
 mod client_state;
 mod drafts;
+mod events;
 mod media;
 mod presence;
 
@@ -13,6 +14,7 @@ use std::{
 
 pub use client_state::{Autoload, MediaKind, MediaRule};
 pub use drafts::Draft;
+pub use events::LoggedEvent;
 pub use media::MediaCache;
 pub use presence::OnlineSpan;
 use rkyv::{rancor, util::AlignedVec};
@@ -72,7 +74,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=14 => {}
+            1..=15 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 3 {
@@ -117,6 +119,9 @@ impl StorageEngine {
         }
         if version < 14 {
             migration.execute_batch(include_str!("storage/client_state.sql"))?;
+        }
+        if version < 14 {
+            migration.execute_batch(include_str!("storage/events.sql"))?;
         }
         migration.commit()?;
         Ok(Self {
@@ -665,7 +670,8 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 14);
+        assert_eq!(version, 15);
+        engine.log_event(&ServiceId("telegram".into()), 1, "start", None, "").unwrap();
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));

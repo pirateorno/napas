@@ -190,6 +190,7 @@ impl Actor {
             .unwrap_or_default();
         let presence_changes = std::mem::take(&mut live.presence_during_refresh);
         match result.and_then(|dialogs| {
+            live.observe_dialogs(&dialogs);
             live.apply_snapshot(dialogs.snapshot)?;
             if let Some(folders) = dialogs.folders {
                 live.folders = folders;

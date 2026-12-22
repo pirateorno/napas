@@ -102,6 +102,8 @@ pub struct TelegramDialogs {
     pub bots: HashSet<EntityId>,
     pub states: HashMap<EntityId, DialogState>,
     pub presence: HashMap<EntityId, UserPresence>,
+    /// @username (empty if none) of everyone there is a private chat with.
+    pub usernames: HashMap<EntityId, String>,
     /// Cloud drafts; `None` when they could not be fetched.
     pub drafts: Option<Vec<napas_core::storage::Draft>>,
 }
@@ -146,6 +148,12 @@ pub enum TelegramEvent {
         active: bool,
     },
     UserStatus(EntityId, UserPresence),
+    /// A person renamed themselves or changed @username; both are empty if unset.
+    UserName {
+        user: EntityId,
+        name: String,
+        username: String,
+    },
     ReactionsChanged {
         channel: EntityId,
         message: EntityId,
@@ -1651,6 +1659,7 @@ async fn load_dialogs(
     let mut bots = HashSet::new();
     let mut states = HashMap::new();
     let mut presence = HashMap::new();
+    let mut usernames = HashMap::new();
     let mut snapshot = StateSnapshot::default();
     let mut user_ids = HashSet::new();
     let mut channel_ids = HashSet::new();
@@ -1713,6 +1722,8 @@ async fn load_dialogs(
             channel.participants.push(account.id.clone());
             if user.id() != own_id {
                 presence.insert(channel.id.clone(), UserPresence::from(user.status()));
+                let username = user.username().or_else(|| user.usernames().first().copied());
+                usernames.insert(channel.id.clone(), username.unwrap_or_default().to_owned());
                 channel.participants.push(peer_id(user.id()));
                 add_user(&mut snapshot, &mut user_ids, user);
             } else {
@@ -1771,6 +1782,7 @@ async fn load_dialogs(
         bots,
         states,
         presence,
+        usernames,
         drafts,
     })
 }
@@ -2021,6 +2033,21 @@ fn convert_raw_update(update: tl::enums::Update) -> Option<TelegramEvent> {
             PeerId::from(update.from_id),
             update.action,
         ),
+        tl::enums::Update::UserName(update) => {
+            // The editable username is the primary one; otherwise any active collectible.
+            let username = update
+                .usernames
+                .into_iter()
+                .map(|tl::enums::Username::Username(username)| username)
+                .filter(|username| username.active)
+                .max_by_key(|username| username.editable)
+                .map(|username| username.username);
+            Some(TelegramEvent::UserName {
+                user: peer_id(PeerId::user(update.user_id)?),
+                name: format!("{} {}", update.first_name, update.last_name).trim().to_owned(),
+                username: username.unwrap_or_default(),
+            })
+        }
         tl::enums::Update::UserStatus(update) => Some(TelegramEvent::UserStatus(
             peer_id(PeerId::user(update.user_id)?),
             UserPresence::from(&update.status),
@@ -2249,6 +2276,19 @@ mod tests {
             matches!(convert_raw_update(status), Some(TelegramEvent::UserStatus(id, UserPresence::OnlineUntil(100)))
             if id == peer_id(user))
         );
+        let collectible = |username: &str, editable, active| {
+            tl::enums::Username::Username(tl::types::Username {
+                editable, active, deletable: false, expired: false, username: username.into(),
+            })
+        };
+        let renamed = tl::enums::Update::UserName(tl::types::UpdateUserName {
+            user_id: 7,
+            first_name: "Ann".into(),
+            last_name: String::new(),
+            usernames: vec![collectible("old", false, false), collectible("nft", false, true), collectible("ann", true, true)],
+        });
+        assert!(matches!(convert_raw_update(renamed), Some(TelegramEvent::UserName { name, username, .. })
+            if name == "Ann" && username == "ann"));
     }
 
     #[test]

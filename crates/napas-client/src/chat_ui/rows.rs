@@ -103,11 +103,16 @@ impl App {
                     };
                     {
                         let mut target = item.widget(cx, ids!(folder_symbol));
-                        match folder {
+                        let kind = match folder {
+                            TelegramFolder::All | TelegramFolder::Direct => 0.0,
+                            TelegramFolder::Archive => 1.0,
+                            _ => 2.0,
+                        };
+                        if fresh(target.widget_uid(), &[kind, accent.x, accent.y, accent.z, accent.w]) { match folder {
                             TelegramFolder::All | TelegramFolder::Direct => script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/message-circle.svg"), color: #(accent) } }),
                             TelegramFolder::Archive => script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/archive.svg"), color: #(accent) } }),
                             _ => script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/folder.svg"), color: #(accent) } }),
-                        }
+                        } }
                     }
                     set_content(cx, pick, &shorten_label(title, 78));
                     let (unread, muted) = badges[index];
@@ -119,7 +124,9 @@ impl App {
                     };
                     {
                         let mut target = item.widget(cx, ids!(folder_badge));
-                        script_apply_eval!(cx,target,{draw_bg +: {color: #(color)}});
+                        if fresh(target.widget_uid(), &[color.x, color.y, color.z, color.w]) {
+                            script_apply_eval!(cx,target,{draw_bg +: {color: #(color)}});
+                        }
                     }
                     let count = if unread > 999 {
                         "999+".to_owned()
@@ -467,7 +474,9 @@ impl App {
                 } else {
                     vec4(0.0, 0.0, 0.0, 0.0)
                 };
-                script_apply_eval!(cx, lane, { draw_bg +: { color: #(tint) } });
+                if fresh(lane.widget_uid(), &[tint.x, tint.y, tint.z, tint.w]) {
+                    script_apply_eval!(cx, lane, { draw_bg +: { color: #(tint) } });
+                }
             }
             if let Some(mut view) = item.view(cx, ids!(message_lane)).borrow_mut() {
                 view.layout.align.x = if local && !telegram { 1.0 } else { 0.0 };
@@ -818,7 +827,9 @@ impl App {
             }
             let mut target = item.widget(cx, ids!(meta_pill));
             let shade = if overlay { vec4(0.03, 0.05, 0.09, 0.62) } else { vec4(0.0, 0.0, 0.0, 0.0) };
-            script_apply_eval!(cx, target, { draw_bg +: { color: #(shade) } });
+            if fresh(target.widget_uid(), &[shade.x, shade.y, shade.z, shade.w]) {
+                script_apply_eval!(cx, target, { draw_bg +: { color: #(shade) } });
+            }
             if !local {
                 let target = item.widget(cx, ids!(post_header));
                 set_visibility(cx, target, broadcast && show_author);
@@ -899,13 +910,17 @@ impl App {
                     #[cfg(not(feature = "telegram"))]
                     let progress = 0.0f32;
                     let mut target = item.widget(cx, ids!(voice_wave));
-                    script_apply_eval!(cx, target, {
-                        draw_bg +: {
-                            w0: #(vec4(p(0), p(1), p(2), p(3))) w1: #(vec4(p(4), p(5), p(6), p(7)))
-                            w2: #(vec4(p(8), p(9), p(10), p(11))) w3: #(vec4(p(12), p(13), p(14), p(15)))
-                            progress: #(progress)
-                        }
-                    });
+                    let mut values: Vec<f32> = (0..16).map(p).collect();
+                    values.push(progress);
+                    if fresh(target.widget_uid(), &values) {
+                        script_apply_eval!(cx, target, {
+                            draw_bg +: {
+                                w0: #(vec4(p(0), p(1), p(2), p(3))) w1: #(vec4(p(4), p(5), p(6), p(7)))
+                                w2: #(vec4(p(8), p(9), p(10), p(11))) w3: #(vec4(p(12), p(13), p(14), p(15)))
+                                progress: #(progress)
+                            }
+                        });
+                    }
                 }
                 #[cfg(feature = "telegram")]
                 let voice_label = voice_state.as_ref().and_then(|state| state.label.clone());
@@ -923,9 +938,10 @@ impl App {
                 #[cfg(feature = "telegram")]
                 if let Some(state) = &voice_state {
                     let mut target = item.widget(cx, ids!(voice_play));
-                    if state.playing {
+                    let changed = fresh(target.widget_uid(), &[f32::from(u8::from(state.playing))]);
+                    if changed && state.playing {
                         script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/pause.svg") } });
-                    } else {
+                    } else if changed {
                         script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/play.svg") } });
                     }
                 }
@@ -988,9 +1004,11 @@ impl App {
                     (0.0, 0.0)
                 };
                 let mut target = item.widget(cx, ids!(post_photo));
-                script_apply_eval!(cx, target, {
-                    draw_bg +: { border_radius: #(top) bottom_radius: #(bottom) }
-                });
+                if fresh(target.widget_uid(), &[top as f32, bottom as f32]) {
+                    script_apply_eval!(cx, target, {
+                        draw_bg +: { border_radius: #(top) bottom_radius: #(bottom) }
+                    });
+                }
             }
             let target = item.widget(cx, ids!(post_play));
             set_visibility(cx, target, inline_photo.is_some() && video.is_some());
@@ -1031,7 +1049,9 @@ impl App {
                 if show_author {
                     let mut target = item.widget(cx, ids!(author));
                     let color = author_color(&message.author.remote);
-                    script_apply_eval!(cx, target, { draw_text +: { color: #(color) } });
+                    if fresh(target.widget_uid(), &[color.x, color.y, color.z, color.w]) {
+                        script_apply_eval!(cx, target, { draw_text +: { color: #(color) } });
+                    }
                     set_content(cx, target, &shorten_label(author, available as u32));
                 }
             }
@@ -1059,7 +1079,9 @@ impl App {
                 };
                 {
                     let mut target = label.clone();
-                    script_apply_eval!(cx,target,{draw_text +: { color: #(color) }});
+                    if fresh(target.widget_uid(), &[color.x, color.y, color.z, color.w]) {
+                        script_apply_eval!(cx,target,{draw_text +: { color: #(color) }});
+                    }
                 }
                 label.set_text(cx, &details);
             }
@@ -1426,9 +1448,11 @@ fn draw_extras(cx: &mut Cx, item: &WidgetRef, extras: &napas_core::model::Messag
             option.set_text(cx, &text);
             let share = if answered { percent as f32 / 100.0 } else { 0.0 };
             let chosen = if answer.chosen { 1.0 } else { 0.0 };
-            script_apply_eval!(cx, option, {
-                draw_bg +: { share: #(share) chosen: #(chosen) }
-            });
+            if fresh(option.widget_uid(), &[share, chosen]) {
+                script_apply_eval!(cx, option, {
+                    draw_bg +: { share: #(share) chosen: #(chosen) }
+                });
+            }
         }
         let voters = match poll.total {
             0 => "Ещё никто не голосовал".to_owned(),
@@ -1477,4 +1501,26 @@ fn vote_counts_take_russian_plurals() {
     assert_eq!([word(1), word(3), word(5), word(11), word(21), word(112)], [
         "голос", "голоса", "голосов", "голосов", "голос", "голосов"
     ]);
+}
+
+/// `script_apply_eval!` runs the script VM on each call, and rows draw every frame while a list
+/// scrolls: skip it when this widget already holds these values (PortalList reuses widgets, so
+/// a reused row with new values still gets them).
+fn fresh(widget: WidgetUid, values: &[f32]) -> bool {
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static APPLIED: std::cell::RefCell<HashMap<WidgetUid, u64>> = Default::default();
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for value in values {
+        value.to_bits().hash(&mut hash);
+    }
+    let key = hash.finish();
+    APPLIED.with_borrow_mut(|applied| {
+        // Rows of closed chats leave uids behind; a reset only costs one re-apply each.
+        if applied.len() > 8192 {
+            applied.clear();
+        }
+        applied.insert(widget, key) != Some(key)
+    })
 }

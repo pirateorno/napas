@@ -32,7 +32,7 @@ use crate::{
 
 #[cfg(feature = "telegram")]
 mod folders;
-mod personas;
+pub(crate) mod personas;
 #[cfg(feature = "telegram")]
 mod inline_bots;
 #[cfg(feature = "telegram")]
@@ -814,6 +814,7 @@ impl ChatUi {
             .any(|read| &read.channel == channel && read.unread_count.is_some_and(|count| count > 0))
     }
 
+    #[cfg(feature = "telegram")]
     fn has_mentions(&self, channel: &EntityId) -> bool {
         self.snapshot
             .read_states
@@ -1495,6 +1496,7 @@ fn local_time(milliseconds: i64) -> Option<jiff::ZonedDateTime> {
 }
 
 /// This PC's UTC offset now, in seconds.
+#[cfg(feature = "telegram")]
 fn local_offset_seconds() -> i32 {
     jiff::ZonedDateTime::now().offset().seconds()
 }

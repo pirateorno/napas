@@ -149,7 +149,10 @@ impl App {
                 match menu.item {
                     item if item == live_id!(open) => self.show_main(cx, true),
                     item if item == live_id!(lock) => self.lock_vault(cx),
-                    item if item == live_id!(quit) => cx.quit(),
+                    item if item == live_id!(quit) => {
+                        crate::chat_ui::personas::flush_registry();
+                        cx.quit()
+                    }
                     _ => {}
                 }
                 true

@@ -144,6 +144,9 @@ impl App {
     }
 
     pub(crate) fn show_personas(&mut self, cx: &mut Cx) {
+        if let Some(error) = SAVE_ERROR.lock().ok().and_then(|mut error| error.take()) {
+            self.ui.label(cx, ids!(persona_status)).set_text(cx, &error);
+        }
         // The password is not shown back; the host tells which proxy it is.
         let proxy = match self.personas.persona(&self.personas.active).map(|(_, persona)| &persona.passport) {
             Some(passport) if passport.proxy.is_some() => {
@@ -222,13 +225,13 @@ impl App {
             let name = self.ui.text_input(cx, ids!(persona_name)).text();
             let mut next = self.personas.clone();
             let status = match next.add(&group, &name) {
-                Ok(_) => match next.save(&chat_worker::profile()) {
+                Ok(_) => match save_registry(&next) {
                     Ok(()) => {
                         self.personas = next;
                         self.ui.text_input(cx, ids!(persona_name)).set_text(cx, "");
                         format!("Персона «{}» создана — выберите её в шапке", name.trim())
                     }
-                    Err(error) => format!("Не удалось сохранить: {error}"),
+                    Err(error) => error,
                 },
                 Err(error) => error.to_owned(),
             };
@@ -242,7 +245,7 @@ impl App {
             let text = zeroize::Zeroizing::new(self.ui.text_input(cx, ids!(persona_proxy)).text());
             let mut next = self.personas.clone();
             let result = next.set_proxy(&self.personas.active.clone(), &text).map_err(str::to_owned).and_then(|()| {
-                next.save(&chat_worker::profile()).map_err(|error| format!("Не удалось сохранить: {error}"))
+                save_registry(&next)
             });
             match result {
                 Ok(()) => {
@@ -261,7 +264,7 @@ impl App {
             let sleep = self.ui.text_input(cx, ids!(persona_sleep)).text();
             let mut next = self.personas.clone();
             let status = match next.set_schedule(&self.personas.active.clone(), &zone, &sleep).map_err(str::to_owned).and_then(|()| {
-                next.save(&chat_worker::profile()).map_err(|error| format!("Не удалось сохранить: {error}"))
+                save_registry(&next)
             }) {
                 Ok(()) => {
                     self.personas = next;
@@ -277,7 +280,7 @@ impl App {
         if let Some(ghost) = self.ui.check_box(cx, ids!(persona_ghost)).changed(actions) {
             let mut next = self.personas.clone();
             let result = next.set_ghost(&self.personas.active.clone(), ghost).map_err(str::to_owned).and_then(|()| {
-                next.save(&chat_worker::profile()).map_err(|error| format!("Не удалось сохранить: {error}"))
+                save_registry(&next)
             });
             match result {
                 Ok(()) => {
@@ -295,7 +298,7 @@ impl App {
             let name = self.ui.text_input(cx, ids!(persona_name)).text();
             let mut next = self.personas.clone();
             let status = match next.rename(&self.personas.active.clone(), &name).map_err(str::to_owned).and_then(|()| {
-                next.save(&chat_worker::profile()).map_err(|error| format!("Не удалось сохранить: {error}"))
+                save_registry(&next)
             }) {
                 Ok(()) => {
                     self.personas = next;
@@ -336,6 +339,9 @@ impl App {
             return;
         }
         self.persona_confirm = None;
+        // Synchronous: the folder goes only after the list without it is on disk. Queued writes
+        // land first, so an older one cannot overwrite this.
+        flush_registry();
         let root = chat_worker::profile();
         let mut next = self.personas.clone();
         let status = match next.remove(&id).map_err(str::to_owned).and_then(|()| {
@@ -365,9 +371,9 @@ impl App {
             return;
         }
         let previous = std::mem::replace(&mut self.personas.active, id);
-        if let Err(error) = self.personas.save(&chat_worker::profile()) {
+        if let Err(error) = save_registry(&self.personas) {
             self.personas.active = previous;
-            self.ui.label(cx, ids!(persona_status)).set_text(cx, &format!("Не удалось переключить: {error}"));
+            self.ui.label(cx, ids!(persona_status)).set_text(cx, &error);
             self.show_personas(cx);
             return;
         }
@@ -386,6 +392,8 @@ impl App {
     /// Vault lock: every worker (chats, Discord sign-in, Spotify) and everything they decrypted
     /// goes; `start_session` brings them back after the unlock.
     pub(crate) fn end_session(&mut self, cx: &mut Cx) {
+        // Queued list writes land before the keys go: sealing fails once locked.
+        flush_registry();
         self.drop_chat_state(cx, false);
         #[cfg(feature = "telegram")]
         self.update_island(cx);
@@ -429,5 +437,56 @@ impl App {
         }
         drop(old.outgoing);
         self.stop_login(cx);
+    }
+}
+
+/// A write for the Persona list's own thread: the UI never waits on seal + fsync.
+enum Save {
+    Write(PathBuf, Registry),
+    Flush(std::sync::mpsc::SyncSender<()>),
+}
+
+/// The last failed background write, shown in the Persona settings.
+static SAVE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn saver() -> &'static std::sync::mpsc::Sender<Save> {
+    static SAVER: std::sync::OnceLock<std::sync::mpsc::Sender<Save>> = std::sync::OnceLock::new();
+    SAVER.get_or_init(|| {
+        let (send, receive) = std::sync::mpsc::channel();
+        // One thread, in order: a later setting never lands before an earlier one.
+        std::thread::Builder::new()
+            .name("napas-personas".into())
+            .spawn(move || {
+                for save in receive {
+                    match save {
+                        Save::Write(root, registry) => {
+                            if let Err(error) = registry.save(&root) {
+                                *SAVE_ERROR.lock().unwrap_or_else(|poison| poison.into_inner()) =
+                                    Some(format!("Не удалось сохранить список персон: {error}"));
+                            }
+                        }
+                        Save::Flush(done) => {
+                            let _ = done.send(());
+                        }
+                    }
+                }
+            })
+            .expect("persona list thread");
+        send
+    })
+}
+
+/// Queues the list for writing; the UI already shows the new state.
+fn save_registry(next: &Registry) -> Result<(), String> {
+    saver()
+        .send(Save::Write(chat_worker::profile(), next.clone()))
+        .map_err(|_| "Не удалось сохранить: поток записи остановлен".to_owned())
+}
+
+/// Waits (up to 5 s) for queued list writes: before the vault locks and before exit.
+pub(crate) fn flush_registry() {
+    let (done, wait) = std::sync::mpsc::sync_channel(1);
+    if saver().send(Save::Flush(done)).is_ok() {
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
     }
 }

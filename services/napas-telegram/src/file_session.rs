@@ -28,7 +28,16 @@ struct State {
     deferred: Vec<ChannelState>,
     #[serde(default)]
     dialog_states: HashMap<PeerId, DialogState>,
+    /// When the file was last written, and whether memory holds changes since then.
+    #[serde(skip)]
+    written_at: Option<std::time::Instant>,
+    #[serde(skip)]
+    pending: bool,
 }
+
+/// Update checkpoints and dialog flags closer together than this are merged into one write
+/// (a full serialize + seal + fsync each). Keys, DCs and the account are always written at once.
+const MERGE_WRITES: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Default for State {
     fn default() -> Self {
@@ -42,6 +51,8 @@ impl Default for State {
             updates: defaults.updates_state,
             deferred: Vec::new(),
             dialog_states: HashMap::new(),
+            written_at: None,
+            pending: false,
         }
     }
 }
@@ -142,7 +153,7 @@ impl FileSession {
         }
         let mut next = state.clone();
         next.dialog_states = dialogs;
-        self.commit(&mut state, next)
+        self.commit_soon(&mut state, next)
     }
 
     fn state(&self) -> io::Result<MutexGuard<'_, State>> {
@@ -151,7 +162,19 @@ impl FileSession {
             .map_err(|_| io::Error::other("Telegram session lock poisoned"))
     }
 
-    fn commit(&self, state: &mut State, next: State) -> io::Result<()> {
+    /// Like `commit`, but a write right after another one waits: memory has it now, the file
+    /// gets it with the next write or on drop. A crash loses at most a few seconds of update
+    /// cursors, which Telegram then sends again (no data, only a re-fetch).
+    fn commit_soon(&self, state: &mut State, next: State) -> io::Result<()> {
+        if state.written_at.is_some_and(|at| at.elapsed() < MERGE_WRITES) {
+            *state = next;
+            state.pending = true;
+            return Ok(());
+        }
+        self.commit(state, next)
+    }
+
+    fn commit(&self, state: &mut State, mut next: State) -> io::Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(
             self.path
                 .parent()
@@ -161,8 +184,23 @@ impl FileSession {
         file.write_all(&napas_core::vault::seal(&self.path, &json)?)?;
         file.as_file().sync_all()?;
         file.persist(&self.path).map_err(|error| error.error)?;
+        next.written_at = Some(std::time::Instant::now());
+        next.pending = false;
         *state = next;
         Ok(())
+    }
+}
+
+impl Drop for FileSession {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock()
+            && state.pending
+        {
+            let next = state.clone();
+            if let Err(error) = self.commit(&mut state, next) {
+                eprintln!("telegram.session: last checkpoint not written: {error}");
+            }
+        }
     }
 }
 
@@ -246,7 +284,7 @@ impl Session for FileSession {
                 UpdateState::All(updates) => {
                     let mut next = state.clone();
                     next.sync_updates(updates);
-                    self.commit(&mut state, next)?;
+                    self.commit_soon(&mut state, next)?;
                 }
                 UpdateState::Primary { pts, date, seq } => {
                     state.updates.pts = pts;
@@ -326,6 +364,20 @@ mod tests {
         assert_eq!(full.channels.len(), 40);
         assert_eq!(full.channels.iter().find(|c| c.id == 3).unwrap().pts, 7);
         assert_eq!(full.channels.iter().map(|c| c.id).collect::<HashSet<_>>().len(), 40);
+    }
+
+    #[test]
+    fn close_checkpoints_merge_and_drop_writes_the_last_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("telegram.session");
+        let session = FileSession::open(path.clone()).unwrap();
+        session.replace_dialog_states(HashMap::from([(PeerId::user(1).unwrap(), DialogState::default())])).unwrap();
+        let first = std::fs::read(&path).unwrap();
+        session.replace_dialog_states(HashMap::from([(PeerId::user(2).unwrap(), DialogState::default())])).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), first, "the second write waits");
+        drop(session);
+        let reopened = FileSession::open(path).unwrap();
+        assert!(reopened.dialog_states().unwrap().contains_key(&PeerId::user(2).unwrap()));
     }
 
     /// Cost of one checkpoint with a big account: 5000 peers, 300 channels, 2000 dialogs.

@@ -1571,7 +1571,6 @@ fn local_time(milliseconds: i64) -> Option<jiff::ZonedDateTime> {
 }
 
 /// This PC's UTC offset now, in seconds.
-#[cfg(feature = "telegram")]
 fn local_offset_seconds() -> i32 {
     jiff::ZonedDateTime::now().offset().seconds()
 }

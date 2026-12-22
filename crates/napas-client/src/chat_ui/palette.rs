@@ -16,7 +16,6 @@ enum Target {
     Persona(String),
     Lock,
     Home,
-    #[cfg(feature = "telegram")]
     Settings,
     #[cfg(feature = "telegram")]
     Saved,

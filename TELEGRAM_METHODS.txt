@@ -264,13 +264,13 @@ tl::functions::auth (30)
     [ ] CheckRecoveryPassword
     [ ] DropTempAuthKeys
     [x] ExportAuthorization
-    [ ] ExportLoginToken
+    [x] ExportLoginToken
     [ ] FinishFirebasePnvLogin
     [ ] FinishPasskeyLogin
     [ ] FirebasePnvSignUp
     [x] ImportAuthorization
     [ ] ImportBotAuthorization
-    [ ] ImportLoginToken
+    [x] ImportLoginToken
     [ ] ImportWebTokenAuthorization
     [ ] InitFirebasePnvLogin
     [ ] InitPasskeyLogin

@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.23"
 dotenvy = "0.15"
 grammers-client = { version = "0.12", default-features = false, features = ["fs", "parse_invite_link"] }
 grammers-mtsender = { version = "0.12", features = ["proxy"] }

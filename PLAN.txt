@@ -149,7 +149,7 @@ NAPAS CLIENT — МАСТЕР-ПЛАН ПРОЕКТА
 - [x] Активные сессии (account::GetAuthorizations / ResetAuthorization)
 - [x] Настройки уведомлений (глобальные и по типу чатов)
 - [ ] Несколько аккаунтов Telegram в одной Персоне (или явное решение: 1 аккаунт = 1 Персона)
-- [?] Вход по QR-коду (auth::ExportLoginToken)
+- [x] Вход по QR-коду (auth::ExportLoginToken, смена DC через ImportLoginToken, 2FA после скана)
 
 Медиа на каждый день:
 - [x] Листание фото профиля в Lightbox (карточка профиля → фото → стрелки, profile_photos)

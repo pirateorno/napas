@@ -2727,6 +2727,32 @@ script_mod! {
                                     }
                                 }
                             }
+                            // Command palette (Ctrl+P, Ctrl+K outside the composer): chats, Personas, actions.
+                            palette := SolidView{
+                                visible: false, width: Fill, height: Fill, flow: Overlay, align: Align{ x: 0.5, y: 0.2 }
+                                draw_bg +: { color: #04070da0 }
+                                palette_card := View{
+                                    width: 520, height: Fit
+                                    FrostedSurface{
+                                        height: Fit, flow: Down, padding: 12, spacing: 4
+                                        draw_bg +: { tint_alpha: 0.82 }
+                                        palette_query := SearchInput{ margin: Inset{ bottom: 6 }, empty_text: "Чаты, Персоны, действия" }
+                                        palette_empty := SmallLabel{ visible: false, padding: Inset{ left: 12 }, text: "Ничего не найдено" }
+                                        palette_0 := MessageMenuItem{ visible: false }
+                                        palette_1 := MessageMenuItem{ visible: false }
+                                        palette_2 := MessageMenuItem{ visible: false }
+                                        palette_3 := MessageMenuItem{ visible: false }
+                                        palette_4 := MessageMenuItem{ visible: false }
+                                        palette_5 := MessageMenuItem{ visible: false }
+                                        palette_6 := MessageMenuItem{ visible: false }
+                                        palette_7 := MessageMenuItem{ visible: false }
+                                        palette_8 := MessageMenuItem{ visible: false }
+                                        palette_9 := MessageMenuItem{ visible: false }
+                                        palette_10 := MessageMenuItem{ visible: false }
+                                        palette_11 := MessageMenuItem{ visible: false }
+                                    }
+                                }
+                            }
                         }
                     }
                     }
@@ -3076,6 +3102,9 @@ impl AppMain for App {
             return;
         }
         if self.vault_event(cx, event) {
+            return;
+        }
+        if self.palette_event(cx, event) {
             return;
         }
         #[cfg(feature = "telegram")]

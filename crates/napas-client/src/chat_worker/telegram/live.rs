@@ -253,6 +253,14 @@ impl Live {
             }
             Request::OpenLink(link) => self.open_link(link, false, output).await,
             Request::JoinLink(link) => self.open_link(link, true, output).await,
+            Request::CreateChat(new) => {
+                let result = rpc(self.client.create_chat(new)).await;
+                if let Ok((channel, _)) = &result {
+                    self.add_link_chat(channel.clone());
+                    publish(output, Response::Dialogs(Box::new(self.snapshot.clone())));
+                }
+                Response::ChatCreated(result)
+            }
             Request::Presence(user, watch) => {
                 let now = napas_discord::local::unix_millis() / 1000;
                 let result = (|| {

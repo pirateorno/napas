@@ -24,6 +24,7 @@ pub(crate) enum Modal {
     Profile(EntityId, Option<String>),
     Moderation { group: EntityId, author: EntityId, name: String },
     Poll(super::polls::PollForm),
+    NewChat(super::new_chat::NewChatForm),
     /// Link inspector for this web link.
     #[cfg(all(windows, feature = "link-inspector"))]
     Link(String),
@@ -411,6 +412,7 @@ impl App {
         self.ui.view(cx, ids!(profile_page)).set_visible(cx, page(1));
         self.ui.view(cx, ids!(moderation_page)).set_visible(cx, page(2));
         self.ui.view(cx, ids!(poll_page)).set_visible(cx, matches!(modal, Some(Modal::Poll(_))));
+        self.ui.view(cx, ids!(new_chat_page)).set_visible(cx, matches!(modal, Some(Modal::NewChat(_))));
         #[cfg(all(windows, feature = "link-inspector"))]
         self.ui.view(cx, ids!(link_page)).set_visible(cx, matches!(modal, Some(Modal::Link(_))));
         let title = match modal {
@@ -458,6 +460,10 @@ impl App {
                 self.render_poll(cx);
                 "Новый опрос".to_owned()
             }
+            Some(Modal::NewChat(_)) => {
+                self.render_new_chat(cx);
+                "Новый чат".to_owned()
+            }
             None => String::new(),
         };
         self.ui.label(cx, ids!(modal_title)).set_text(cx, &title);
@@ -483,6 +489,10 @@ impl App {
             self.open_profile(cx, channel);
             return true;
         }
+        if self.ui.button(cx, ids!(new_chat)).clicked(actions) && self.chat.is_telegram() {
+            self.open_new_chat(cx);
+            return true;
+        }
         if self.ui.button(cx, ids!(modal_close)).clicked(actions) {
             return self.close_modal(cx);
         }
@@ -495,6 +505,7 @@ impl App {
             }
             Some(Modal::Moderation { .. }) => self.moderation_actions(cx, actions),
             Some(Modal::Profile(..)) => self.profile_actions(cx, actions),
+            Some(Modal::NewChat(_)) => self.new_chat_actions(cx, actions),
             _ => false,
         }
     }

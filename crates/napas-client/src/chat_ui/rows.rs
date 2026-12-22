@@ -62,6 +62,8 @@ impl App {
         #[cfg(feature = "telegram")]
         let session_list = self.ui.portal_list(cx, ids!(session_list));
         #[cfg(feature = "telegram")]
+        let new_chat_list = self.ui.portal_list(cx, ids!(new_chat_contacts));
+        #[cfg(feature = "telegram")]
         let emoji_grid = self.ui.portal_list(cx, ids!(emoji_grid));
         let count = if self.chat.searching_messages() {
             self.chat.hits.len()
@@ -266,6 +268,25 @@ impl App {
                         let item = list.item(cx, index, id!(ContactRow));
                         let w = item.widget(cx, ids!(contact_open));
                         set_content(cx, w, &super::account::contact_text(contact, now));
+                        item.draw_all(cx, &mut scope);
+                    }
+                }
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = new_chat_list.borrow_mut_if_eq(&next) {
+                let now = unix_millis() / 1000;
+                let picked: &[EntityId] = match &self.chat.modal {
+                    Some(super::overlays::Modal::NewChat(form)) => &form.picked,
+                    _ => &[],
+                };
+                list.set_item_range(cx, 0, self.chat.contacts.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    if let Some(contact) = self.chat.contacts.get(index) {
+                        let item = list.item(cx, index, id!(NewChatRow));
+                        let w = item.widget(cx, ids!(new_chat_pick));
+                        set_content(cx, w, &super::account::contact_text(contact, now));
+                        let w = item.widget(cx, ids!(new_chat_mark));
+                        set_visibility(cx, w, picked.contains(&contact.channel.id));
                         item.draw_all(cx, &mut scope);
                     }
                 }

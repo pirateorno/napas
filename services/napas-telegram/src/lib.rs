@@ -29,6 +29,7 @@ pub use client::{
 pub use client::{NotifyDefault, NotifyScope, PrivacyKey, PrivacyOption, PrivacyRule};
 pub use config::TelegramConfig;
 pub use convert::split_topic;
+pub use client::NewChat;
 pub use dialog_state::{DialogChange, DialogState, UserPresence};
 pub use markdown::{composer_to_markdown, entities_to_markdown};
 pub use session::{LoginState, QrLogin, TelegramSession, qr_refresh_in};

@@ -96,9 +96,14 @@ impl App {
                 self.chat.contacts = contacts;
                 self.account_status(cx, status);
             }
-            Err(error) => self.account_status(cx, &format!("Контакты не загружены: {error}")),
+            Err(error) => {
+                let text = format!("Контакты не загружены: {error}");
+                self.account_status(cx, &text);
+                self.ui.label(cx, ids!(new_chat_error)).set_text(cx, &text);
+            }
         }
         self.ui.portal_list(cx, ids!(contact_list)).redraw(cx);
+        self.ui.portal_list(cx, ids!(new_chat_contacts)).redraw(cx);
     }
 
     pub(super) fn contact_set_response(&mut self, cx: &mut Cx, user: EntityId, added: bool) {
@@ -114,7 +119,7 @@ impl App {
     }
 
     pub(super) fn contact_opened(&mut self, cx: &mut Cx, id: EntityId) {
-        if matches!(self.chat.modal, Some(overlays::Modal::Settings)) {
+        if matches!(self.chat.modal, Some(overlays::Modal::Settings | overlays::Modal::NewChat(_))) {
             self.close_modal(cx);
         }
         self.open_chat(cx, id, None);

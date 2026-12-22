@@ -246,6 +246,7 @@ fn is_action(request: &Request) -> bool {
             | Request::SendInline(..)
             | Request::BotButton(..)
             | Request::Vote(..)
+            | Request::CreateChat(..)
             | Request::Account(
                 crate::chat_worker::AccountRequest::SetContact(..) | crate::chat_worker::AccountRequest::EndSession(_)
             )
@@ -563,7 +564,7 @@ impl Actor {
                             self.start_media(request);
                         }
                         request => {
-                            let refresh = matches!(&request, Request::ArchiveChat(..) | Request::MuteChat(..) | Request::JoinLink(..));
+                            let refresh = matches!(&request, Request::ArchiveChat(..) | Request::MuteChat(..) | Request::JoinLink(..) | Request::CreateChat(..));
                             if let Some(live) = &mut self.live {
                                 if live.events.is_some() {
                                     let tasks = if is_action(&request) { &mut self.actions } else { &mut self.previews };

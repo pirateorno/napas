@@ -1465,7 +1465,7 @@ script_mod! {
                                     service_title := StrongLabel{ text: "Чаты" }
                                 }
                                 View{
-                                    width: Fill, height: 56, padding: Inset{left: 8, right: 8}, align: Align{y: 0.5}
+                                    width: Fill, height: 56, padding: Inset{left: 8, right: 8}, align: Align{y: 0.5}, spacing: 4
                                     show_bg: true, draw_bg +: { color: (C_PANEL_BG) }
                                     search_box := GlassCapsule{
                                         width: Fill, height: 36, flow: Right, align: Align{ y: 0.5 }
@@ -1477,6 +1477,7 @@ script_mod! {
                                             draw_bg +: { pixel: fn() { return #00000000; } }
                                         }
                                     }
+                                    new_chat := IconAction{ text: "Новый…", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
                                 }
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
                                 discord_tabs := GlassIsland{
@@ -2882,6 +2883,43 @@ script_mod! {
                                             poll_quiz := CheckBox{ text: "Викторина" }
                                             poll_error := SmallLabel{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_DANGER) } }
                                             poll_send := SegmentButton{ width: Fit, height: 34, text: "Отправить" }
+                                        }
+                                        new_chat_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
+                                            View{
+                                                width: Fill, height: 32, flow: Right, spacing: 4
+                                                new_chat_write_tab := SegmentButton{ width: Fill, height: Fill, text: "Написать" }
+                                                new_chat_group_tab := SegmentButton{ width: Fill, height: Fill, text: "Группа" }
+                                                new_chat_channel_tab := SegmentButton{ width: Fill, height: Fill, text: "Канал" }
+                                            }
+                                            new_chat_write := View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                new_chat_username := SearchInput{ width: Fill, empty_text: "@имя пользователя" }
+                                                new_chat_open := SegmentButton{ width: Fit, height: 32, text: "Открыть" }
+                                            }
+                                            new_chat_title := SearchInput{ width: Fill, empty_text: "Название" }
+                                            new_chat_channel := View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 8
+                                                new_chat_about := SearchInput{ width: Fill, empty_text: "Описание (необязательно)" }
+                                                new_chat_supergroup := CheckBox{ text: "Супергруппа: писать могут все" }
+                                            }
+                                            new_chat_people := View{
+                                                width: Fill, height: Fit, flow: Down
+                                                new_chat_contacts := PortalList{
+                                                    width: Fill, height: 280
+                                                    clip_x: true, clip_y: true, reuse_items: true
+                                                    NewChatRow := View{
+                                                        width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                        new_chat_pick := MessageMenuItem{ height: 40 }
+                                                        new_chat_mark := View{
+                                                            width: Fit, height: Fit, visible: false, padding: Inset{ right: 8 }
+                                                            Icon{ icon_walk: Walk{ width: 16, height: 16 }, draw_icon +: { color: (C_ACCENT_TEXT), svg: crate_resource("self:resources/icons/check.svg") } }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            new_chat_error := SmallLabel{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_DANGER) } }
+                                            new_chat_create := SegmentButton{ width: Fit, height: 34, text: "Создать" }
                                         }
                                         moderation_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 4, visible: false

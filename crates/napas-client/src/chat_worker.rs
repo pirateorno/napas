@@ -173,6 +173,8 @@ pub enum Request {
     #[cfg(feature = "telegram")]
     SendPoll(ChatMessage, napas_telegram::PollDraft),
     #[cfg(feature = "telegram")]
+    CreateChat(napas_telegram::NewChat),
+    #[cfg(feature = "telegram")]
     Schedule(ChatMessage, Option<MediaDraft>, i64),
     #[cfg(feature = "telegram")]
     Quiet(ChatMessage, Option<MediaDraft>),
@@ -433,6 +435,9 @@ pub enum Response {
     /// Where a t.me link leads: the link and its target.
     #[cfg(feature = "telegram")]
     Link(String, ChatResult<napas_telegram::LinkTarget>),
+    /// The new chat and how many people could not be added.
+    #[cfg(feature = "telegram")]
+    ChatCreated(ChatResult<(napas_core::model::UnifiedChannel, usize)>),
     /// A recording Telegram refused, back to the composer of its chat as an attachment:
     /// kept in RAM only, so the vault never sees it written in the clear.
     #[cfg(feature = "telegram")]
@@ -714,6 +719,7 @@ fn start_worker(
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
+                | Request::CreateChat(..)
                 | Request::Remind(..)
                 | Request::SaveDraft(..)
                 | Request::ForumTopics(..)
@@ -836,6 +842,7 @@ fn start_worker(
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
+                | Request::CreateChat(..)
                 | Request::Remind(..)
                 | Request::SaveDraft(..)
                 | Request::ForumTopics(..)

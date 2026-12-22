@@ -435,6 +435,8 @@ impl App {
             #[cfg(feature = "telegram")]
             Response::ContactOpened(id) => self.contact_opened(cx, id),
             #[cfg(feature = "telegram")]
+            Response::ChatCreated(result) => self.chat_created(cx, result.map_err(|error| error.to_string())),
+            #[cfg(feature = "telegram")]
             Response::Sessions(result) => self.sessions_response(cx, result),
             #[cfg(feature = "telegram")]
             Response::SessionEnded(hash) => self.session_ended(cx, hash),

@@ -31,6 +31,8 @@ use crate::{
 };
 
 #[cfg(feature = "telegram")]
+mod account;
+#[cfg(feature = "telegram")]
 mod folders;
 pub(crate) mod personas;
 #[cfg(feature = "telegram")]
@@ -473,6 +475,18 @@ pub struct ChatUi {
     /// The message whose author the next click on «Исключить» removes.
     #[cfg(feature = "telegram")]
     confirm_kick: Option<EntityId>,
+    /// The settings box's contacts and sessions, and the row the next click removes.
+    #[cfg(feature = "telegram")]
+    contacts: Vec<napas_telegram::Contact>,
+    #[cfg(feature = "telegram")]
+    confirm_contact: Option<EntityId>,
+    #[cfg(feature = "telegram")]
+    sessions: Vec<napas_telegram::AccountSession>,
+    #[cfg(feature = "telegram")]
+    confirm_session: Option<i64>,
+    /// Whether the open profile's person is a contact; `None` hides «В контакты».
+    #[cfg(feature = "telegram")]
+    profile_contact: Option<bool>,
     /// The chat where sending while the legend sleeps was already confirmed once.
     sleep_confirmed: Option<EntityId>,
     /// When the legend wakes up (unix seconds): the default time for scheduled sending.

@@ -60,6 +60,10 @@ impl App {
         #[cfg(feature = "telegram")]
         let folders = self.ui.portal_list(cx, ids!(folder_list));
         #[cfg(feature = "telegram")]
+        let contact_list = self.ui.portal_list(cx, ids!(contact_list));
+        #[cfg(feature = "telegram")]
+        let session_list = self.ui.portal_list(cx, ids!(session_list));
+        #[cfg(feature = "telegram")]
         let emoji_grid = self.ui.portal_list(cx, ids!(emoji_grid));
         let count = if self.chat.searching_messages() {
             self.chat.hits.len()
@@ -249,6 +253,32 @@ impl App {
                         let item = list.item(cx, index, id!(ForwardDialog));
                         let target = item.widget(cx, ids!(forward_to));
                         set_content(cx, target, name);
+                        item.draw_all(cx, &mut scope);
+                    }
+                }
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = contact_list.borrow_mut_if_eq(&next) {
+                let now = unix_millis() / 1000;
+                list.set_item_range(cx, 0, self.chat.contacts.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    if let Some(contact) = self.chat.contacts.get(index) {
+                        let item = list.item(cx, index, id!(ContactRow));
+                        set_content(cx, item.widget(cx, ids!(contact_open)), &super::account::contact_text(contact, now));
+                        item.draw_all(cx, &mut scope);
+                    }
+                }
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = session_list.borrow_mut_if_eq(&next) {
+                list.set_item_range(cx, 0, self.chat.sessions.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    if let Some(session) = self.chat.sessions.get(index) {
+                        let item = list.item(cx, index, id!(SessionRow));
+                        set_content(cx, item.widget(cx, ids!(session_text)), &super::account::session_text(session));
+                        set_visibility(cx, item.widget(cx, ids!(session_end)), !session.current);
+                        let confirm = self.chat.confirm_session == Some(session.hash);
+                        set_content(cx, item.widget(cx, ids!(session_end)), if confirm { "Точно?" } else { "Завершить" });
                         item.draw_all(cx, &mut scope);
                     }
                 }

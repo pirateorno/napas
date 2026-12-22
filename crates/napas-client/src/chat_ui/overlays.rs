@@ -418,6 +418,10 @@ impl App {
                 self.render_settings_header(cx);
                 if self.ui.view(cx, ids!(own_profile_form)).visible() {
                     "Мой аккаунт".to_owned()
+                } else if self.ui.view(cx, ids!(settings_contacts_page)).visible() {
+                    "Контакты".to_owned()
+                } else if self.ui.view(cx, ids!(settings_sessions_page)).visible() {
+                    "Активные сеансы".to_owned()
                 } else {
                     "Настройки".to_owned()
                 }
@@ -473,7 +477,9 @@ impl App {
         }
         match self.chat.modal {
             Some(Modal::Settings) => {
-                self.own_profile_actions(cx, actions) || self.settings_folder_actions(cx, actions)
+                self.own_profile_actions(cx, actions)
+                    || self.settings_folder_actions(cx, actions)
+                    || self.account_actions(cx, actions)
             }
             Some(Modal::Moderation { .. }) => self.moderation_actions(cx, actions),
             Some(Modal::Profile(..)) => self.profile_actions(cx, actions),

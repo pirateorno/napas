@@ -235,6 +235,9 @@ fn is_action(request: &Request) -> bool {
             | Request::SendInline(..)
             | Request::BotButton(..)
             | Request::Vote(..)
+            | Request::Account(
+                crate::chat_worker::AccountRequest::SetContact(..) | crate::chat_worker::AccountRequest::EndSession(_)
+            )
     )
 }
 

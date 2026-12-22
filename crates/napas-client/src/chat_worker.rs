@@ -90,6 +90,20 @@ pub enum OwnProfileEdit {
     Photo(Option<std::path::PathBuf>),
 }
 
+/// The account's contacts and devices, from the settings box and profile cards.
+#[cfg(feature = "telegram")]
+#[derive(Debug)]
+pub enum AccountRequest {
+    Contacts,
+    /// Adds a person under the name, or removes them (`false`).
+    SetContact(EntityId, String, bool),
+    /// Lists a contact's private chat if it is not a dialog yet, then opens it.
+    OpenContact(napas_core::model::UnifiedChannel),
+    Sessions,
+    /// Logs out the device with this `hash`.
+    EndSession(i64),
+}
+
 pub enum Request {
     SetModule(Service, bool),
     Cache(bool),
@@ -163,6 +177,8 @@ pub enum Request {
     /// Loads or changes the account's own profile.
     #[cfg(feature = "telegram")]
     OwnProfile(OwnProfileEdit),
+    #[cfg(feature = "telegram")]
+    Account(AccountRequest),
     /// Chosen poll options; empty retracts the vote.
     #[cfg(feature = "telegram")]
     Vote(EntityId, EntityId, Vec<Vec<u8>>),
@@ -342,6 +358,18 @@ pub enum Response {
     /// The own profile after `Load`, `None` after a saved change, or the error.
     #[cfg(feature = "telegram")]
     OwnProfile(Result<Option<napas_telegram::OwnProfile>, String>),
+    #[cfg(feature = "telegram")]
+    Contacts(Result<Vec<napas_telegram::Contact>, String>),
+    /// A person was added to (`true`) or removed from the contacts.
+    #[cfg(feature = "telegram")]
+    ContactSet(EntityId, bool),
+    /// A contact's chat is listed and can be opened.
+    #[cfg(feature = "telegram")]
+    ContactOpened(EntityId),
+    #[cfg(feature = "telegram")]
+    Sessions(Result<Vec<napas_telegram::AccountSession>, String>),
+    #[cfg(feature = "telegram")]
+    SessionEnded(i64),
     #[cfg(feature = "telegram")]
     /// The bot's results and their decoded previews, in the same order.
     InlineResults(u64, Result<(napas_telegram::InlineResults, Vec<Option<makepad_widgets::image_cache::ImageBuffer>>), String>),
@@ -631,6 +659,7 @@ fn start_worker(
                 | Request::OpenComments(..)
                 | Request::Profile(_)
                 | Request::OwnProfile(_)
+                | Request::Account(_)
                 | Request::Vote(..)
                 | Request::BotButton(..)
                 | Request::InlineQuery(..)
@@ -744,6 +773,7 @@ fn start_worker(
                 | Request::OpenComments(..)
                 | Request::Profile(_)
                 | Request::OwnProfile(_)
+                | Request::Account(_)
                 | Request::Vote(..)
                 | Request::BotButton(..)
                 | Request::InlineQuery(..)

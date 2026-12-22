@@ -381,18 +381,19 @@ impl App {
 
     #[cfg(feature = "telegram")]
     pub(crate) fn telegram_dialog_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if self.ui.button(cx, ids!(saved_messages)).clicked(actions)
-            && let Some(channel) = self.chat.saved_messages_id().cloned()
-        {
-            self.chat.folder = if self.chat.dialog_state(&channel).archived() {
-                TelegramFolder::Archive
-            } else {
-                TelegramFolder::All
-            };
-            self.open_chat(cx, channel, None);
-            return true;
-        }
-        false
+        self.ui.button(cx, ids!(saved_messages)).clicked(actions) && self.open_saved_messages(cx)
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(crate) fn open_saved_messages(&mut self, cx: &mut Cx) -> bool {
+        let Some(channel) = self.chat.saved_messages_id().cloned() else { return false };
+        self.chat.folder = if self.chat.dialog_state(&channel).archived() {
+            TelegramFolder::Archive
+        } else {
+            TelegramFolder::All
+        };
+        self.open_chat(cx, channel, None);
+        true
     }
 
     pub(crate) fn row_action(

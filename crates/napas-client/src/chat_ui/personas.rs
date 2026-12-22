@@ -366,7 +366,7 @@ impl App {
     }
 
     /// Stops the current Persona's workers and starts the picked one's from its own folder.
-    fn switch_persona(&mut self, cx: &mut Cx, id: String) {
+    pub(super) fn switch_persona(&mut self, cx: &mut Cx, id: String) {
         if id == self.personas.active {
             return;
         }
@@ -411,6 +411,7 @@ impl App {
         }
         // Makepad keeps the widget tree when ChatUi is replaced.
         self.close_persona_menu(cx);
+        self.close_palette(cx);
         self.dismiss_message_menu(cx);
         #[cfg(feature = "telegram")]
         {

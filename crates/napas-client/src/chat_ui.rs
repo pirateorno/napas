@@ -32,6 +32,7 @@ use crate::{
 
 #[cfg(feature = "telegram")]
 mod folders;
+mod palette;
 pub(crate) mod personas;
 #[cfg(feature = "telegram")]
 mod inline_bots;
@@ -619,6 +620,7 @@ pub struct ChatUi {
     nav_open: bool,
     align_chat_top: bool,
     chat_insets: ChatInsets,
+    palette: palette::Palette,
 }
 
 impl ChatUi {

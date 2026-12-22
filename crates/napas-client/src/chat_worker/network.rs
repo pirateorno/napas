@@ -188,6 +188,7 @@ impl Live {
             | Request::Profile(..)
             | Request::OwnProfile(..)
             | Request::Account(..)
+            | Request::AccountSettings(..)
             | Request::Vote(..)
             | Request::BotButton(..)
             | Request::InlineQuery(..)

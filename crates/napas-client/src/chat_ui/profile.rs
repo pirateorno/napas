@@ -77,7 +77,7 @@ impl App {
         avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
         bind_avatar_photo(cx, &avatar, photo);
         self.ui.label(cx, ids!(profile_name)).set_text(cx, &name);
-        let muted = self.chat.dialog_state(&channel).muted(unix_millis() / 1000);
+        let muted = self.chat.chat_muted(&channel, unix_millis() / 1000);
         self.ui
             .button(cx, ids!(profile_mute))
             .set_text(cx, if muted { "Включить звук" } else { "Без звука" });
@@ -150,7 +150,7 @@ impl App {
             return true;
         }
         if self.ui.button(cx, ids!(profile_mute)).clicked(actions) {
-            let muted = self.chat.dialog_state(&channel).muted(unix_millis() / 1000);
+            let muted = self.chat.chat_muted(&channel, unix_millis() / 1000);
             self.queue_telegram_action(cx, Request::MuteChat(channel, if muted { 0 } else { i32::MAX }));
             self.ui
                 .button(cx, ids!(profile_mute))
@@ -342,6 +342,7 @@ impl App {
         self.ui.view(cx, ids!(settings_folders)).set_visible(cx, false);
         self.ui.view(cx, ids!(settings_contacts_page)).set_visible(cx, false);
         self.ui.view(cx, ids!(settings_sessions_page)).set_visible(cx, false);
+        self.ui.view(cx, ids!(account_page)).set_visible(cx, false);
         self.render_overlays(cx);
     }
 

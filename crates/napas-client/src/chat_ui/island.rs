@@ -85,7 +85,7 @@ impl ChatUi {
         now_ms.saturating_sub(row.message.sent_at_unix_ms) < FRESH_MS
             && !std::iter::once(channel)
                 .chain(forum.as_ref())
-                .any(|id| self.dialog_state(id).muted(now_ms / 1000))
+                .any(|id| self.chat_muted(id, now_ms / 1000))
     }
 
     fn island_lines(&self, row: &ChatMessage) -> (String, String) {
@@ -94,6 +94,9 @@ impl ChatUi {
         }
         let channel = &row.message.channel;
         let title = self.user_name(channel).to_owned();
+        if !self.notify_default(channel).previews {
+            return (title, "Новое сообщение".into());
+        }
         let mut text: String = preview(&row.message.body).chars().take(MAX_TEXT).collect();
         if row.message.author != *channel {
             text = format!("{}: {text}", self.user_name(&row.message.author));

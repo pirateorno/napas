@@ -67,6 +67,8 @@ mod share;
 pub use share::SharedMedia;
 mod voice;
 pub use voice::{MAX_VOICE_BYTES, VoiceNote};
+mod privacy;
+pub use privacy::{NotifyDefault, NotifyScope, PrivacyKey, PrivacyOption, PrivacyRule};
 
 const EVENT_CAPACITY: usize = 256;
 pub const MAX_PHOTO_BYTES: usize = 16 * 1024 * 1024;
@@ -1574,7 +1576,7 @@ async fn load_dialogs(
                 DialogState {
                     read_outbox_max_id: raw.read_outbox_max_id,
                     folder_id: raw.folder_id.unwrap_or(0),
-                    mute_until: notify.mute_until.unwrap_or(0),
+                    mute_until: notify.mute_until.unwrap_or(DialogState::MUTE_DEFAULT),
                     subscribers: match dialog.peer() {
                         Peer::Channel(channel) => channel.raw.participants_count,
                         _ => None,
@@ -1941,7 +1943,7 @@ fn convert_raw_update(update: tl::enums::Update) -> Option<TelegramEvent> {
             let tl::enums::PeerNotifySettings::Settings(settings) = update.notify_settings;
             Some(dialog_change(
                 PeerId::from(peer.peer),
-                DialogChange::MuteUntil(settings.mute_until.unwrap_or(0)),
+                DialogChange::MuteUntil(settings.mute_until.unwrap_or(DialogState::MUTE_DEFAULT)),
             ))
         }
         tl::enums::Update::MessageReactions(update) => {

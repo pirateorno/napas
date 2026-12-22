@@ -204,7 +204,7 @@ impl App {
                             set_content(cx, target, &entry.time);
                             #[cfg(feature = "telegram")]
                             let muted = self.chat.is_telegram()
-                                && self.chat.dialog_state(channel).muted(unix_millis() / 1000);
+                                && self.chat.chat_muted(channel, unix_millis() / 1000);
                             #[cfg(not(feature = "telegram"))]
                             let muted = false;
                             let count = if muted {

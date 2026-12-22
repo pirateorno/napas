@@ -164,7 +164,7 @@ tl::functions::account (128)
     [ ] GetPasskeys
     [x] GetPassword
     [ ] GetPasswordSettings
-    [ ] GetPrivacy
+    [x] GetPrivacy
     [ ] GetReactionsNotifySettings
     [ ] GetRecentEmojiStatuses
     [ ] GetSavedMusicIds
@@ -213,7 +213,7 @@ tl::functions::account (128)
     [ ] SetContentSettings
     [ ] SetGlobalPrivacySettings
     [ ] SetMainProfileTab
-    [ ] SetPrivacy
+    [x] SetPrivacy
     [ ] SetReactionsNotifySettings
     [ ] ToggleConnectedBotPaused
     [ ] ToggleNoPaidMessagesException

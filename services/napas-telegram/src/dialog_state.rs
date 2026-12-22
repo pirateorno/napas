@@ -25,6 +25,9 @@ pub struct DialogState {
 }
 
 impl DialogState {
+    /// `mute_until` when the chat has no setting of its own and follows its type's default.
+    pub const MUTE_DEFAULT: i32 = -1;
+
     pub fn muted(self, now: i64) -> bool {
         i64::from(self.mute_until) > now
     }

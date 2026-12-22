@@ -517,6 +517,44 @@ impl Live {
                 });
                 return;
             }
+            Request::AccountSettings(edit) => {
+                use crate::chat_worker::{AccountSettings, AccountSettingsEdit as Edit};
+                let output = output.clone();
+                let send = move |result: crate::chat_worker::ChatResult<AccountSettings>| {
+                    publish(&output, Response::AccountSettings(result.map_err(|e| e.to_string())));
+                };
+                match edit {
+                    Edit::LoadPrivacy => {
+                        let job = self.client.privacy();
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(AccountSettings::Privacy));
+                            None
+                        });
+                    }
+                    Edit::SetPrivacy(key, option) => {
+                        let job = self.client.set_privacy(key, option);
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(|rule| AccountSettings::Privacy(vec![(key, rule)])));
+                            None
+                        });
+                    }
+                    Edit::LoadNotify => {
+                        let job = self.client.notify_defaults();
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(AccountSettings::Notify));
+                            None
+                        });
+                    }
+                    Edit::SetNotify(scope, value) => {
+                        let job = self.client.set_notify_default(scope, value);
+                        previews.spawn(async move {
+                            send(rpc(job).await.map(|()| AccountSettings::Notify(vec![(scope, value)])));
+                            None
+                        });
+                    }
+                }
+                return;
+            }
             Request::OwnProfile(edit) => {
                 let output = output.clone();
                 let send = move |result: Result<Option<napas_telegram::OwnProfile>, String>| {

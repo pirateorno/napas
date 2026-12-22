@@ -1284,6 +1284,22 @@ script_mod! {
 
     let SettingsField = View{ width: Fill, height: 42, flow: Right, spacing: 14, align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 4 } }
     let SettingsFieldName = Label{ width: 150, draw_text +: { color: (C_TEXT), text_style +: { font_size: 12 } } }
+    // A privacy key: its name, exception counts and the three main options.
+    let PrivacyRow = View{
+        width: Fill, height: 38, flow: Right, spacing: 4, align: Align{ y: 0.5 }, padding: Inset{ left: 4 }
+        name := Label{ width: Fill, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+        except := SmallLabel{ width: Fit, margin: Inset{ right: 4 } }
+        all := SelectorButton{ text: "Все", width: Fit, height: 30, padding: Inset{ left: 10, right: 10 } }
+        contacts := SelectorButton{ text: "Мои контакты", width: Fit, height: 30, padding: Inset{ left: 10, right: 10 } }
+        nobody := SelectorButton{ text: "Никто", width: Fit, height: 30, padding: Inset{ left: 10, right: 10 } }
+    }
+    // A chat type's default: chosen buttons are on.
+    let NotifyRow = View{
+        width: Fill, height: 38, flow: Right, spacing: 4, align: Align{ y: 0.5 }, padding: Inset{ left: 4 }
+        name := Label{ width: Fill, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+        sound := SelectorButton{ text: "Уведомления", width: Fit, height: 30, padding: Inset{ left: 10, right: 10 } }
+        preview := SelectorButton{ text: "Текст сообщения", width: Fit, height: 30, padding: Inset{ left: 10, right: 10 } }
+    }
 
     startup() do #(App::script_component(vm)){
         ui: Root{
@@ -2685,6 +2701,29 @@ script_mod! {
                                                         session_end := SegmentButton{ text: "Завершить", width: 110, height: 30 }
                                                     }
                                                 }
+                                            }
+                                            account_page := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                                account_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
+                                                privacy_rows := View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2
+                                                    privacy_phone := PrivacyRow{}
+                                                    privacy_last_seen := PrivacyRow{}
+                                                    privacy_photo := PrivacyRow{}
+                                                    privacy_forwards := PrivacyRow{}
+                                                    privacy_calls := PrivacyRow{}
+                                                    privacy_invites := PrivacyRow{}
+                                                    privacy_about := PrivacyRow{}
+                                                    SettingsHint{ text: "«+N» и «−N» — сколько людей и чатов в исключениях: им можно или нельзя вопреки правилу. Списки исключений здесь не меняются, только в официальном приложении Telegram." }
+                                                }
+                                                notify_rows := View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2
+                                                    notify_users := NotifyRow{}
+                                                    notify_chats := NotifyRow{}
+                                                    notify_broadcasts := NotifyRow{}
+                                                    SettingsHint{ text: "Для чатов этого типа без своей настройки звука. «Текст сообщения» выключен — в уведомлении только «Новое сообщение»." }
+                                                }
+                                                account_status := SmallLabel{ width: Fill, text: "" }
                                             }
                                         }
                                         profile_page := View{

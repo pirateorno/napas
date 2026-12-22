@@ -123,6 +123,7 @@ pub(super) fn reply_unavailable(
         Request::Account(crate::chat_worker::AccountRequest::Contacts) => Response::Contacts(Err(reason.into())),
         Request::Account(crate::chat_worker::AccountRequest::Sessions) => Response::Sessions(Err(reason.into())),
         Request::Account(_) => Response::Status(reason.into()),
+        Request::AccountSettings(_) => Response::AccountSettings(Err(reason.into())),
         Request::Vote(..) | Request::BotButton(..) => Response::Status(reason.into()),
         Request::InlineQuery(revision, ..) => Response::InlineResults(revision, Err(reason.into())),
         Request::SendInline(channel, ..) => Response::InlineSent(channel, Err(reason.into())),

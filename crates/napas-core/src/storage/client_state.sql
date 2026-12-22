@@ -19,4 +19,9 @@ CREATE TABLE IF NOT EXISTS reminders (
     PRIMARY KEY (due_ms, service, channel_id, message_id)
 ) WITHOUT ROWID;
 
-PRAGMA user_version = 13;
+CREATE TABLE IF NOT EXISTS media_autoload (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    rules TEXT NOT NULL
+);
+
+PRAGMA user_version = 14;

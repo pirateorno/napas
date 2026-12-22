@@ -449,6 +449,7 @@ impl App {
                             m.id.clone(),
                             None,
                             None,
+                            Some(autoload_media(other)),
                         ))
                     {
                         self.chat.pending_previews.insert(m.id.clone());
@@ -587,14 +588,6 @@ impl App {
                 set_visibility(cx, target, receipt == Some(true));
             }
             let hidden = telegram && self.chat.media_hidden(message);
-            let retry = !hidden
-                && spoiler_id(message).is_some()
-                && self
-                    .chat
-                    .post_previews
-                    .get(&message.id)
-                    .is_some_and(Option::is_none)
-                && telegram_document(row).is_none();
             let sticker = telegram.then(|| sticker_id(message)).flatten();
             let gif = body == "[GIF]"
                 || message.attachments.iter().any(|f| {
@@ -607,21 +600,32 @@ impl App {
             } else {
                 None
             };
+            let previewable = gif
+                || video.is_some()
+                || body == "[Фото]"
+                || message.attachments.iter().any(|file| {
+                    matches!(
+                        file.content_type.as_deref(),
+                        Some("image/jpeg" | "image/png" | "image/webp")
+                    )
+                });
+            let retry = telegram
+                && !hidden
+                && !mosaic
+                && sticker.is_none()
+                && previewable
+                && self
+                    .chat
+                    .post_previews
+                    .get(&message.id)
+                    .is_some_and(Option::is_none);
             let receipt_width = if receipt.is_some() { 21.0 } else { 0.0 };
             #[cfg(feature = "telegram")]
             if telegram
                 && !busy
                 && !hidden
                 && (sticker.is_some()
-                    || gif
-                    || video.is_some()
-                    || body == "[Фото]"
-                    || message.attachments.iter().any(|file| {
-                        matches!(
-                            file.content_type.as_deref(),
-                            Some("image/jpeg" | "image/png" | "image/webp")
-                        )
-                    })
+                    || previewable
                     || body.contains("https://")
                     || body.contains("http://"))
                 && !self.chat.post_previews.contains_key(&message.id)
@@ -633,6 +637,7 @@ impl App {
                     message.id.clone(),
                     sticker,
                     spoiler_id(message),
+                    Some(autoload_media(row)),
                 ))
             {
                 self.chat.pending_previews.insert(message.id.clone());
@@ -930,7 +935,7 @@ impl App {
                     cx,
                     target,
                     if retry {
-                        "Повторить загрузку"
+                        "Загрузить"
                     } else {
                         "Спойлер · Показать"
                     },
@@ -1589,4 +1594,27 @@ fn fresh(widget: WidgetUid, values: &[f32]) -> bool {
         }
         applied.insert(widget, key) != Some(key)
     })
+}
+
+#[cfg(feature = "telegram")]
+pub(super) fn autoload_media(row: &ChatMessage) -> (napas_core::storage::MediaKind, u64) {
+    use napas_core::storage::MediaKind::*;
+    let Some(file) = row.message.attachments.first() else {
+        return (Photo, 0);
+    };
+    let kind = if row.voice_duration.is_some() || file.id.remote.ends_with(":round") {
+        Voice
+    } else if file.id.remote.ends_with(":photo") {
+        Photo
+    } else if file.id.remote.starts_with("gif:")
+        || file
+            .content_type
+            .as_deref()
+            .is_some_and(|mime| mime.starts_with("video/") || mime == "image/gif")
+    {
+        Video
+    } else {
+        File
+    };
+    (kind, file.size_bytes)
 }

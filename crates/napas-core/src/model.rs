@@ -151,6 +151,12 @@ pub struct ChatMessage {
 /// A poll and bot buttons a message carries; stored as JSON.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MessageExtras {
+    /// Original Telegram text when Markdown or a media label changed the body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_text: Option<String>,
+    /// Quoted text and its UTF-16 offset in the original message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<(String, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
     /// Inline keyboard rows under the message.
@@ -172,7 +178,11 @@ pub struct Forwarded {
 
 impl MessageExtras {
     pub fn is_empty(&self) -> bool {
-        self.poll.is_none() && self.buttons.is_empty() && self.forwarded.is_none()
+        self.original_text.is_none()
+            && self.quote.is_none()
+            && self.poll.is_none()
+            && self.buttons.is_empty()
+            && self.forwarded.is_none()
     }
 }
 

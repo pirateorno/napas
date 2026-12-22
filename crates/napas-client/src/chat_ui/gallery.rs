@@ -136,6 +136,7 @@ impl App {
                                 m.id.clone(),
                                 None,
                                 spoiler_id(m),
+                                Some(super::rows::autoload_media(row)),
                             ))
                         {
                             self.chat.pending_previews.insert(m.id.clone());

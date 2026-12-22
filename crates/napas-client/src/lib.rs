@@ -540,6 +540,7 @@ script_mod! {
     }
 
     let MessageText = Html{
+        selectable: true
         padding: 0
         width: Fill, height: Fit
         font_size: 11.5
@@ -1293,6 +1294,13 @@ script_mod! {
         contacts := SelectorButton{ text: "Мои контакты", width: Fit, height: 30, padding: Inset{ left: 10, right: 10 } }
         nobody := SelectorButton{ text: "Никто", width: Fit, height: 30, padding: Inset{ left: 10, right: 10 } }
     }
+    let AutoloadRow = View{
+        width: Fill, height: 38, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+        name := SmallLabel{ width: Fill, draw_text +: { color: (C_TEXT) } }
+        enabled := SelectorButton{ width: 64, height: 30 }
+        limit := ChatAction{ width: 128, height: 30 }
+    }
+
     // A chat type's default: chosen buttons are on.
     let NotifyRow = View{
         width: Fill, height: 38, flow: Right, spacing: 4, align: Align{ y: 0.5 }, padding: Inset{ left: 4 }
@@ -1945,6 +1953,15 @@ script_mod! {
                                             width: Fill, height: Fit, visible: false
                                             typing := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
                                         }
+                                        quote_picker := GlassIsland{
+                                            visible: false, width: Fill, height: Fit, flow: Down, spacing: 8, padding: 12
+                                            SmallLabel{ text: "Выделите фрагмент исходного сообщения" }
+                                            quote_source := PillInput{ width: Fill, height: 112, is_multiline: true, submit_on_enter: false }
+                                            View{ width: Fill, height: Fit, flow: Right, spacing: 8
+                                                quote_apply := ChatAction{ text: "Ответить с цитатой" }
+                                                quote_cancel := ChatAction{ text: "Отмена" }
+                                            }
+                                        }
                                         compose_context := View{
                                             width: Fill, height: Fit, flow: Right, spacing: 8, visible: false, align: Align{ y: 0.5 }
                                             compose_title := SmallLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT) } }
@@ -2517,6 +2534,7 @@ script_mod! {
                                 width: 208, height: Fit, visible: false
                                 FrostedSurface{
                                     flow: Down, padding: 8, spacing: 4
+                                    menu_quote := MessageMenuItem{ text: "Ответить с цитатой", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
                                     menu_reply := MessageMenuItem{ text: "Ответить", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
                                     menu_copy := MessageMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
                                     menu_forward := MessageMenuItem{ text: "Переслать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
@@ -2632,6 +2650,7 @@ script_mod! {
                                                 settings_profile := SettingsItem{ text: "Мой аккаунт", draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
                                                 settings_notifications := SettingsItem{ text: "Уведомления и звуки", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
                                                 settings_privacy := SettingsItem{ text: "Конфиденциальность", draw_icon +: { svg: crate_resource("self:resources/icons/lock.svg") } }
+                                                settings_autoload := SettingsItem{ text: "Автозагрузка медиа", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
                                                 settings_chats := SettingsItem{ text: "Настройки чатов", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
                                                 settings_folders_open := SettingsItem{ text: "Папки", draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
                                                 settings_contacts := SettingsItem{ text: "Контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-round.svg") } }
@@ -2743,6 +2762,19 @@ script_mod! {
                                                     privacy_invites := PrivacyRow{}
                                                     privacy_about := PrivacyRow{}
                                                     SettingsHint{ text: "«+N» и «−N» — сколько людей и чатов в исключениях: им можно или нельзя вопреки правилу. Списки исключений здесь не меняются, только в официальном приложении Telegram." }
+                                                }
+                                                autoload_rows := View{
+                                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                                    View{ width: Fill, height: 36, flow: Right, spacing: 4
+                                                        auto_direct := SelectorButton{ text: "Личные", width: Fill, height: 32 }
+                                                        auto_groups := SelectorButton{ text: "Группы", width: Fill, height: 32 }
+                                                        auto_channels := SelectorButton{ text: "Каналы", width: Fill, height: 32 }
+                                                    }
+                                                    auto_photo := AutoloadRow{}
+                                                    auto_video := AutoloadRow{}
+                                                    auto_file := AutoloadRow{}
+                                                    auto_voice := AutoloadRow{}
+                                                    SettingsHint{ text: "Нажмите на размер, чтобы изменить предел. Для превью учитывается размер исходного файла. Вручную можно загрузить и более крупные вложения." }
                                                 }
                                                 notify_rows := View{
                                                     width: Fill, height: Fit, flow: Down, spacing: 2

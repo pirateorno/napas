@@ -241,6 +241,7 @@ fn is_action(request: &Request) -> bool {
             | Request::AccountSettings(
                 crate::chat_worker::AccountSettingsEdit::SetPrivacy(..)
                     | crate::chat_worker::AccountSettingsEdit::SetNotify(..)
+                    | crate::chat_worker::AccountSettingsEdit::SetAutoload(..)
             )
             | Request::SendInline(..)
             | Request::BotButton(..)
@@ -984,6 +985,7 @@ async fn next_event(live: &mut Option<Live>) -> Result<TelegramEvent, broadcast:
 }
 
 struct Live {
+    autoload: napas_core::storage::Autoload,
     client: TelegramClient,
     /// Ghost mode: no read receipts on open, no typing status.
     ghost: bool,

@@ -397,6 +397,10 @@ impl App {
 
     /// Opens the default microphone for the current chat once the device list is there.
     pub(super) fn start_microphone(&mut self, cx: &mut Cx) -> bool {
+        if self.chat.quote.is_some() || self.chat.quote_source.is_some() {
+            self.status(cx, "Для записи отмените цитату");
+            return false;
+        }
         let Some(channel) = self
             .chat
             .channel

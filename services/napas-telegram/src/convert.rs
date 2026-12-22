@@ -270,14 +270,15 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
         _ => peer,
     };
     let topic = message_topic(message);
-    let (reply_to, reply_preview) = match message.reply_header() {
+    let (reply_to, reply_preview, quote_offset) = match message.reply_header() {
         // A topic's messages point at its root without replying to it.
         Some(tl::enums::MessageReplyHeader::Header(reply))
             if reply.forum_topic
                 && reply.reply_to_top_id.is_none()
-                && reply.reply_to_peer_id.is_none() =>
+                && reply.reply_to_peer_id.is_none()
+                && reply.quote_text.is_none() =>
         {
-            (None, None)
+            (None, None, None)
         }
         Some(tl::enums::MessageReplyHeader::Header(reply)) => {
             let reply_peer = reply.reply_to_peer_id.map(PeerId::from).unwrap_or(peer);
@@ -286,9 +287,10 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
                     .reply_to_msg_id
                     .map(|id| message_id(Some(reply_peer), id)),
                 reply.quote_text,
+                reply.quote_offset,
             )
         }
-        _ => (None, None),
+        _ => (None, None, None),
     };
     let entities = message
         .fmt_entities()
@@ -342,6 +344,21 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
         _ => Vec::new(),
     };
     let voice = voice_note(media.as_ref());
+    let body = if message.text().trim().is_empty() {
+        media.map_or_else(
+            || message.text().to_owned(),
+            |media| media_text(&media).unwrap_or_else(|| media_label(media).to_owned()),
+        )
+    } else {
+        entities_to_markdown(message.text(), entities)
+    };
+    let mut extras = message_extras(message);
+    if body != message.text() {
+        extras.original_text = Some(message.text().to_owned());
+    }
+    extras.quote = reply_preview
+        .as_ref()
+        .map(|text| (text.clone(), quote_offset.unwrap_or_default()));
     Some(ChatMessage {
         grouped_id: message.grouped_id(),
         voice_duration: voice.as_ref().map(|(_, duration)| *duration),
@@ -351,14 +368,7 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
             channel: topic.map_or_else(|| peer_id(peer), |topic| topic_channel(peer, topic)),
             author: peer_id(author),
             sent_at_unix_ms: message.date().as_millisecond(),
-            body: if message.text().trim().is_empty() {
-                media.map_or_else(
-                    || message.text().to_owned(),
-                    |media| media_text(&media).unwrap_or_else(|| media_label(media).to_owned()),
-                )
-            } else {
-                entities_to_markdown(message.text(), entities)
-            },
+            body,
             attachments,
         },
         reply_to,
@@ -368,7 +378,7 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
         has_edits: false,
         reactions: message_reactions(message).map_or_else(Vec::new, reaction_models),
         comments: post_comments(message),
-        extras: message_extras(message),
+        extras,
     })
 }
 
@@ -431,7 +441,12 @@ pub(crate) fn message_extras(message: &Message) -> napas_core::model::MessageExt
         name: header.from_name.clone().or_else(|| header.post_author.clone()),
         peer: header.from_id.clone().map(|peer| peer_id(PeerId::from(peer)).remote),
     });
-    MessageExtras { poll, buttons, forwarded }
+    MessageExtras {
+        poll,
+        buttons,
+        forwarded,
+        ..Default::default()
+    }
 }
 
 pub(crate) fn poll_model(media: &tl::types::MessageMediaPoll) -> napas_core::model::Poll {

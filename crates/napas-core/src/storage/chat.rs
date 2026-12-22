@@ -218,7 +218,7 @@ impl StorageEngine {
 fn read_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ChatMessage, StorageError>> {
     let reply: Option<String> = row.get(1)?;
     let edited_at_ms = row.get(2)?;
-    let reply_preview = row.get(3)?;
+    let reply_preview: Option<String> = row.get(3)?;
     let deleted_at_ms = row.get(4)?;
     let has_edits = row.get(5)?;
     let grouped_id = row.get(7)?;
@@ -228,11 +228,13 @@ fn read_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ChatMessage, St
     let extras: Option<String> = row.get(11)?;
     let reactions: Option<String> = row.get(6)?;
     Ok(read_message(row)?.and_then(|message| {
+        let extras: crate::model::MessageExtras = extras
+            .map(|json| serde_json::from_str(&json))
+            .transpose()?
+            .unwrap_or_default();
+        let reply_preview = extras.quote.as_ref().map(|q| q.0.clone()).or(reply_preview);
         Ok(ChatMessage {
-            extras: extras
-                .map(|json| serde_json::from_str(&json))
-                .transpose()?
-                .unwrap_or_default(),
+            extras,
             grouped_id,
             voice_waveform,
             voice_duration,

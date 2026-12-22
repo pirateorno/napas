@@ -28,6 +28,14 @@ const NOTIFY_ROWS: [(&[LiveId], NotifyScope, &str); 3] = [
     (ids!(notify_broadcasts), NotifyScope::Broadcasts, "Каналы"),
 ];
 
+const AUTO_SCOPES: [&[LiveId]; 3] = [ids!(auto_direct), ids!(auto_groups), ids!(auto_channels)];
+const AUTO_ROWS: [(&[LiveId], &str); 4] = [
+    (ids!(auto_photo), "Фото"),
+    (ids!(auto_video), "Видео"),
+    (ids!(auto_file), "Файлы"),
+    (ids!(auto_voice), "Голосовые и кружки"),
+];
+
 #[derive(Default)]
 pub(super) struct AccountUi {
     privacy: Vec<(PrivacyKey, PrivacyRule)>,
@@ -35,6 +43,8 @@ pub(super) struct AccountUi {
     notify: Option<[NotifyDefault; 3]>,
     notify_requested: bool,
     privacy_page: bool,
+    autoload: Option<napas_core::storage::Autoload>,
+    auto_scope: usize,
 }
 
 impl ChatUi {
@@ -69,9 +79,13 @@ impl ChatUi {
 
 impl App {
     pub(super) fn account_settings_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        for (button, privacy) in [(ids!(settings_privacy), true), (ids!(settings_notifications), false)] {
+        for (button, page) in [
+            (ids!(settings_privacy), Edit::LoadPrivacy),
+            (ids!(settings_notifications), Edit::LoadNotify),
+            (ids!(settings_autoload), Edit::LoadAutoload),
+        ] {
             if self.ui.button(cx, button).clicked(actions) {
-                self.open_account_settings(cx, privacy);
+                self.open_account_settings(cx, page);
                 return true;
             }
         }
@@ -80,6 +94,38 @@ impl App {
             return true;
         }
         if !self.ui.view(cx, ids!(account_page)).visible() {
+            return false;
+        }
+        if self.ui.view(cx, ids!(autoload_rows)).visible() {
+            for (scope, button) in AUTO_SCOPES.into_iter().enumerate() {
+                if self.ui.button(cx, button).clicked(actions) {
+                    self.chat.account.auto_scope = scope;
+                    self.render_overlays(cx);
+                    return true;
+                }
+            }
+            let Some(mut rules) = self.chat.account.autoload else {
+                return false;
+            };
+            for (i, (id, _)) in AUTO_ROWS.into_iter().enumerate() {
+                let row = self.ui.widget(cx, id);
+                let rule = &mut rules.0[self.chat.account.auto_scope][i];
+                if row.button(cx, ids!(enabled)).clicked(actions) {
+                    rule.enabled = !rule.enabled;
+                } else if row.button(cx, ids!(limit)).clicked(actions) {
+                    rule.max_mb = match rule.max_mb {
+                        None => Some(1),
+                        Some(1) => Some(5),
+                        Some(5) => Some(15),
+                        Some(15) => Some(50),
+                        _ => None,
+                    };
+                } else {
+                    continue;
+                }
+                self.account_request(cx, Edit::SetAutoload(rules), "Сохраняю…");
+                return true;
+            }
             return false;
         }
         for (row, key, _) in PRIVACY_ROWS {
@@ -111,14 +157,23 @@ impl App {
         false
     }
 
-    fn open_account_settings(&mut self, cx: &mut Cx, privacy: bool) {
+    fn open_account_settings(&mut self, cx: &mut Cx, edit: Edit) {
+        let privacy = matches!(edit, Edit::LoadPrivacy);
+        self.ui
+            .view(cx, ids!(autoload_rows))
+            .set_visible(cx, matches!(edit, Edit::LoadAutoload));
         self.chat.account.privacy_page = privacy;
         self.ui.view(cx, ids!(settings_home)).set_visible(cx, false);
-        self.ui.view(cx, ids!(settings_folders)).set_visible(cx, false);
+        self.ui
+            .view(cx, ids!(settings_folders))
+            .set_visible(cx, false);
         self.ui.view(cx, ids!(account_page)).set_visible(cx, true);
-        self.ui.view(cx, ids!(privacy_rows)).set_visible(cx, privacy);
-        self.ui.view(cx, ids!(notify_rows)).set_visible(cx, !privacy);
-        let edit = if privacy { Edit::LoadPrivacy } else { Edit::LoadNotify };
+        self.ui
+            .view(cx, ids!(privacy_rows))
+            .set_visible(cx, privacy);
+        self.ui
+            .view(cx, ids!(notify_rows))
+            .set_visible(cx, matches!(edit, Edit::LoadNotify));
         self.account_request(cx, edit, "Загружаю…");
         self.render_overlays(cx);
     }
@@ -142,6 +197,32 @@ impl App {
             return None;
         }
         let account = &self.chat.account;
+        if self.ui.view(cx, ids!(autoload_rows)).visible() {
+            for (scope, button) in AUTO_SCOPES.into_iter().enumerate() {
+                set_selected(
+                    cx,
+                    self.ui.button(cx, button),
+                    account.auto_scope == scope,
+                    Animate::No,
+                );
+            }
+            for (i, (id, name)) in AUTO_ROWS.into_iter().enumerate() {
+                let row = self.ui.widget(cx, id);
+                row.label(cx, ids!(name)).set_text(cx, name);
+                let Some(rules) = account.autoload else {
+                    continue;
+                };
+                let rule = rules.0[account.auto_scope][i];
+                let enabled = row.button(cx, ids!(enabled));
+                enabled.set_text(cx, if rule.enabled { "Вкл." } else { "Выкл." });
+                set_selected(cx, enabled, rule.enabled, Animate::No);
+                let limit = rule
+                    .max_mb
+                    .map_or_else(|| "Без ограничений".to_string(), |mb| format!("{mb} МБ"));
+                row.button(cx, ids!(limit)).set_text(cx, &limit);
+            }
+            return Some("Автозагрузка медиа");
+        }
         for (row, key, name) in PRIVACY_ROWS {
             let row = self.ui.widget(cx, row);
             row.label(cx, ids!(name)).set_text(cx, name);
@@ -156,15 +237,44 @@ impl App {
             let row = self.ui.widget(cx, row);
             row.label(cx, ids!(name)).set_text(cx, name);
             let value = account.notify.map(|all| all[scope as usize]);
-            set_selected(cx, row.button(cx, ids!(sound)), value.is_some_and(|v| !v.muted), Animate::No);
-            set_selected(cx, row.button(cx, ids!(preview)), value.is_some_and(|v| v.previews), Animate::No);
+            set_selected(
+                cx,
+                row.button(cx, ids!(sound)),
+                value.is_some_and(|v| !v.muted),
+                Animate::No,
+            );
+            set_selected(
+                cx,
+                row.button(cx, ids!(preview)),
+                value.is_some_and(|v| v.previews),
+                Animate::No,
+            );
         }
-        Some(if account.privacy_page { "Конфиденциальность" } else { "Уведомления и звуки" })
+        Some(if account.privacy_page {
+            "Конфиденциальность"
+        } else {
+            "Уведомления и звуки"
+        })
     }
 
-    pub(super) fn account_settings_response(&mut self, cx: &mut Cx, result: Result<AccountSettings, String>) {
+    pub(super) fn account_settings_response(
+        &mut self,
+        cx: &mut Cx,
+        result: Result<AccountSettings, String>,
+    ) {
         let account = &mut self.chat.account;
         match result {
+            Ok(AccountSettings::Autoload(rules)) => {
+                account.autoload = Some(rules);
+                self.settings_status(cx, "");
+                self.chat
+                    .post_previews
+                    .retain(|_, preview| preview.is_some());
+                self.chat
+                    .preview_order
+                    .retain(|id| self.chat.post_previews.contains_key(id));
+                self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+            }
             Ok(AccountSettings::Privacy(rules)) => {
                 for (key, rule) in rules {
                     match account.privacy.iter_mut().find(|(k, _)| *k == key) {

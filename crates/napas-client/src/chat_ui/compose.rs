@@ -139,6 +139,11 @@ impl App {
         {
             self.chat.edit_loading = None;
         }
+        self.chat.quote = None;
+        if self.chat.quote_source.take().is_some() {
+            self.ui.view(cx, ids!(quote_picker)).set_visible(cx, false);
+            self.ui.text_input(cx, ids!(quote_source)).set_text(cx, "");
+        }
         if matches!(self.chat.compose.take(), Some(Compose::Edit(_))) {
             // The draft put aside by `begin_edit` comes back.
             let draft = std::mem::take(&mut self.chat.draft_before_edit);
@@ -259,6 +264,10 @@ impl App {
         text: &str,
         #[cfg(feature = "telegram")] special: Option<Special>,
     ) {
+        if self.chat.quote_source.is_some() {
+            self.status(cx, "Выберите цитату или отмените выбор");
+            return;
+        }
         if self.chat.read_only() {
             return;
         }
@@ -297,6 +306,16 @@ impl App {
             });
         #[cfg(feature = "telegram")]
         let has_attachment = attachment.is_some();
+        #[cfg(feature = "telegram")]
+        if self.chat.quote.is_some()
+            && (has_attachment || sending_sticker || self.chat.schedule_open)
+        {
+            self.status(
+                cx,
+                "Для цитаты отправьте текст без вложений и отложенной отправки",
+            );
+            return;
+        }
         #[cfg(feature = "telegram")]
         if attachment.as_ref().is_some_and(|a| !a.extra.is_empty())
             && (self.chat.quiet || self.chat.schedule_open)
@@ -348,12 +367,17 @@ impl App {
             .into();
             if let Some(Compose::Reply(target)) = &self.chat.compose {
                 row.reply_to = Some(target.clone());
-                row.reply_preview = self
-                    .chat
-                    .rows
-                    .iter()
-                    .find(|item| &item.message.id == target)
-                    .map(|item| preview(&item.message.body));
+                if let Some(quote) = &self.chat.quote {
+                    row.reply_preview = Some(quote.0.clone());
+                    row.extras.quote = Some(quote.clone());
+                } else {
+                    row.reply_preview = self
+                        .chat
+                        .rows
+                        .iter()
+                        .find(|item| &item.message.id == target)
+                        .map(|item| preview(&item.message.body));
+                }
             }
             #[cfg(feature = "telegram")]
             if self.chat.schedule_open && self.chat.is_telegram() && !sending_sticker {

@@ -4,7 +4,74 @@ use rusqlite::{OptionalExtension, params};
 use super::{MAX_SNAPSHOT_BYTES, StorageEngine, StorageError};
 use crate::model::{EntityId, ReadState, ServiceId, StateSnapshot};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MediaRule {
+    pub enabled: bool,
+    pub max_mb: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum MediaKind {
+    Photo,
+    Video,
+    File,
+    Voice,
+}
+
+/// Rows are private chats, groups (including topics), broadcasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Autoload(pub [[MediaRule; 4]; 3]);
+
+impl Default for Autoload {
+    fn default() -> Self {
+        Self(
+            [[MediaRule {
+                enabled: true,
+                max_mb: None,
+            }; 4]; 3],
+        )
+    }
+}
+
+impl Autoload {
+    pub fn allows(&self, chat: &crate::model::ChannelKind, media: MediaKind, bytes: u64) -> bool {
+        use crate::model::ChannelKind;
+        let scope = match chat {
+            ChannelKind::Direct => 0,
+            ChannelKind::Announcement => 2,
+            _ => 1,
+        };
+        let rule = self.0[scope][media as usize];
+        rule.enabled
+            && rule
+                .max_mb
+                .is_none_or(|mb| bytes > 0 && bytes <= u64::from(mb) * 1024 * 1024)
+    }
+}
+
 impl StorageEngine {
+    pub fn autoload(&self) -> Result<Autoload, StorageError> {
+        let json: Option<String> = self
+            .messages
+            .query_row("SELECT rules FROM media_autoload WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    pub fn save_autoload(&self, rules: &Autoload) -> Result<(), StorageError> {
+        self.messages.execute(
+            "INSERT OR REPLACE INTO media_autoload (id, rules) VALUES (1, ?1)",
+            [serde_json::to_string(rules)?],
+        )?;
+        Ok(())
+    }
+
     pub fn save_reminder(
         &self,
         channel: &EntityId,
@@ -174,4 +241,39 @@ fn reminders_survive_reopen_and_fire_once_in_order() {
         Some((channel, id("message:1"), "later".into()))
     );
     assert_eq!(store.take_due_reminder(300).unwrap(), None);
+}
+
+#[test]
+fn autoload_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StorageEngine::open(dir.path(), 64).unwrap();
+    let mut rules = store.autoload().unwrap();
+    rules.0[1][MediaKind::File as usize].enabled = false;
+    store.save_autoload(&rules).unwrap();
+    drop(store);
+    assert_eq!(
+        StorageEngine::open(dir.path(), 64)
+            .unwrap()
+            .autoload()
+            .unwrap(),
+        rules
+    );
+}
+
+#[test]
+fn autoload_limits_by_chat_kind_media_and_size() {
+    use crate::model::ChannelKind::{Announcement, Direct, Forum, GroupDirect};
+    use MediaKind::*;
+    let mut rules = Autoload::default();
+    rules.0[0][Video as usize].max_mb = Some(1);
+    rules.0[1][Voice as usize].enabled = false;
+    rules.0[2][File as usize].enabled = false;
+    assert!(rules.allows(&Direct, Video, 1 << 20));
+    assert!(!rules.allows(&Direct, Video, (1 << 20) + 1));
+    assert!(!rules.allows(&Direct, Video, 0));
+    assert!(rules.allows(&Direct, Photo, u64::MAX));
+    assert!(!rules.allows(&Forum, Voice, 1));
+    assert!(!rules.allows(&GroupDirect, Voice, 1));
+    assert!(rules.allows(&Announcement, Voice, 1));
+    assert!(!rules.allows(&Announcement, File, 1));
 }

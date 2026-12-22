@@ -256,18 +256,6 @@ impl App {
         }
         let clicked = albums::clicked(cx, &self.chat, row, widget, actions);
         let row = clicked.as_ref().unwrap_or(row);
-        if clicked.is_some()
-            && self
-                .chat
-                .post_previews
-                .get(&row.message.id)
-                .is_some_and(|p| p.as_ref().is_none_or(|p| p.photo.is_none()))
-        {
-            self.chat.post_previews.remove(&row.message.id);
-            self.chat.preview_order.retain(|id| id != &row.message.id);
-            self.ui.portal_list(cx, ids!(chat)).redraw(cx);
-            return true;
-        }
         let revealed = spoiler_id(&row.message);
         if let Some(media) = revealed {
             if widget.button(cx, ids!(reveal_media)).clicked(actions) {
@@ -304,20 +292,46 @@ impl App {
             );
             return true;
         }
-        if (clicked.is_some() || widget.button(cx, ids!(post_photo_open)).clicked(actions))
+        if (clicked.is_some()
+            || widget.button(cx, ids!(post_photo_open)).clicked(actions)
+            || widget.button(cx, ids!(reveal_media)).clicked(actions))
             && sticker_id(&row.message).is_none()
-            && let Some(preview) = self
+        {
+            let preview = self
                 .chat
                 .post_previews
                 .get(&row.message.id)
-                .and_then(Option::as_ref)
-            && preview.link.is_none()
-            && let Some(photo) = &preview.photo
-        {
-            let texture = photo.texture.clone();
+                .and_then(Option::as_ref);
+            if preview.is_some_and(|p| p.link.is_some()) {
+                return false;
+            }
+            let texture = preview
+                .and_then(|p| p.photo.as_ref())
+                .map(|p| p.texture.clone());
+            if texture.is_none()
+                && row
+                    .message
+                    .attachments
+                    .iter()
+                    .any(|f| f.id.remote.starts_with("gif:"))
+            {
+                let m = &row.message;
+                self.queue_telegram_action(
+                    cx,
+                    Request::PostPreview(
+                        self.chat.photo_generation,
+                        m.channel.clone(),
+                        m.id.clone(),
+                        None,
+                        revealed,
+                        None,
+                    ),
+                );
+                return true;
+            }
             if let Some(kind) = video_kind(&row.message) {
                 let row = row.clone();
-                self.open_video(cx, &row, kind, Some(texture), revealed);
+                self.open_video(cx, &row, kind, texture, revealed);
                 return true;
             }
             let album = self
@@ -332,7 +346,7 @@ impl App {
                 });
             self.dismiss_message_menu(cx);
             let row = row.clone();
-            self.show_photo(cx, &row, Some(texture), revealed, album);
+            self.show_photo(cx, &row, texture, revealed, album);
             self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
             return true;
         }

@@ -209,7 +209,13 @@ impl App {
         workspace: Rect,
         main: bool,
     ) {
-        let Some(row) = self.chat.rows.iter().find(|row| &row.message.id == message) else {
+        let Some((index, row)) = self
+            .chat
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| &row.message.id == message)
+        else {
             return;
         };
         let own = self.chat.owned(&row.message.author);
@@ -225,6 +231,20 @@ impl App {
         let moderate = false;
         let shown = [
             (ids!(menu_reply), main),
+            (
+                ids!(menu_quote),
+                main && telegram
+                    && !busy
+                    && !deleted
+                    && !self.chat.read_only()
+                    && !row
+                        .extras
+                        .original_text
+                        .as_deref()
+                        .unwrap_or(&row.message.body)
+                        .trim()
+                        .is_empty(),
+            ),
             (ids!(menu_copy), main),
             (ids!(menu_forward), main && telegram),
             (ids!(menu_select), main && !deleted),
@@ -312,7 +332,19 @@ impl App {
             .button(cx, ids!(menu_edit))
             .set_enabled(cx, !busy && !deleted && !self.chat.read_only());
         self.ui.button(cx, ids!(menu_delete)).set_enabled(cx, !busy);
+        // TextFlow clears the selection when the menu takes keyboard focus.
+        let selected = self
+            .ui
+            .portal_list(cx, ids!(chat))
+            .get_item(index)
+            .and_then(|(_, item)| {
+                item.html(cx, ids!(message))
+                    .borrow()
+                    .map(|html| html.text_flow.selected_text())
+            })
+            .unwrap_or_default();
         self.chat.message_menu = Some(MessageMenu {
+            selected,
             message: message.clone(),
             bounds,
         });
@@ -439,7 +471,54 @@ impl App {
         self.ui.label(cx, ids!(edit_history_body)).set_text(cx, "");
     }
 
+    fn begin_quote(&mut self, cx: &mut Cx, id: EntityId, fragment: (String, i32)) {
+        self.cancel_compose(cx);
+        self.ui.label(cx, ids!(compose_title)).set_text(
+            cx,
+            &format!(
+                "Цитата: {}",
+                fragment.0.chars().take(100).collect::<String>()
+            ),
+        );
+        self.chat.compose = Some(Compose::Reply(id));
+        self.chat.quote = Some(fragment);
+        self.ui.text_input(cx, ids!(draft)).set_key_focus(cx);
+        self.refresh_chat(cx);
+    }
+
     pub(crate) fn message_menu_action(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        if let Some(id) = self.chat.quote_source.clone() {
+            if self.ui.button(cx, ids!(quote_cancel)).clicked(actions) {
+                self.cancel_compose(cx);
+                return true;
+            }
+            if self.ui.button(cx, ids!(quote_apply)).clicked(actions) {
+                let input = self.ui.text_input(cx, ids!(quote_source));
+                let selection = input.selection();
+                let fragment = self
+                    .chat
+                    .rows
+                    .iter()
+                    .find(|row| row.message.id == id)
+                    .and_then(|row| {
+                        let original = row
+                            .extras
+                            .original_text
+                            .as_deref()
+                            .unwrap_or(&row.message.body);
+                        if input.text() != original {
+                            return None;
+                        }
+                        quote_fragment(original, selection.anchor.index, selection.cursor.index)
+                    });
+                if let Some(fragment) = fragment {
+                    self.begin_quote(cx, id, fragment);
+                } else {
+                    self.status(cx, "Выделите текст, не меняя исходное сообщение");
+                }
+                return true;
+            }
+        }
         #[cfg(feature = "telegram")]
         if self.moderation_clicked(cx, actions) {
             return true;
@@ -460,6 +539,8 @@ impl App {
             self.dismiss_message_menu(cx);
             return true;
         }
+        let quote = self.ui.button(cx, ids!(menu_quote)).clicked(actions);
+        let selected = quote.then(|| menu.selected.clone());
         let reply = self.ui.button(cx, ids!(menu_reply)).clicked(actions);
         let copy = self.ui.button(cx, ids!(menu_copy)).clicked(actions);
         let translate = self.ui.button(cx, ids!(menu_translate)).clicked(actions);
@@ -477,6 +558,7 @@ impl App {
         #[cfg(not(feature = "telegram"))]
         let reaction: Option<&str> = None;
         if !(reply
+            || quote
             || copy
             || translate
             || history
@@ -500,6 +582,29 @@ impl App {
         #[cfg(feature = "telegram")]
         if let Some(emoji) = reaction {
             self.toggle_reaction(cx, &row, emoji);
+            return true;
+        }
+        if let Some(selected) = selected {
+            let original = row
+                .extras
+                .original_text
+                .as_deref()
+                .unwrap_or(&row.message.body);
+            let id = row.message.id;
+            if !selected.trim().is_empty()
+                && let Some(start) = original.find(&selected)
+                && original.rfind(&selected) == Some(start)
+                && let Some(fragment) = quote_fragment(original, start, start + selected.len())
+            {
+                self.begin_quote(cx, id, fragment);
+            } else {
+                self.cancel_compose(cx);
+                self.chat.quote_source = Some(id);
+                self.ui
+                    .text_input(cx, ids!(quote_source))
+                    .set_text(cx, original);
+                self.ui.view(cx, ids!(quote_picker)).set_visible(cx, true);
+            }
             return true;
         }
         if select {
@@ -768,6 +873,35 @@ fn a_right_drag_selects_the_range_on_top_of_the_earlier_pick() {
         .collect();
     let base = HashSet::from([id(0)]);
     // Upwards from 3 to 2, then the drag shrinks back to 3 only.
-    assert_eq!(drag_range(&rows, &id(3), &id(2), &base), HashSet::from([id(0), id(2), id(3)]));
-    assert_eq!(drag_range(&rows, &id(3), &id(3), &base), HashSet::from([id(0), id(3)]));
+    assert_eq!(
+        drag_range(&rows, &id(3), &id(2), &base),
+        HashSet::from([id(0), id(2), id(3)])
+    );
+    assert_eq!(
+        drag_range(&rows, &id(3), &id(3), &base),
+        HashSet::from([id(0), id(3)])
+    );
+}
+
+fn quote_fragment(original: &str, anchor: usize, cursor: usize) -> Option<(String, i32)> {
+    let start = anchor.min(cursor);
+    let selected = original.get(start..anchor.max(cursor))?;
+    if selected.trim().is_empty() {
+        return None;
+    }
+    Some((
+        selected.to_owned(),
+        original[..start].encode_utf16().count().try_into().ok()?,
+    ))
+}
+
+#[test]
+fn quote_uses_utf16_and_the_selected_occurrence() {
+    let text = "да 😀 да";
+    assert_eq!(
+        quote_fragment(text, text.len(), text.rfind("да").unwrap()),
+        Some(("да".into(), 6))
+    );
+    assert_eq!(quote_fragment(text, 0, 1), None);
+    assert_eq!(quote_fragment(text, 0, 0), None);
 }

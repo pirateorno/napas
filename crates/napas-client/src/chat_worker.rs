@@ -108,6 +108,8 @@ pub enum AccountRequest {
 #[cfg(feature = "telegram")]
 #[derive(Debug)]
 pub enum AccountSettingsEdit {
+    LoadAutoload,
+    SetAutoload(napas_core::storage::Autoload),
     LoadPrivacy,
     SetPrivacy(napas_telegram::PrivacyKey, napas_telegram::PrivacyOption),
     LoadNotify,
@@ -118,6 +120,7 @@ pub enum AccountSettingsEdit {
 #[cfg(feature = "telegram")]
 #[derive(Debug)]
 pub enum AccountSettings {
+    Autoload(napas_core::storage::Autoload),
     Privacy(Vec<(napas_telegram::PrivacyKey, napas_telegram::PrivacyRule)>),
     Notify(Vec<(napas_telegram::NotifyScope, napas_telegram::NotifyDefault)>),
 }
@@ -140,7 +143,14 @@ pub enum Request {
     #[cfg(feature = "telegram")]
     ReplyOriginal(u64, EntityId, EntityId, EntityId),
     #[cfg(feature = "telegram")]
-    PostPreview(u64, EntityId, EntityId, Option<i64>, Option<i64>),
+    PostPreview(
+        u64,
+        EntityId,
+        EntityId,
+        Option<i64>,
+        Option<i64>,
+        Option<(napas_core::storage::MediaKind, u64)>,
+    ),
     #[cfg(feature = "telegram")]
     SavedGifs(u64),
     #[cfg(feature = "telegram")]

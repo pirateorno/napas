@@ -37,6 +37,7 @@ impl Live {
             ghost,
             client,
             events: Some(events),
+            autoload: store.autoload()?,
             store,
             snapshot,
             folders: Vec::new(),
@@ -521,9 +522,24 @@ impl Live {
                 use crate::chat_worker::{AccountSettings, AccountSettingsEdit as Edit};
                 let output = output.clone();
                 let send = move |result: crate::chat_worker::ChatResult<AccountSettings>| {
-                    publish(&output, Response::AccountSettings(result.map_err(|e| e.to_string())));
+                    publish(
+                        &output,
+                        Response::AccountSettings(result.map_err(|e| e.to_string())),
+                    );
                 };
                 match edit {
+                    Edit::LoadAutoload => send(Ok(AccountSettings::Autoload(self.autoload))),
+                    Edit::SetAutoload(rules) => {
+                        send(
+                            self.store
+                                .save_autoload(&rules)
+                                .map(|()| {
+                                    self.autoload = rules;
+                                    AccountSettings::Autoload(rules)
+                                })
+                                .map_err(Into::into),
+                        );
+                    }
                     Edit::LoadPrivacy => {
                         let job = self.client.privacy();
                         previews.spawn(async move {
@@ -741,10 +757,10 @@ impl Live {
                 }));
                 return;
             }
-            request @ (Request::PostPreview(_, _, _, Some(_), _) | Request::PackPreview(..)) => {
+            request @ (Request::PostPreview(_, _, _, Some(_), _, _) | Request::PackPreview(..)) => {
                 let gif = matches!(&request, Request::PackPreview(_,item) if item.is_gif());
                 let (generation, document_id, message, remote) = match request {
-                    Request::PostPreview(rev, channel, id, Some(doc), _) => {
+                    Request::PostPreview(rev, channel, id, Some(doc), _, _) => {
                         let remote = self.client.sticker_bytes(channel, id.clone(), doc);
                         (rev, doc, Some(id), Box::pin(remote) as StickerDownload)
                     }
@@ -843,7 +859,19 @@ impl Live {
                     return;
                 }
             }
-            Request::PostPreview(generation, channel, id, None, revealed) => {
+            Request::PostPreview(generation, channel, id, None, revealed, automatic) => {
+                let allowed = revealed.is_some()
+                    || automatic.is_none_or(|(kind, size)| {
+                        let chat = self
+                            .snapshot
+                            .channels
+                            .iter()
+                            .find(|item| item.id == channel)
+                            .map_or(&napas_core::model::ChannelKind::GroupDirect, |item| {
+                                &item.kind
+                            });
+                        self.autoload.allows(chat, kind, size)
+                    });
                 // Spoilers opened for one view stay out of the cache, like full photos; an edit
                 // changes the key, so a stale preview is never shown.
                 let key = revealed.is_none().then(|| {
@@ -880,6 +908,9 @@ impl Live {
                         let (preview, write) = match hit {
                             Some(preview) => (preview, None),
                             None => {
+                                if !allowed {
+                                    return None;
+                                }
                                 let preview = preview.await.ok().flatten()?;
                                 let write = key.zip(encode_post_preview(&preview));
                                 (preview, write)
@@ -1117,14 +1148,26 @@ impl Live {
         output: &ToUISender<Response>,
         silent: bool,
     ) -> ChatResult<ChatMessage> {
-        let mut saved = rpc(self.client.send_text(
-            &row.message.channel,
-            &row.message.body,
-            row.reply_to.as_ref(),
-            silent,
-        ))
-        .await?;
+        let mut saved = if let (Some(target), Some(quote)) = (&row.reply_to, &row.extras.quote) {
+            rpc(self.client.send_quote(
+                &row.message.channel,
+                &row.message.body,
+                target,
+                quote,
+                silent,
+            ))
+            .await?
+        } else {
+            rpc(self.client.send_text(
+                &row.message.channel,
+                &row.message.body,
+                row.reply_to.as_ref(),
+                silent,
+            ))
+            .await?
+        };
         saved.reply_preview.clone_from(&row.reply_preview);
+        saved.extras.quote.clone_from(&row.extras.quote);
         self.cache_after_mutation(&saved, output);
         Ok(saved)
     }

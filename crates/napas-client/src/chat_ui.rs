@@ -178,6 +178,7 @@ struct RightPress {
 }
 
 struct MessageMenu {
+    selected: String,
     message: EntityId,
     bounds: Rect,
 }
@@ -574,6 +575,8 @@ pub struct ChatUi {
     formatted: HashMap<EntityId, FormattedBody>,
     revealed: HashMap<EntityId, HashSet<usize>>,
     compose: Option<Compose>,
+    quote_source: Option<EntityId>,
+    quote: Option<(String, i32)>,
     /// The draft that was in the field when editing a sent message began.
     draft_before_edit: String,
     /// The chat being opened was picked automatically (after a list load), not by the user.
@@ -1276,6 +1279,18 @@ impl ChatUi {
             Some(item) => self.user_name(&item.author),
             None => "Ответ",
         };
+        if let Some((quote, _)) = &row.extras.quote {
+            return Some((
+                author,
+                quote
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(100)
+                    .collect(),
+            ));
+        }
         let text = row
             .reply_preview
             .as_deref()

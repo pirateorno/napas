@@ -951,6 +951,105 @@ impl TelegramClient {
             .ok_or(TelegramError::MessageNotFound)
     }
 
+    // grammers InputMessage::reply_to only takes an ID.
+    pub async fn send_quote(
+        &self,
+        channel: &EntityId,
+        text: &str,
+        target: &EntityId,
+        (quote, offset): &(String, i32),
+        silent: bool,
+    ) -> Result<ChatMessage> {
+        let peer = self.peer_ref(channel).await?;
+        let reply = parse_message(peer.id, target)?;
+        let (message, entities) = crate::markdown::parse_composer(text);
+        let random_id = forum::random_id();
+        let updates = self
+            .client
+            .invoke(&tl::functions::messages::SendMessage {
+                peer: peer.into(),
+                message,
+                random_id,
+                silent,
+                entities: (!entities.is_empty()).then_some(entities),
+                reply_to: Some(tl::enums::InputReplyTo::Message(
+                    tl::types::InputReplyToMessage {
+                        reply_to_msg_id: reply,
+                        top_msg_id: topic_of(channel).filter(|&id| id != GENERAL_TOPIC),
+                        quote_text: Some(quote.clone()),
+                        quote_offset: Some(*offset),
+                        quote_rich: None,
+                        quote_entities: None,
+                        reply_to_peer_id: None,
+                        monoforum_peer_id: None,
+                        todo_item_id: None,
+                        poll_option: None,
+                    },
+                )),
+                no_webpage: false,
+                background: false,
+                clear_draft: false,
+                reply_markup: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_floodskip: false,
+                allow_paid_stars: None,
+                suggested_post: None,
+                rich_message: None,
+            })
+            .await?;
+        let sent = match updates {
+            tl::enums::Updates::UpdateShortSentMessage(sent) => Message::from_raw_short_updates(
+                &self.client,
+                sent,
+                crate::markdown::input_message(text)
+                    .reply_to(Some(reply))
+                    .silent(silent),
+                peer,
+            ),
+            tl::enums::Updates::Updates(tl::types::Updates { updates, .. })
+            | tl::enums::Updates::Combined(tl::types::UpdatesCombined { updates, .. }) => {
+                let id = updates
+                    .iter()
+                    .find_map(|update| match update {
+                        tl::enums::Update::MessageId(sent) if sent.random_id == random_id => {
+                            Some(sent.id)
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        updates.iter().find_map(|update| {
+                            let message = match update {
+                                tl::enums::Update::NewMessage(new) => &new.message,
+                                tl::enums::Update::NewChannelMessage(new) => &new.message,
+                                _ => return None,
+                            };
+                            match message {
+                                tl::enums::Message::Message(m)
+                                    if m.out && PeerId::from(m.peer_id.clone()) == peer.id =>
+                                {
+                                    Some(m.id)
+                                }
+                                _ => None,
+                            }
+                        })
+                    })
+                    .ok_or(TelegramError::MessageNotFound)?;
+                find_message(&self.client, peer, &message_id(Some(peer.id), id)).await?
+            }
+            _ => return Err(TelegramError::MessageNotFound),
+        };
+        message_model(&sent, self.account.id())
+            .map(|row| in_topic(row, channel))
+            .ok_or(TelegramError::MessageNotFound)
+    }
+
     pub fn schedule_text(
         &self,
         channel: EntityId,

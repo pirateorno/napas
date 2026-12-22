@@ -668,12 +668,9 @@ impl App {
                             self.chat
                                 .rows
                                 .sort_by_key(|row| row.message.sent_at_unix_ms);
-                            for reply in self
-                                .chat
-                                .rows
-                                .iter_mut()
-                                .filter(|reply| reply.reply_to.as_ref() == Some(&id))
-                            {
+                            for reply in self.chat.rows.iter_mut().filter(|reply| {
+                                reply.extras.quote.is_none() && reply.reply_to.as_ref() == Some(&id)
+                            }) {
                                 reply.reply_preview =
                                     row.as_ref().map(|row| preview(&row.message.body));
                             }

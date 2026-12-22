@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+pub use client_state::{Autoload, MediaKind, MediaRule};
 pub use drafts::Draft;
 pub use media::MediaCache;
 pub use presence::OnlineSpan;
@@ -71,7 +72,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=13 => {}
+            1..=14 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 3 {
@@ -114,7 +115,7 @@ impl StorageEngine {
         if version < 12 {
             migration.execute_batch(include_str!("storage/presence.sql"))?;
         }
-        if version < 13 {
+        if version < 14 {
             migration.execute_batch(include_str!("storage/client_state.sql"))?;
         }
         migration.commit()?;
@@ -664,7 +665,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 13);
+        assert_eq!(version, 14);
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));

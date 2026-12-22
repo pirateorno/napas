@@ -145,7 +145,7 @@ pub(super) fn reply_unavailable(
             let original = live.and_then(|live| cached_original(&live.store, &channel, &id));
             Response::ReplyOriginal(rev, id, original)
         }
-        Request::PostPreview(generation, _, id, _, revealed) => {
+        Request::PostPreview(generation, _, id, _, revealed, _) => {
             Response::PostPreview(generation, id, revealed, None)
         }
         Request::DialogPhoto(generation, channel) => {

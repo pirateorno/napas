@@ -58,12 +58,15 @@ pub enum LoginStep {
     Phone,
     Code,
     Password,
+    Qr,
 }
 
 #[derive(Clone)]
 pub struct LoginUpdate {
     pub step: LoginStep,
     pub text: String,
+    /// `tg://login?token=…` while the QR step waits for a scan.
+    pub qr: Option<String>,
 }
 
 pub enum LoginCommand {
@@ -72,6 +75,8 @@ pub enum LoginCommand {
     Phone(String),
     Code(Zeroizing<String>),
     Password(Zeroizing<String>),
+    /// `true` shows (or refreshes) the QR code, `false` goes back to the phone number.
+    Qr(bool),
     Logout,
 }
 
@@ -212,6 +217,7 @@ impl Worker {
                 Response::TelegramLogin(LoginUpdate {
                     step: LoginStep::Retry,
                     text: "Воркер Telegram недоступен".into(),
+                    qr: None,
                 }),
             );
         }
@@ -254,6 +260,7 @@ pub(super) fn start(profile: PathBuf, passport: Passport, output: ToUISender<Res
                 Response::TelegramLogin(LoginUpdate {
                     step: LoginStep::Retry,
                     text: error.to_string(),
+                    qr: None,
                 }),
             ),
         }
@@ -299,6 +306,8 @@ struct Actor {
     session: Option<TelegramSession>,
     live: Option<Live>,
     login: LoginUpdate,
+    /// When the shown QR token expires; `None` outside the QR step.
+    qr_refresh: Option<Instant>,
     retry_config: Option<TelegramConfig>,
     active: bool,
     refresh: Option<JoinHandle<ChatResult<TelegramDialogs>>>,
@@ -335,7 +344,9 @@ impl Actor {
             login: LoginUpdate {
                 step: LoginStep::Connecting,
                 text: String::new(),
+                qr: None,
             },
+            qr_refresh: None,
             retry_config: None,
             refresh: None,
             history: None,
@@ -562,6 +573,7 @@ impl Actor {
                         let _ = live.store.media().put(key, &bytes);
                     }
                 }
+                _ = wait_for_qr(&mut self.session, self.qr_refresh) => self.refresh_qr().await,
                 _ = wait_for_retry(self.reconnect_at) => {
                     self.reconnect_at = None;
                     self.reconnect().await;
@@ -577,11 +589,36 @@ impl Actor {
     }
 
     fn step(&mut self, step: LoginStep, text: impl Into<String>) {
+        self.qr_refresh = None;
         self.login = LoginUpdate {
             step,
             text: text.into(),
+            qr: None,
         };
         self.emit(Response::TelegramLogin(self.login.clone()));
+    }
+
+    /// Exports a QR token again: on expiry, after a scan (it then returns the authorization)
+    /// and on request.
+    async fn refresh_qr(&mut self) {
+        let Some(session) = &mut self.session else { return };
+        match rpc(session.qr_login()).await {
+            Ok(Some(qr)) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs() as i64);
+                let wait = napas_telegram::qr_refresh_in(qr.expires, now);
+                self.login = LoginUpdate {
+                    step: LoginStep::Qr,
+                    text: "Отсканируйте в Telegram: Настройки → Устройства".into(),
+                    qr: Some(qr.url),
+                };
+                self.emit(Response::TelegramLogin(self.login.clone()));
+                self.qr_refresh = Some(Instant::now() + Duration::from_secs(wait));
+            }
+            Ok(None) => self.advance_login().await,
+            Err(error) => self.step(LoginStep::Qr, error.to_string()),
+        }
     }
 
     async fn connect(&mut self, direct: Option<TelegramConfig>) {
@@ -650,6 +687,8 @@ impl Actor {
                 }
             }
             LoginCommand::Logout => self.logout().await,
+            LoginCommand::Qr(true) => self.refresh_qr().await,
+            LoginCommand::Qr(false) => self.advance_login().await,
             command => {
                 let Some(session) = &mut self.session else {
                     return;
@@ -881,6 +920,17 @@ async fn wait_for_task<T>(task: &mut Option<JoinHandle<ChatResult<T>>>) -> ChatR
     match task {
         Some(task) => task.await?,
         None => future::pending().await,
+    }
+}
+
+/// Wakes the QR step when the token is scanned or expires.
+async fn wait_for_qr(session: &mut Option<TelegramSession>, refresh: Option<Instant>) {
+    match (session, refresh) {
+        (Some(session), Some(at)) => tokio::select! {
+            _ = session.qr_scanned() => {}
+            _ = tokio::time::sleep_until(at) => {}
+        },
+        _ => future::pending().await,
     }
 }
 

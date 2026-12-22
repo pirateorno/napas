@@ -2059,12 +2059,20 @@ script_mod! {
                                 width: Fill, height: Fit, visible: false
                                 telegram_password := PillInput{ width: Fill, height: 36, empty_text: "Облачный пароль", is_password: true }
                             }
+                            telegram_qr_row := View{
+                                width: Fill, height: Fit, visible: false, align: Align{ x: 0.5 }
+                                telegram_qr_box := View{
+                                    width: 228, height: 228
+                                    telegram_qr := Image{ width: Fill, height: Fill, fit: Stretch }
+                                }
+                            }
                             telegram_status := SmallLabel{ width: Fill }
                             View{
                                 width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
                                 telegram_submit := SegmentButton{ text: "Продолжить", height: 34 }
                                 telegram_back := ChatAction{ text: "Назад в чаты" }
                             }
+                            telegram_qr_toggle := ChatAction{ text: "Войти по QR-коду", visible: false }
                         }
                     }
 
@@ -3263,6 +3271,7 @@ mod tests {
             (TelegramStep::Phone, ids!(telegram_phone_row)),
             (TelegramStep::Code, ids!(telegram_code_row)),
             (TelegramStep::Password, ids!(telegram_password_row)),
+            (TelegramStep::Qr, ids!(telegram_qr_row)),
         ];
         for (step, _) in fields {
             deliver(
@@ -3271,6 +3280,7 @@ mod tests {
                 Response::TelegramLogin(TelegramLogin {
                     step,
                     text: "".into(),
+                    qr: None,
                 }),
             );
             for (field_step, field) in fields {

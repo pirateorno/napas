@@ -12,7 +12,11 @@ use grammers_client::{
     tl,
 };
 use grammers_mtsender::{ConnectionParams, SenderPool, UpdatesConfiguration};
-use grammers_session::updates::UpdatesLike;
+use grammers_session::{
+    Session,
+    types::{PeerInfo, UpdateState, UpdatesState},
+    updates::UpdatesLike,
+};
 use tokio::{
     sync::{broadcast, mpsc},
     task::JoinHandle,
@@ -28,6 +32,30 @@ pub enum LoginState {
     CodeRequired,
     PasswordRequired { hint: Option<String> },
     Authorized,
+}
+
+/// A QR sign-in link and the Unix time when Telegram stops accepting it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QrLogin {
+    pub url: String,
+    pub expires: i64,
+}
+
+/// `tg://login?token=<base64url>`, unpadded like TDLib's `base64url_encode`.
+pub fn qr_url(token: &[u8]) -> String {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    format!("tg://login?token={}", URL_SAFE_NO_PAD.encode(token))
+}
+
+/// Seconds until a QR token should be exported again (`expires` minus now, as Telegram Desktop).
+/// shortcut: the local clock stands in for server time, so a token that looks already expired
+/// or valid for over 2 min means clock skew and refreshes in 30 s; use MTProto server time if
+/// skewed clocks become a real problem.
+pub fn qr_refresh_in(expires: i64, now: i64) -> u64 {
+    match expires - now {
+        left @ 1..=120 => left as u64,
+        _ => 30,
+    }
 }
 
 enum Login {
@@ -222,6 +250,121 @@ impl TelegramSession {
         }
     }
 
+    /// Exports a QR sign-in token (`auth.exportLoginToken`). After a scan, call it again: `None`
+    /// means the login moved on (`Authorized` or `PasswordRequired`, see `login_state`).
+    pub async fn qr_login(&mut self) -> Result<Option<QrLogin>> {
+        if matches!(self.login, Login::Authorized(_)) {
+            return Err(TelegramError::LoginStep);
+        }
+        let request = tl::functions::auth::ExportLoginToken {
+            api_id: self
+                .session
+                .api_id()?
+                .ok_or(TelegramError::MissingConfig("NAPAS_TG_API_ID"))?,
+            api_hash: self
+                .api_hash
+                .clone()
+                .ok_or(TelegramError::MissingConfig("NAPAS_TG_API_HASH"))?,
+            except_ids: Vec::new(),
+        };
+        let client = &self.connection.client;
+        let mut result = client.invoke(&request).await;
+        let mut migrated = false;
+        loop {
+            use tl::enums::auth::LoginToken as Token;
+            match result {
+                Ok(Token::Token(token)) => {
+                    return Ok(Some(QrLogin {
+                        url: qr_url(&token.token),
+                        expires: token.expires.into(),
+                    }));
+                }
+                // The account lives in another DC: make it home and import the token there.
+                Ok(Token::MigrateTo(migrate)) if !migrated => {
+                    migrated = true;
+                    self.session.set_home_dc_id(migrate.dc_id).await?;
+                    result = client
+                        .invoke(&tl::functions::auth::ImportLoginToken { token: migrate.token })
+                        .await;
+                }
+                Ok(Token::MigrateTo(_)) => return Err(TelegramError::LoginStep),
+                Ok(Token::Success(success)) => {
+                    let tl::enums::auth::Authorization::Authorization(authorization) =
+                        success.authorization
+                    else {
+                        return Err(SignInError::SignUpRequired.into());
+                    };
+                    let account = self.complete_qr_login(authorization).await?;
+                    self.login = Login::Authorized(Box::new(account));
+                    return Ok(None);
+                }
+                Err(error) if error.is("SESSION_PASSWORD_NEEDED") => {
+                    let token = PasswordToken::new(
+                        client
+                            .invoke(&tl::functions::account::GetPassword {})
+                            .await?
+                            .into(),
+                    );
+                    self.login = Login::Password {
+                        hint: token.hint().map(str::to_owned),
+                        token: Some(token),
+                    };
+                    return Ok(None);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    /// Resolves when Telegram reports a scanned QR token (`updateLoginToken`). Updates received
+    /// before sign-in carry nothing else worth keeping; the session state comes from `GetState`.
+    pub async fn qr_scanned(&mut self) {
+        while let Some(updates) = self.updates.recv().await {
+            if let UpdatesLike::Updates(updates) = &updates
+                && has_login_token(updates)
+            {
+                return;
+            }
+        }
+        std::future::pending().await
+    }
+
+    /// grammers' private `complete_login`: remembers the signed-in user and the update state.
+    async fn complete_qr_login(
+        &self,
+        authorization: tl::types::auth::Authorization,
+    ) -> Result<User> {
+        let client = &self.connection.client;
+        let state = client.invoke(&tl::functions::updates::GetState {}).await.ok();
+        let user = User::from_raw(client, authorization.user);
+        let auth = user
+            .to_ref()
+            .await
+            .map_err(TelegramError::SessionStorage)?
+            .ok_or(TelegramError::UnknownPeer)?
+            .auth;
+        self.session
+            .cache_peer(PeerInfo::User {
+                id: user.id().bare_id_unchecked(),
+                auth: Some(auth),
+                bot: Some(user.is_bot()),
+                is_self: Some(true),
+            })
+            .await?;
+        if let Some(tl::enums::updates::State::State(state)) = state {
+            self.session
+                .set_update_state(UpdateState::All(UpdatesState {
+                    pts: state.pts,
+                    qts: state.qts,
+                    date: state.date,
+                    seq: state.seq,
+                    channels: Vec::new(),
+                }))
+                .await?;
+        }
+        Ok(user)
+    }
+
     /// Starts background updates after sign-in and returns the first event receiver.
     pub async fn start(self) -> Result<(TelegramClient, broadcast::Receiver<TelegramEvent>)> {
         let Login::Authorized(account) = self.login else {
@@ -286,11 +429,37 @@ fn lock_profile(dir: &Path) -> Result<File> {
     }
 }
 
+fn has_login_token(updates: &tl::enums::Updates) -> bool {
+    use tl::enums::{Update, Updates};
+    match updates {
+        Updates::UpdateShort(short) => matches!(short.update, Update::LoginToken),
+        Updates::Updates(all) => all.updates.iter().any(|u| matches!(u, Update::LoginToken)),
+        Updates::Combined(all) => all.updates.iter().any(|u| matches!(u, Update::LoginToken)),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use grammers_session::{Session, types::PeerId};
 
     use super::*;
+
+    #[test]
+    fn qr_token_becomes_unpadded_base64url_link() {
+        assert_eq!(qr_url(&[0xfb, 0xff, 0x01]), "tg://login?token=-_8B");
+        assert_eq!(qr_url(&[0xff; 4]), "tg://login?token=_____w");
+    }
+
+    #[test]
+    fn qr_token_refreshes_at_expiry_or_after_clock_skew() {
+        assert_eq!(qr_refresh_in(1_030, 1_000), 30);
+        assert_eq!(qr_refresh_in(1_001, 1_000), 1);
+        // Already expired or valid for hours: the local clock is off, poll at a sane pace.
+        assert_eq!(qr_refresh_in(1_000, 1_000), 30);
+        assert_eq!(qr_refresh_in(900, 1_000), 30);
+        assert_eq!(qr_refresh_in(10_000, 1_000), 30);
+    }
 
     #[test]
     fn profile_has_one_session_owner() {

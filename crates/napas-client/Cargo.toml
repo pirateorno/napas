@@ -11,7 +11,7 @@ fixture-preview = []
 telegram = [
     "dep:napas-telegram", "dep:image", "dep:flate2", "dep:rasterlottie", "dep:serde_json",
     "dep:rusty_vp9", "dep:webm-iterable", "dep:arboard", "dep:rfd", "dep:makepad-opus",
-    "dep:makepad-audio-decode", "dep:makepad-video", "tokio/rt", "tokio/time",
+    "dep:makepad-audio-decode", "dep:makepad-video", "dep:qrcodegen", "tokio/rt", "tokio/time",
 ]
 # «Музыка» tab (Spotify Web API, Windows); brings BoringSSL into the build.
 spotify = ["telegram", "dep:napas-spotify"]
@@ -28,6 +28,7 @@ rasterlottie = { version = "0.3", default-features = false, optional = true }
 # Strips Lottie features rasterlottie cannot draw (already pulled in by rasterlottie).
 serde_json = { version = "1", optional = true }
 jiff = "1.1"
+qrcodegen = { version = "1.8", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"], optional = true }
 makepad-widgets.workspace = true
 makepad-opus = { workspace = true, optional = true }

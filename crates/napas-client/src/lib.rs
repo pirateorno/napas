@@ -968,6 +968,7 @@ script_mod! {
                 document_name := StrongLabel{ width: Fill, flow: Right }
                 document_size := SmallLabel{ width: Fill }
             }
+            voice_speed := ChatAction{ visible: false, text: "1x", height: 30 }
             document_save := ChatAction{ text: "Скачать", height: 30 }
         }
         poll_card := View{

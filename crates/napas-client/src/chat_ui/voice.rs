@@ -49,6 +49,8 @@ pub(super) struct VoiceRow {
     pub(super) label: Option<String>,
     /// Played share of the note, 0..1.
     pub(super) progress: f32,
+    /// Speed button text, only for the loaded note.
+    pub(super) speed: Option<String>,
 }
 
 impl VoiceUi {
@@ -62,6 +64,7 @@ impl VoiceUi {
                 playing: false,
                 label: Some("Загрузка…".into()),
                 progress: 0.0,
+                speed: None,
             };
         }
         if self.current.as_ref() != Some(id) {
@@ -69,6 +72,7 @@ impl VoiceUi {
                 playing: false,
                 label: None,
                 progress: 0.0,
+                speed: None,
             };
         }
         let Ok(state) = self.playback.lock() else {
@@ -76,12 +80,14 @@ impl VoiceUi {
                 playing: false,
                 label: None,
                 progress: 0.0,
+                speed: None,
             };
         };
         let rate = voice::RATE as usize;
         VoiceRow {
             playing: state.playing,
             progress: state.position as f32 / state.samples.len().max(1) as f32,
+            speed: Some(format!("{}x", state.speed)),
             label: Some(format!(
                 "{} / {}",
                 voice::clock(state.position as usize / rate),
@@ -144,12 +150,56 @@ impl App {
                 }
                 true
             }
+            Event::MouseDown(down)
+                if down.button.is_primary()
+                    && self.ui.window(cx, ids!(main_window)).window_id() == Some(down.window_id) =>
+            {
+                // Not consumed: the island and the list still see the press.
+                self.seek_voice(cx, down.abs);
+                false
+            }
             _ if self.chat.voice.timer.is_event(event).is_some() => {
                 self.voice_tick(cx);
                 true
             }
             _ => false,
         }
+    }
+
+    /// A press on the loaded note's waveform moves playback there; a paused
+    /// note stays paused.
+    fn seek_voice(&mut self, cx: &mut Cx, abs: DVec2) {
+        let Some(current) = &self.chat.voice.current else {
+            return;
+        };
+        let list = self.ui.portal_list(cx, ids!(chat));
+        let Some((_, item)) = self
+            .chat
+            .rows
+            .iter()
+            .position(|row| &row.message.id == current)
+            .and_then(|index| list.get_item(index))
+        else {
+            return;
+        };
+        let wave = item.widget(cx, ids!(voice_wave));
+        let rect = wave.area().rect(cx);
+        // The list clips its rows: a wave scrolled under the header is not hit.
+        if !wave.visible() || !rect.contains(abs) || !list.area().rect(cx).contains(abs) {
+            return;
+        }
+        if let Ok(mut state) = self.chat.voice.playback.lock() {
+            state.position = seek_frame(abs.x, rect.pos.x, rect.size.x, state.samples.len());
+        }
+        list.redraw(cx);
+    }
+
+    /// Steps the loaded note through 1x, 1.5x and 2x.
+    pub(super) fn cycle_voice_speed(&mut self, cx: &mut Cx) {
+        if let Ok(mut state) = self.chat.voice.playback.lock() {
+            state.speed = voice::next_speed(state.speed);
+        }
+        self.ui.portal_list(cx, ids!(chat)).redraw(cx);
     }
 
     /// Plays, pauses or downloads the voice note of a row.
@@ -198,10 +248,12 @@ impl App {
         match result {
             Ok(samples) => {
                 if let Ok(mut state) = self.chat.voice.playback.lock() {
+                    // The chosen speed carries over to the next note, like Telegram.
                     *state = Playback {
                         samples,
                         position: 0.0,
                         playing: true,
+                        speed: state.speed,
                     };
                 }
                 self.chat.voice.current = Some(id);
@@ -532,13 +584,29 @@ fn voice_row_shows_loading_then_progress_of_the_current_note() {
         samples: vec![0.0; voice::RATE as usize * 65].into(),
         position: f64::from(voice::RATE) * 3.5,
         playing: true,
+        speed: 1.5,
     };
     let row = voice.row(&id("a"));
     assert!(row.playing);
     assert_eq!(row.label.as_deref(), Some("0:03 / 1:05"));
+    assert_eq!(row.speed.as_deref(), Some("1.5x"));
     assert!(voice.row(&id("b")).label.is_none());
     voice.stop_playback();
     assert!(!voice.row(&id("a")).playing);
+}
+
+/// The frame under `x` on a waveform starting at `left`, `width` wide.
+fn seek_frame(x: f64, left: f64, width: f64, frames: usize) -> f64 {
+    let share = if width > 0.0 { ((x - left) / width).clamp(0.0, 1.0) } else { 0.0 };
+    (share * frames as f64).floor()
+}
+
+#[test]
+fn a_press_on_the_waveform_maps_to_a_frame() {
+    assert_eq!(seek_frame(150.0, 100.0, 200.0, 1000), 250.0);
+    assert_eq!(seek_frame(50.0, 100.0, 200.0, 1000), 0.0);
+    assert_eq!(seek_frame(400.0, 100.0, 200.0, 1000), 1000.0);
+    assert_eq!(seek_frame(150.0, 100.0, 0.0, 1000), 0.0);
 }
 
 #[cfg(all(test, windows, feature = "fixture-preview"))]
@@ -549,8 +617,8 @@ fn session_end_silences_the_old_callback_and_hides_private_overlays() {
     let playback = app.chat.voice.playback.clone();
     *playback.lock().unwrap() = Playback {
         samples: vec![0.5; 32].into(),
-        position: 0.0,
         playing: true,
+        ..Playback::default()
     };
     let panels = [ids!(persona_groups), ids!(persona_people), ids!(modal), ids!(send_options)];
     app.chat.modal = Some(super::overlays::Modal::Settings);

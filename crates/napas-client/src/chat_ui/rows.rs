@@ -728,6 +728,8 @@ impl App {
                 && row.deleted_at_ms.is_none()
                 && row.reactions.is_empty()
                 && reply_preview.is_none()
+                // The «Переслано от» line sits above the text, not in its row.
+                && row.extras.forwarded.is_none()
                 && !hidden
                 && post.is_none()
                 && document.is_none()

@@ -120,7 +120,7 @@ impl StorageEngine {
         if version < 14 {
             migration.execute_batch(include_str!("storage/client_state.sql"))?;
         }
-        if version < 14 {
+        if version < 15 {
             migration.execute_batch(include_str!("storage/events.sql"))?;
         }
         migration.commit()?;
@@ -633,6 +633,24 @@ mod tests {
             .unwrap();
         assert_eq!(edits, 1);
         assert_eq!(engine.read_snapshot(|_| ()).unwrap(), None);
+    }
+
+    #[test]
+    fn a_v14_database_gets_the_events_log() {
+        let directory = tempfile::tempdir().unwrap();
+        drop(StorageEngine::open(directory.path(), 64).unwrap());
+        let connection = Connection::open(directory.path().join("messages.sqlite3")).unwrap();
+        // As a build before events_log left it.
+        connection
+            .execute_batch("DROP TABLE events_log; DROP TABLE profile_seen; PRAGMA user_version=14;")
+            .unwrap();
+        drop(connection);
+
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        engine.log_event(&ServiceId("telegram".into()), 1, "start", None, "").unwrap();
+        assert_eq!(engine.events("start", 0).unwrap().len(), 1);
+        let version: i64 = engine.messages.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 15);
     }
 
     #[test]

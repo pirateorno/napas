@@ -458,6 +458,7 @@ impl Actor {
                             Ok(Some((channel, id, text))) => {
                                 // Reminders also fire while Discord is selected.
                                 let _ = self.output.send(Response::Reminder(channel, id, text));
+                                self.send_reminders();
                             }
                             Ok(None) => {}
                             Err(error) => self.emit(Response::Status(format!("Ошибка напоминаний: {error}"))),
@@ -518,6 +519,7 @@ impl Actor {
                                 None => "Хранилище Telegram недоступно".into(),
                             };
                             self.emit(Response::Status(status));
+                            self.send_reminders();
                         }
                         Request::Open(revision, channel, anchor, mark_read) => {
                             self.open_channel(revision, channel, anchor, mark_read);
@@ -625,6 +627,17 @@ impl Actor {
                     self.reconnect().await;
                 }
             }
+        }
+    }
+
+    /// The home page lists them while Discord is selected too.
+    fn send_reminders(&self) {
+        let Some(live) = &self.live else { return };
+        match live.store.reminders() {
+            Ok(reminders) => {
+                let _ = self.output.send(Response::Reminders(reminders));
+            }
+            Err(error) => self.emit(Response::Status(format!("Ошибка напоминаний: {error}"))),
         }
     }
 
@@ -784,6 +797,7 @@ impl Actor {
                             self.emit(Response::Status("Загружаю список чатов Telegram…".into()));
                         }
                         self.live = Some(live);
+                        self.send_reminders();
                         self.mark_live();
                         self.start_refresh();
                     }
@@ -809,6 +823,7 @@ impl Actor {
         };
         self.mark_stop();
         self.stop_live().await;
+        let _ = self.output.send(Response::Reminders(Vec::new()));
         if let Some(session) = self.session.take() {
             let _ = session.close().await;
         }
@@ -931,6 +946,7 @@ impl Actor {
                 self.emit(live.dialog_states_response());
                 self.emit(Response::Status(String::new()));
                 self.live = Some(live);
+                self.send_reminders();
                 self.mark_live();
                 self.start_refresh();
                 self.start_pinned_load();

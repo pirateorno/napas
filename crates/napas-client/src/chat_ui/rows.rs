@@ -54,6 +54,10 @@ impl App {
                 .and_then(|peer| self.chat.avatar_photo(&peer));
             bind_avatar_photo(cx, &header, photo);
         }
+        #[cfg(feature = "telegram")]
+        if self.chat.home {
+            self.draw_home_photos(cx);
+        }
         let mut scope = Scope::empty();
         let chat = self.ui.portal_list(cx, ids!(chat));
         let navigation = self.ui.portal_list(cx, ids!(nav_list));

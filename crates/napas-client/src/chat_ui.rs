@@ -91,6 +91,7 @@ mod menu;
 mod reminders;
 mod responses;
 mod rows;
+mod home;
 mod screen;
 #[cfg(feature = "telegram")]
 mod video;
@@ -440,6 +441,10 @@ pub struct ChatUi {
     pub(super) snapshot: StateSnapshot,
     pub(super) service: Service,
     pub(super) home: bool,
+    /// The chats in the home page's unread rows.
+    home_unread: Vec<EntityId>,
+    #[cfg(feature = "telegram")]
+    reminders: Vec<home::Reminder>,
     /// The settings page open over the home screen.
     pub(super) settings: Option<settings::SettingsPage>,
     /// The settings were opened from the home page, not from a chat.
@@ -1762,18 +1767,21 @@ fn album_boundaries_override_time_grouping() {
 }
 
 impl App {
-    /// Home and music pages: a centred column at most 820 px wide; the settings get 980.
+    /// The music page is a centred column at most 820 px wide; home and the settings get 980.
     fn fit_page_panels(&mut self, cx: &mut Cx) {
         let panel_width = self.chat.window_width.clamp(1.0, 820.0);
         let settings_width = self.chat.window_width.clamp(1.0, 980.0);
         for (panel, width) in [
-            (ids!(home_panel), panel_width),
+            (ids!(home_panel), settings_width),
             (ids!(music_panel), panel_width),
             (ids!(settings_panel), settings_width),
         ] {
             if let Some(mut panel) = self.ui.view(cx, panel).borrow_mut() {
                 panel.walk.width = Size::Fixed(width);
             }
+        }
+        if let Some(mut columns) = self.ui.view(cx, ids!(home_columns)).borrow_mut() {
+            columns.layout.flow = if self.chat.compact { Flow::Down } else { Flow::right() };
         }
         // The Persona list scrolls by itself, so it takes the height left under the page header.
         if let Some(mut list) = self.ui.view(cx, ids!(persona_box)).borrow_mut() {

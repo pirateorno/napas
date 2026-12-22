@@ -1190,6 +1190,42 @@ script_mod! {
     let SettingsGap = View{ width: Fill, height: 8, margin: Inset{ top: 4, bottom: 4 }, show_bg: true, draw_bg +: { color: #00000030 } }
     let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
     // Previous, play or pause, next: in the «Музыка» tab and on the island.
+    // A clickable row of the home page: an unread chat or a reminder.
+    let HomeRow = View{
+        width: Fill, height: 54, flow: Overlay, visible: false
+        home_pick := NavItemButton{ height: 54, text: "" }
+        View{
+            width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }
+            padding: Inset{ left: 8, right: 10 }, spacing: 10
+            Avatar{}
+            View{
+                width: Fill, height: Fit, flow: Down, spacing: 2
+                home_title := StrongLabel{ width: Fill, max_lines: 1, text_overflow: Ellipsis, draw_text +: { text_style +: { font_size: 11.5 } } }
+                home_preview := SmallLabel{ width: Fill, max_lines: 1, text_overflow: Ellipsis }
+            }
+            home_badge := RoundedView{
+                width: Fit, height: 20, align: Align{ x: 0.5, y: 0.5 }
+                padding: Inset{ left: 8, right: 8 }
+                draw_bg +: { color: (C_PRIMARY), border_radius: 99.0 }
+                home_count := StrongLabel{ draw_text +: { color: (C_ON_PRIMARY), text_style +: { font_size: 10.5 } } }
+            }
+        }
+    }
+    let ReminderRow = View{
+        width: Fill, height: 54, flow: Overlay, visible: false
+        home_pick := NavItemButton{ height: 54, text: "" }
+        View{
+            width: Fill, height: Fill, flow: Right, align: Align{ y: 0.5 }
+            padding: Inset{ left: 16, right: 10 }, spacing: 18
+            Icon{ icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { color: (C_ACCENT_TEXT), svg: crate_resource("self:resources/icons/bell.svg") } }
+            View{
+                width: Fill, height: Fit, flow: Down, spacing: 2
+                home_title := StrongLabel{ width: Fill, max_lines: 1, text_overflow: Ellipsis, draw_text +: { text_style +: { font_size: 11.5 } } }
+                home_preview := SmallLabel{ width: Fill }
+            }
+        }
+    }
+    let HomeHead = SmallLabel{ margin: Inset{ top: 8 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
     let MusicControls = View{
         width: Fit, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
         music_prev := RoundAction{ width: 32, height: 32, text: "Предыдущий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-back.svg") } }
@@ -2732,47 +2768,85 @@ script_mod! {
                             width: Fill, height: Fit, flow: Down
                             padding: Inset{ top: 36, bottom: 32, left: 24, right: 24 }, spacing: 12
                             StrongLabel{ text: "Главная", margin: Inset{ bottom: 4 }, draw_text +: { text_style: theme.font_bold { font_size: 26 } } }
-                            SmallLabel{ text: "ПРИЛОЖЕНИЯ", draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
-                            ModuleCard{
-                                // Brand marks are Simple Icons SVGs (CC0) on a disc in the brand colour.
+                            home_columns := View{
+                                width: Fill, height: Fit, flow: Right, spacing: 20
                                 View{
-                                    width: 44, height: 44, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
-                                    draw_bg +: { pixel: fn() {
-                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                                        sdf.circle(22.0, 22.0, 22.0);
-                                        sdf.fill(#5865f2);
-                                        return sdf.result;
-                                    } }
-                                    Icon{ icon_walk: Walk{ width: 24, height: 24 }, draw_icon +: { color: #ffffff, svg: crate_resource("self:resources/icons/discord.svg") } }
-                                }
-                                View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 4
-                                    StrongLabel{ text: "Discord" }
-                                    profile_discord := SmallLabel{ width: Fill }
-                                }
-                                discord_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
-                            }
-                            telegram_module := ModuleCard{
-                                // White under the mark so its cut-out plane reads white.
-                                View{
-                                    width: 44, height: 44, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
-                                    draw_bg +: { pixel: fn() {
-                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                                        sdf.circle(22.0, 22.0, 19.0);
-                                        sdf.fill(#ffffff);
-                                        return sdf.result;
-                                    } }
-                                    Icon{ icon_walk: Walk{ width: 44, height: 44 }, draw_icon +: { color: #26a5e4, svg: crate_resource("self:resources/icons/telegram.svg") } }
-                                }
-                                View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 4
-                                    StrongLabel{ text: "Telegram" }
-                                    profile_telegram_row := View{
-                                        width: Fill, height: Fit
-                                        profile_telegram := SmallLabel{ width: Fill }
+                                    width: Fill, height: Fit, flow: Down, spacing: 10
+                                    unread_title := HomeHead{}
+                                    ModuleCard{
+                                        flow: Down, align: Align{ y: 0.0 }, padding: 8, spacing: 2
+                                        unread_note := SmallLabel{ width: Fill, margin: 8 }
+                                        unread_0 := HomeRow{} unread_1 := HomeRow{} unread_2 := HomeRow{}
+                                        unread_3 := HomeRow{} unread_4 := HomeRow{} unread_5 := HomeRow{}
+                                    }
+                                    reminders_box := View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 10, visible: false
+                                        HomeHead{ text: "НАПОМИНАНИЯ" }
+                                        ModuleCard{
+                                            flow: Down, align: Align{ y: 0.0 }, padding: 8, spacing: 2
+                                            reminder_0 := ReminderRow{} reminder_1 := ReminderRow{}
+                                            reminder_2 := ReminderRow{} reminder_3 := ReminderRow{}
+                                        }
                                     }
                                 }
-                                telegram_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                View{
+                                    width: Fill, height: Fit, flow: Down, spacing: 10
+                                    home_music := View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 10, visible: false
+                                        HomeHead{ text: "СЕЙЧАС ИГРАЕТ" }
+                                        ModuleCard{
+                                            home_cover := Avatar{ width: 56, height: 56 }
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4
+                                                home_track := StrongLabel{ width: Fill, max_lines: 1, text_overflow: Ellipsis }
+                                                home_artist := SmallLabel{ width: Fill, max_lines: 1, text_overflow: Ellipsis }
+                                            }
+                                            home_controls := MusicControls{}
+                                        }
+                                    }
+                                    HomeHead{ text: "ПОДКЛЮЧЕНИЯ" }
+                                    ModuleCard{
+                                        // Brand marks are Simple Icons SVGs (CC0) on a disc in the brand colour.
+                                        View{
+                                            width: 44, height: 44, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
+                                            draw_bg +: { pixel: fn() {
+                                                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                                sdf.circle(22.0, 22.0, 22.0);
+                                                sdf.fill(#5865f2);
+                                                return sdf.result;
+                                            } }
+                                            Icon{ icon_walk: Walk{ width: 24, height: 24 }, draw_icon +: { color: #ffffff, svg: crate_resource("self:resources/icons/discord.svg") } }
+                                        }
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Discord" }
+                                            profile_discord := SmallLabel{ width: Fill }
+                                        }
+                                        discord_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
+                                    telegram_module := ModuleCard{
+                                        // White under the mark so its cut-out plane reads white.
+                                        View{
+                                            width: 44, height: 44, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
+                                            draw_bg +: { pixel: fn() {
+                                                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                                                sdf.circle(22.0, 22.0, 19.0);
+                                                sdf.fill(#ffffff);
+                                                return sdf.result;
+                                            } }
+                                            Icon{ icon_walk: Walk{ width: 44, height: 44 }, draw_icon +: { color: #26a5e4, svg: crate_resource("self:resources/icons/telegram.svg") } }
+                                        }
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Telegram" }
+                                            profile_telegram_row := View{
+                                                width: Fill, height: Fit
+                                                profile_telegram := SmallLabel{ width: Fill }
+                                            }
+                                        }
+                                        telegram_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
+                                }
                             }
                             SmallLabel{ text: "О ПРОГРАММЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{

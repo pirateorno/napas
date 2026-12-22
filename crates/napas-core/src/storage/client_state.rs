@@ -93,6 +93,19 @@ impl StorageEngine {
         Ok(())
     }
 
+    /// Every waiting reminder as (due, channel, message, preview), soonest first.
+    pub fn reminders(&self) -> Result<Vec<(i64, EntityId, EntityId, String)>, StorageError> {
+        let mut query = self
+            .messages
+            .prepare("SELECT due_ms, service, channel_id, message_id, preview FROM reminders ORDER BY due_ms")?;
+        let rows = query.query_map([], |row| {
+            let service = ServiceId(row.get(1)?);
+            let channel = EntityId { service: service.clone(), remote: row.get(2)? };
+            Ok((row.get(0)?, channel, EntityId { service, remote: row.get(3)? }, row.get(4)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Deliver one at a time so simultaneous reminders get separate turns on the island.
     pub fn take_due_reminder(
         &self,
@@ -232,6 +245,8 @@ fn reminders_survive_reopen_and_fire_once_in_order() {
     drop(store);
     let store = StorageEngine::open(dir.path(), 64).unwrap();
     assert_eq!(store.take_due_reminder(99).unwrap(), None);
+    let waiting = store.reminders().unwrap();
+    assert_eq!(waiting.iter().map(|row| (row.0, row.3.as_str())).collect::<Vec<_>>(), [(100, "first"), (200, "later")]);
     assert_eq!(
         store.take_due_reminder(100).unwrap(),
         Some((channel.clone(), id("message:2"), "first".into()))

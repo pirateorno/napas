@@ -212,6 +212,9 @@ impl App {
             return;
         }
         if self.chat.home {
+            if self.home_actions(cx, actions) {
+                return;
+            }
             if self.ui.button(cx, ids!(clear_cache)).clicked(actions) {
                 self.request_cache(cx, true);
             }

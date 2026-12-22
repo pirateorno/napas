@@ -85,7 +85,7 @@ impl App {
                 #[cfg(feature = "telegram")]
                 Response::Telegram(_) => {}
                 #[cfg(feature = "telegram")]
-                response @ Response::Reminder(..) => self.chat_response(cx, response),
+                response @ (Response::Reminder(..) | Response::Reminders(_)) => self.chat_response(cx, response),
                 response @ (Response::Cache(_) | Response::ModuleStatus(_)) => {
                     self.chat_response(cx, response);
                 }
@@ -108,6 +108,15 @@ impl App {
 
     pub(crate) fn chat_response(&mut self, cx: &mut Cx, response: Response) {
         match response {
+            #[cfg(feature = "telegram")]
+            Response::Reminders(reminders) => {
+                self.chat.reminders = reminders;
+                if self.chat.home {
+                    self.render_home(cx);
+                    self.ui.redraw(cx);
+                }
+                return;
+            }
             #[cfg(feature = "telegram")]
             Response::Reminder(channel, id, text) => {
                 if !self.vault_locked() && self.chat.enabled(Service::Telegram) {

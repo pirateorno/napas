@@ -333,6 +333,9 @@ pub enum Response {
     ModuleStatus(String),
     #[cfg(feature = "telegram")]
     Reminder(EntityId, EntityId, String),
+    /// Every stored reminder as (due in ms, chat, message, text), soonest first.
+    #[cfg(feature = "telegram")]
+    Reminders(Vec<(i64, EntityId, EntityId, String)>),
     Ready(Box<StateSnapshot>),
     Opened(
         u64,

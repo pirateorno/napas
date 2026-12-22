@@ -101,6 +101,9 @@ impl App {
             *requested = true;
             return;
         }
+        if self.chat.home {
+            self.render_home(cx);
+        }
         #[cfg(feature = "telegram")]
         if self.chat.picker.open && !self.can_pick_sticker() {
             self.close_stickers(cx);

@@ -222,9 +222,15 @@ impl App {
         self.ui.view(cx, ids!(music_controls)).set_visible(cx, has_track);
         let tab_cover = self.ui.widget(cx, ids!(music_cover));
         tab_cover.set_visible(cx, has_track);
+        self.ui.view(cx, ids!(home_music)).set_visible(cx, has_track);
         if has_track {
+            self.ui.label(cx, ids!(home_track)).set_text(cx, &track);
+            self.ui.label(cx, ids!(home_artist)).set_text(cx, &artist);
+            let home_cover = self.ui.widget(cx, ids!(home_cover));
+            super::rows::bind_avatar_photo(cx, &home_cover, cover.clone());
             let initial: String = track.chars().next().map_or("?".into(), |ch| ch.to_uppercase().collect());
             tab_cover.label(cx, ids!(avatar)).set_text(cx, &initial);
+            home_cover.label(cx, ids!(avatar)).set_text(cx, &initial);
             super::rows::bind_avatar_photo(cx, &tab_cover, cover.clone());
         }
         if let Some(now) = &music.now {
@@ -240,7 +246,7 @@ impl App {
                 }
             }
         }
-        for place in [ids!(music_controls), ids!(island), ids!(island_notice)] {
+        for place in [ids!(music_controls), ids!(home_controls), ids!(island), ids!(island_notice)] {
             let place = self.ui.widget(cx, place);
             place.widget(cx, ids!(music_play)).set_visible(cx, !playing);
             place.widget(cx, ids!(music_pause)).set_visible(cx, playing);
@@ -376,7 +382,7 @@ impl App {
             return true;
         }
         let [window, desktop] = self.island_faces(cx);
-        let places = [self.ui.widget(cx, ids!(music_controls)), window, desktop];
+        let places = [self.ui.widget(cx, ids!(music_controls)), self.ui.widget(cx, ids!(home_controls)), window, desktop];
         let command = [
             (ids!(music_prev), Command::Previous),
             (ids!(music_play), Command::Play),

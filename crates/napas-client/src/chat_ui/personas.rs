@@ -785,6 +785,8 @@ impl App {
         // Queued list writes land before the keys go: sealing fails once locked.
         flush_registry();
         self.drop_chat_state(cx, false);
+        // The rows keep their text while the vault is locked: empty them.
+        self.render_home(cx);
         self.persona_ui.close();
         #[cfg(feature = "telegram")]
         self.update_island(cx);

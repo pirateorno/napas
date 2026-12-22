@@ -2168,9 +2168,9 @@ script_mod! {
                             }
                         }
                         // «О чате»: stays beside the chat and follows the open one.
-                        profile_panel := SolidView{
-                            width: 320, height: Fill, flow: Down, spacing: 10, padding: 12, visible: false
-                            show_bg: true, draw_bg +: {color: (C_PANEL)}
+                        profile_panel := GlassIsland{
+                            width: 320, height: Fill, flow: Down, spacing: 10, padding: 16, visible: false, new_batch: true
+                            draw_bg +: { corner: #(skin::pick4(49.0, 49.0, 49.0, 1.0)), transmission: 0.66, surface_alpha: 0.96, tint: (C_CHAT), edge_light: 0.9, frost: 60.0, sunk: 1.0 }
                             View{
                                 width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                 StrongLabel{ width: Fill, text: "О чате" }
@@ -2775,9 +2775,9 @@ script_mod! {
                                     unread_title := HomeHead{}
                                     ModuleCard{
                                         flow: Down, align: Align{ y: 0.0 }, padding: 8, spacing: 2
-                                        unread_note := SmallLabel{ width: Fill, margin: 8 }
                                         unread_0 := HomeRow{} unread_1 := HomeRow{} unread_2 := HomeRow{}
                                         unread_3 := HomeRow{} unread_4 := HomeRow{} unread_5 := HomeRow{}
+                                        unread_note := SmallLabel{ width: Fill, margin: 8 }
                                     }
                                     reminders_box := View{
                                         width: Fill, height: Fit, flow: Down, spacing: 10, visible: false
@@ -2941,7 +2941,7 @@ script_mod! {
                             // Right-click menu of a chat in the list, and the header's "⋯".
                             // The composer's "+".
                             attach_options := View{
-                                width: 240, height: 80, visible: false
+                                width: 240, height: Fit, visible: false
                                 FrostedSurface{
                                     height: Fit, flow: Down, padding: 8, spacing: 4
                                     attach_file := MessageMenuItem{ text: "Фото, видео или файл…", draw_icon +: { svg: crate_resource("self:resources/icons/image.svg") } }
@@ -2952,7 +2952,7 @@ script_mod! {
                             }
                             // The arrow at the send button, or a right click on the button itself.
                             send_options := View{
-                                width: 240, height: 80, visible: false
+                                width: 240, height: Fit, visible: false
                                 FrostedSurface{
                                     height: Fit, flow: Down, padding: 8, spacing: 4
                                     quiet_send := MessageMenuItem{ text: "Отправить без звука", draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
@@ -3066,7 +3066,7 @@ script_mod! {
                                             forward_comment := SearchInput{ width: Fill, empty_text: "Комментарий (необязательно)" }
                                             View{
                                                 width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
-                                                forward_drop_author := CheckBox{ text: "Без автора" }
+                                                forward_drop_author := ToggleFlat{ text: "Без автора", draw_bg +: { color_active: (C_PRIMARY) } }
                                                 View{ width: Fill, height: 1 }
                                                 forward_send := SegmentButton{ width: 140, height: 34, text: "Отправить" }
                                             }

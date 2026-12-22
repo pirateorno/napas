@@ -2590,6 +2590,8 @@ script_mod! {
                                                 settings_privacy := SettingsItem{ text: "Конфиденциальность", draw_icon +: { svg: crate_resource("self:resources/icons/lock.svg") } }
                                                 settings_chats := SettingsItem{ text: "Настройки чатов", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
                                                 settings_folders_open := SettingsItem{ text: "Папки", draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                                settings_contacts := SettingsItem{ text: "Контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-round.svg") } }
+                                                settings_sessions := SettingsItem{ text: "Активные сеансы", draw_icon +: { svg: crate_resource("self:resources/icons/shield-user.svg") } }
                                                 settings_advanced := SettingsItem{ text: "Продвинутые настройки", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
                                                 settings_devices := SettingsItem{ text: "Звук и камера", draw_icon +: { svg: crate_resource("self:resources/icons/volume-2.svg") } }
                                                 settings_battery := SettingsItem{ text: "Батарея и анимации", draw_icon +: { svg: crate_resource("self:resources/icons/battery-charging.svg") } }
@@ -2655,6 +2657,35 @@ script_mod! {
                                                 }
                                                 folder_hint := SmallLabel{ width: Fill, text: "Чаты добавляются в папку правым кликом в списке." }
                                             }
+                                            settings_contacts_page := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                                contacts_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
+                                                contacts_status := SmallLabel{ width: Fill, text: "" }
+                                                contact_list := PortalList{
+                                                    width: Fill, height: 360
+                                                    clip_x: true, clip_y: true, reuse_items: true
+                                                    ContactRow := View{
+                                                        width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                        contact_open := MessageMenuItem{ height: 40 }
+                                                        contact_delete := IconAction{ text: "Удалить из контактов", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") } }
+                                                    }
+                                                }
+                                            }
+                                            settings_sessions_page := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                                sessions_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
+                                                sessions_status := SmallLabel{ width: Fill, text: "" }
+                                                session_list := PortalList{
+                                                    width: Fill, height: 360
+                                                    clip_x: true, clip_y: true, reuse_items: true
+                                                    SessionRow := View{
+                                                        width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                        padding: Inset{ left: 12, right: 4, top: 6, bottom: 6 }
+                                                        session_text := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                                        session_end := SegmentButton{ text: "Завершить", width: 110, height: 30 }
+                                                    }
+                                                }
+                                            }
                                         }
                                         profile_page := View{
                                             width: Fill, height: Fit, flow: Down, visible: false
@@ -2674,6 +2705,7 @@ script_mod! {
                                                 profile_message := ProfileAction{ text: "Сообщение", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
                                                 profile_mute := ProfileAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
                                                 profile_watch := ProfileAction{ visible: false, text: "Следить", draw_icon +: { svg: crate_resource("self:resources/icons/activity.svg") } }
+                                                profile_contact := ProfileAction{ visible: false, text: "В контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
                                                 profile_more := ProfileAction{ text: "Ещё", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
                                             }
                                             profile_presence := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }

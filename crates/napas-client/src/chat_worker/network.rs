@@ -187,6 +187,7 @@ impl Live {
             | Request::OpenComments(..)
             | Request::Profile(..)
             | Request::OwnProfile(..)
+            | Request::Account(..)
             | Request::Vote(..)
             | Request::BotButton(..)
             | Request::InlineQuery(..)

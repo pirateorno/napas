@@ -565,6 +565,61 @@ impl Live {
                 }
                 return;
             }
+            Request::Account(request) => {
+                use crate::chat_worker::AccountRequest;
+                let output = output.clone();
+                let error = |action: &str, error: Box<dyn std::error::Error + Send + Sync>| {
+                    Response::Status(format!("Не удалось {action}: {error}"))
+                };
+                match request {
+                    AccountRequest::OpenContact(channel) => {
+                        let id = channel.id.clone();
+                        if !self.has_channel(&id) {
+                            self.add_link_chat(channel);
+                            publish(&output, Response::Dialogs(Box::new(self.snapshot.clone())));
+                        }
+                        Response::ContactOpened(id)
+                    }
+                    AccountRequest::Contacts => {
+                        let job = self.client.contacts();
+                        previews.spawn(async move {
+                            publish(&output, Response::Contacts(rpc(job).await.map_err(|e| e.to_string())));
+                            None
+                        });
+                        return;
+                    }
+                    AccountRequest::Sessions => {
+                        let job = self.client.sessions();
+                        previews.spawn(async move {
+                            publish(&output, Response::Sessions(rpc(job).await.map_err(|e| e.to_string())));
+                            None
+                        });
+                        return;
+                    }
+                    AccountRequest::SetContact(user, name, add) => {
+                        let job = self.client.set_contact(&user, name, add);
+                        previews.spawn(async move {
+                            publish(&output, match rpc(job).await {
+                                Ok(()) => Response::ContactSet(user, add),
+                                Err(e) => error(if add { "добавить контакт" } else { "удалить контакт" }, e),
+                            });
+                            None
+                        });
+                        return;
+                    }
+                    AccountRequest::EndSession(hash) => {
+                        let job = self.client.end_session(hash);
+                        previews.spawn(async move {
+                            publish(&output, match rpc(job).await {
+                                Ok(()) => Response::SessionEnded(hash),
+                                Err(e) => error("завершить сеанс", e),
+                            });
+                            None
+                        });
+                        return;
+                    }
+                }
+            }
             Request::Profile(channel) => {
                 let photos = self.client.profile_photos(&channel, 10);
                 let slots = photo_slots.clone();

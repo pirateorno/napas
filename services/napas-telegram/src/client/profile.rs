@@ -58,6 +58,8 @@ pub struct ProfileCard {
     pub photos: Option<usize>,
     /// The account's own standing in a group or channel.
     pub own_role: Option<&'static str>,
+    /// Whether a person is in the contacts; `None` for chats, bots and the account itself.
+    pub contact: Option<bool>,
     pub participants: Vec<ProfileMember>,
 }
 
@@ -77,6 +79,7 @@ impl ProfileCard {
             common_chats: None,
             photos: None,
             own_role: None,
+            contact: None,
             participants: Vec::new(),
         }
     }
@@ -324,6 +327,7 @@ async fn person(client: &Client, peer: PeerRef, channel: EntityId) -> Result<Pro
         card.username = user.username().map(str::to_owned);
         card.phone = user.phone().map(|phone| format!("+{phone}"));
         card.presence = Some(UserPresence::from(user.status()));
+        card.contact = (!user.is_bot() && !user.is_self()).then(|| user.contact());
     }
     card.about = about.about.filter(|text| !text.trim().is_empty());
     card.common_chats = Some(about.common_chats_count).filter(|&count| count > 0);

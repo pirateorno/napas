@@ -51,6 +51,8 @@ mod admin;
 pub use admin::Moderation;
 mod profile;
 mod global_search;
+mod account;
+pub use account::{AccountSession, Contact};
 pub use global_search::GlobalPeer;
 pub use profile::{OwnProfile, ProfileCard, ProfileKind, ProfileMember};
 mod links;

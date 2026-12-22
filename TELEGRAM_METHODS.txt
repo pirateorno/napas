@@ -140,7 +140,7 @@ tl::functions::account (128)
     [ ] GetAccountTtl
     [ ] GetAllSecureValues
     [ ] GetAuthorizationForm
-    [ ] GetAuthorizations
+    [x] GetAuthorizations
     [ ] GetAutoDownloadSettings
     [ ] GetAutoSaveSettings
     [ ] GetBotBusinessConnection
@@ -189,7 +189,7 @@ tl::functions::account (128)
     [ ] ReportPeer
     [ ] ReportProfilePhoto
     [ ] ResendPasswordEmail
-    [ ] ResetAuthorization
+    [x] ResetAuthorization
     [ ] ResetNotifySettings
     [ ] ResetPassword
     [ ] ResetWallPapers
@@ -414,18 +414,18 @@ tl::functions::communities (9)
 
 tl::functions::contacts (30)
     [ ] AcceptContact
-    [ ] AddContact
+    [x] AddContact
     [ ] Block
     [ ] BlockFromReplies
     [ ] DeleteByPhones
-    [ ] DeleteContacts
+    [x] DeleteContacts
     [ ] EditCloseFriends
     [ ] ExportContactToken
     [ ] ExportNoPaidMessagesToken
     [ ] GetBirthdays
     [ ] GetBlocked
     [ ] GetContactIds
-    [ ] GetContacts
+    [x] GetContacts
     [ ] GetLocated
     [ ] GetSaved
     [ ] GetSponsoredPeers

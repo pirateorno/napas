@@ -420,6 +420,16 @@ impl App {
             #[cfg(feature = "telegram")]
             Response::OwnProfile(result) => self.own_profile_response(cx, result),
             #[cfg(feature = "telegram")]
+            Response::Contacts(result) => self.contacts_response(cx, result),
+            #[cfg(feature = "telegram")]
+            Response::ContactSet(user, added) => self.contact_set_response(cx, user, added),
+            #[cfg(feature = "telegram")]
+            Response::ContactOpened(id) => self.contact_opened(cx, id),
+            #[cfg(feature = "telegram")]
+            Response::Sessions(result) => self.sessions_response(cx, result),
+            #[cfg(feature = "telegram")]
+            Response::SessionEnded(hash) => self.session_ended(cx, hash),
+            #[cfg(feature = "telegram")]
             Response::InlineResults(revision, results) => self.inline_results(cx, revision, results),
             #[cfg(feature = "telegram")]
             Response::InlineSent(channel, result) => self.inline_sent(cx, channel, result),

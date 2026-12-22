@@ -260,6 +260,7 @@ impl App {
                 .as_deref()
                 .unwrap_or("Открыть для подключения"),
         );
+        self.ui.button(cx, ids!(new_chat)).set_visible(cx, telegram);
         self.ui
             .view(cx, ids!(discord_tabs))
             .set_visible(cx, !telegram);

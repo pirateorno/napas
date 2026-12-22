@@ -117,6 +117,7 @@ pub(super) fn reply_unavailable(
         Request::OpenLink(link) | Request::JoinLink(link) => {
             Response::Link(link, Err(reason.into()))
         }
+        Request::CreateChat(_) => Response::ChatCreated(Err(reason.into())),
         Request::ForumTopics(forum) => Response::ForumTopicsFailed(forum, reason.into()),
         Request::CreateTopic(..) | Request::OpenComments(..) | Request::Moderate(..) => {
             Response::Status(reason.into())

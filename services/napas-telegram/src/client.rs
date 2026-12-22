@@ -43,6 +43,8 @@ mod albums;
 mod gallery;
 pub use gallery::{GalleryPage, GalleryTab};
 mod stickers;
+mod create;
+pub use create::NewChat;
 mod polls;
 pub use polls::PollDraft;
 pub use stickers::{PackSticker, StickerPack};

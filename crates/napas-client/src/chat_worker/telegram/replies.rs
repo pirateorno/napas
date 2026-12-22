@@ -97,6 +97,7 @@ pub(super) fn reply_unavailable(
         | Request::Presence(..)
         | Request::ArchiveChat(..) => Response::Status(reason.into()),
         Request::FullPhoto(revision, ..) => Response::FullPhoto(revision, Err(reason.into())),
+        Request::Remind(..) => Response::Status(reason.into()),
         Request::Video(revision, ..) => Response::Video(revision, Err(reason.into())),
         Request::Voice(_, id) => Response::Voice(id, Err(reason.into())),
         // Kept here and sent with the next dialog refresh.

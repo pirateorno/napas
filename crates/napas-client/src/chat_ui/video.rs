@@ -6,7 +6,72 @@ use std::rc::Rc;
 
 use super::*;
 
+fn seek_fraction(x: f64, width: f64) -> f64 {
+    if width > 0.0 {
+        (x / width).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+#[test]
+fn seek_clamps_drags_outside_the_track() {
+    assert_eq!(seek_fraction(30.0, 120.0), 0.25);
+    assert_eq!(seek_fraction(-1.0, 120.0), 0.0);
+    assert_eq!(seek_fraction(130.0, 120.0), 1.0);
+    assert_eq!(seek_fraction(1.0, 0.0), 0.0);
+}
+
 impl App {
+    fn video_progress(&self, cx: &mut Cx, position: u128, duration: u128) {
+        if duration == 0 {
+            return;
+        }
+        let position = position.min(duration);
+        let clock = |ms: u128| format!("{}:{:02}", ms / 60000, ms / 1000 % 60);
+        self.ui.view(cx, ids!(lightbox_seek)).set_visible(cx, true);
+        self.ui.view(cx, ids!(video_progress)).set_uniform(
+            cx,
+            live_id!(progress),
+            &[position as f32 / duration as f32],
+        );
+        let time = self.ui.label(cx, ids!(video_time));
+        let text = format!("{} / {}", clock(position), clock(duration));
+        if time.text() != text {
+            time.set_text(cx, &text);
+        }
+    }
+
+    pub(super) fn video_seek_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        let Some(kind) = self
+            .chat
+            .lightbox
+            .as_ref()
+            .and_then(|lightbox| lightbox.video)
+        else {
+            return false;
+        };
+        if !self.ui.view(cx, ids!(lightbox_seek)).visible() {
+            return false;
+        }
+        let area = self.ui.view(cx, ids!(video_track)).area();
+        let x = match event.hits(cx, area) {
+            Hit::FingerDown(e) => e.abs.x,
+            Hit::FingerMove(e) => e.abs.x,
+            Hit::FingerUp(_) => return true,
+            _ => return false,
+        };
+        let rect = area.rect(cx);
+        let player = self.lightbox_player(cx, kind);
+        let duration = player.total_duration_ms();
+        let position =
+            (seek_fraction(x - rect.pos.x, rect.size.x) * duration as f64).round() as u64;
+        player.seek_to(cx, position);
+        self.lightbox_status(cx, "");
+        self.video_progress(cx, position.into(), duration);
+        true
+    }
+
     /// Opens the Lightbox on a video row: the preview first, the player once
     /// the file is downloaded.
     pub(super) fn open_video(
@@ -96,6 +161,7 @@ impl App {
         };
         let player = self.lightbox_player(cx, kind);
         player.set_source_in_memory(Rc::new(bytes));
+        player.should_dispatch_texture_updates(true);
         player.begin_playback(cx);
         let (plain, round) = (kind == VideoKind::Plain, kind == VideoKind::Round);
         self.ui
@@ -124,6 +190,13 @@ impl App {
         let player = self.lightbox_player(cx, kind);
         for action in actions.filter_widget_actions_cast::<VideoAction>(player.widget_uid()) {
             match action {
+                VideoAction::PlaybackPrepared | VideoAction::TextureUpdated => {
+                    self.video_progress(
+                        cx,
+                        player.current_position_ms(),
+                        player.total_duration_ms(),
+                    );
+                }
                 VideoAction::PlaybackBegan => {
                     // The first frame replaces the preview under the player.
                     self.ui
@@ -132,9 +205,11 @@ impl App {
                     self.lightbox_status(cx, "");
                 }
                 VideoAction::PlaybackCompleted => {
+                    self.video_progress(cx, player.total_duration_ms(), player.total_duration_ms());
                     self.lightbox_status(cx, "Нажмите на видео, чтобы посмотреть снова");
                 }
                 VideoAction::PlayerReset => {
+                    self.ui.view(cx, ids!(lightbox_seek)).set_visible(cx, false);
                     if let Some(error) = player.last_error() {
                         self.lightbox_status(cx, &format!("Не удалось воспроизвести: {error}"));
                     }
@@ -157,6 +232,7 @@ impl App {
 
     /// Stops the players and frees the decoder when the Lightbox closes.
     pub(super) fn stop_lightbox_video(&mut self, cx: &mut Cx) {
+        self.ui.view(cx, ids!(lightbox_seek)).set_visible(cx, false);
         for kind in [VideoKind::Plain, VideoKind::Round] {
             let player = self.lightbox_player(cx, kind);
             if !player.is_unprepared() {

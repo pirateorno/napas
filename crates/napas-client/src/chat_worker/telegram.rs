@@ -418,6 +418,16 @@ impl Actor {
                 }
                 _ = wake_tick.tick() => {
                     let now = std::time::SystemTime::now();
+                    if let Some(live) = &self.live {
+                        match live.store.take_due_reminder(napas_discord::local::unix_millis()) {
+                            Ok(Some((channel, id, text))) => {
+                                // Reminders also fire while Discord is selected.
+                                let _ = self.output.send(Response::Reminder(channel, id, text));
+                            }
+                            Ok(None) => {}
+                            Err(error) => self.emit(Response::Status(format!("Ошибка напоминаний: {error}"))),
+                        }
+                    }
                     if woke_up(wall, now) && (self.live.is_some() || self.reconnect_at.is_some()) {
                         self.emit(Response::Status("Восстанавливаю соединение после сна…".into()));
                         self.reconnect_at = None;
@@ -464,6 +474,16 @@ impl Actor {
                     }
                     Some(Command::Login(command)) => self.login(command).await,
                     Some(Command::Chat(request, _slot)) => match *request {
+                        Request::Remind(channel, id, due, text) => {
+                            let status = match &self.live {
+                                Some(live) => match live.store.save_reminder(&channel, &id, due, &text) {
+                                    Ok(()) => "Напоминание сохранено".into(),
+                                    Err(error) => format!("Не удалось сохранить напоминание: {error}"),
+                                },
+                                None => "Хранилище Telegram недоступно".into(),
+                            };
+                            self.emit(Response::Status(status));
+                        }
                         Request::Open(revision, channel, anchor, mark_read) => {
                             self.open_channel(revision, channel, anchor, mark_read);
                         }

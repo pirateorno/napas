@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub(super) struct Notifications {
     active: VecDeque<ToastNotification>,
-    actions: ToUIReceiver<(EntityId, EntityId, Option<String>)>,
+    actions: ToUIReceiver<(EntityId, EntityId, Option<String>, bool)>,
 }
 
 fn document(title: &str, text: &str, reply: bool) -> Result<XmlDocument> {
@@ -39,14 +39,20 @@ impl Notifications {
         *self = Self::default();
     }
 
-    fn show(&mut self, row: &ChatMessage, title: &str, text: &str, reply: bool) -> Result<()> {
+    fn show(
+        &mut self,
+        channel: EntityId,
+        target: EntityId,
+        title: &str,
+        text: &str,
+        reply: bool,
+        reminder: bool,
+    ) -> Result<()> {
         let notifier =
             ToastNotificationManager::CreateToastNotifierWithId(&crate::tray::APP_ID.into())?;
         let toast = ToastNotification::CreateToastNotification(&document(title, text, reply)?)?;
         toast.SetExpiresOnReboot(true)?;
         let sender = self.actions.sender();
-        let channel = row.message.channel.clone();
-        let target = row.message.id.clone();
         toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
             move |_, args| {
                 let args = args.ok()?.cast::<ToastActivatedEventArgs>()?;
@@ -59,7 +65,7 @@ impl Notifications {
                 } else {
                     None
                 };
-                let _ = sender.send((channel.clone(), target.clone(), body));
+                let _ = sender.send((channel.clone(), target.clone(), body, reminder));
                 Ok(())
             },
         ))?;
@@ -106,14 +112,23 @@ impl App {
     pub(super) fn notify_windows(
         &mut self,
         cx: &mut Cx,
-        row: &ChatMessage,
+        channel: &EntityId,
+        target: &EntityId,
         title: &str,
         text: &str,
+        reminder: bool,
     ) {
         if self
             .chat
             .notifications
-            .show(row, title, text, !self.chat.island.anonymous)
+            .show(
+                channel.clone(),
+                target.clone(),
+                title,
+                text,
+                !reminder && !self.chat.island.anonymous,
+                reminder,
+            )
             .is_err()
         {
             self.status(cx, "Windows не удалось показать уведомление");
@@ -121,11 +136,18 @@ impl App {
     }
 
     pub(super) fn drain_notifications(&mut self, cx: &mut Cx) {
-        while let Ok((channel, target, body)) = self.chat.notifications.actions.try_recv() {
+        while let Ok((channel, target, body, reminder)) = self.chat.notifications.actions.try_recv()
+        {
             if self.vault_locked()
-                || !self.chat.is_telegram()
+                || (!reminder && !self.chat.is_telegram())
                 || !self.chat.enabled(Service::Telegram)
             {
+                continue;
+            }
+            if reminder {
+                self.ui.window(cx, ids!(main_window)).set_visible(cx, true);
+                crate::island_window::raise_main();
+                self.open_reminder(cx, channel, target);
                 continue;
             }
             if let Some(body) = body.filter(|s| !s.trim().is_empty())
@@ -179,7 +201,7 @@ fn quick_reply_uses_original_chat_and_expires_with_session() {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     app.chat.outgoing = Some(tx);
     let sender = app.chat.notifications.actions.sender();
-    let action = (id("chat"), id("message:2"), Some(" hello ".into()));
+    let action = (id("chat"), id("message:2"), Some(" hello ".into()), false);
     sender.send(action.clone()).unwrap();
     app.drain_notifications(&mut cx);
     let Request::Send(row) = rx.try_recv().unwrap() else {

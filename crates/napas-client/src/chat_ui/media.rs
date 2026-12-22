@@ -18,6 +18,9 @@ impl App {
     #[cfg(feature = "telegram")]
     pub(crate) fn telegram_media_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
         if self.chat.lightbox.is_some() {
+            if self.video_seek_event(cx, event) {
+                return true;
+            }
             match event {
                 Event::KeyDown(key) if key.key_code == KeyCode::Escape => {
                     self.close_lightbox(cx);
@@ -37,9 +40,14 @@ impl App {
                             self.ui.widget(cx, ids!(lightbox_image)).area(),
                             mouse.abs,
                         )
-                        && ![ids!(lightbox_toolbar), ids!(lightbox_prev), ids!(lightbox_next)]
-                            .into_iter()
-                            .any(|id| area_contains(cx, self.ui.widget(cx, id).area(), mouse.abs)) =>
+                        && ![
+                            ids!(lightbox_seek),
+                            ids!(lightbox_toolbar),
+                            ids!(lightbox_prev),
+                            ids!(lightbox_next),
+                        ]
+                        .into_iter()
+                        .any(|id| area_contains(cx, self.ui.widget(cx, id).area(), mouse.abs)) =>
                 {
                     self.close_lightbox(cx);
                     return true;

@@ -71,11 +71,8 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=12 => {}
+            1..=13 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
-        }
-        if version < 2 {
-            migration.execute_batch(include_str!("storage/client_state.sql"))?;
         }
         if version < 3 {
             migration.execute_batch(include_str!("storage/chat.sql"))?;
@@ -116,6 +113,9 @@ impl StorageEngine {
         }
         if version < 12 {
             migration.execute_batch(include_str!("storage/presence.sql"))?;
+        }
+        if version < 13 {
+            migration.execute_batch(include_str!("storage/client_state.sql"))?;
         }
         migration.commit()?;
         Ok(Self {
@@ -664,7 +664,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
         assert_eq!(engine.chat_message(&message.id).unwrap(), Some(expected));

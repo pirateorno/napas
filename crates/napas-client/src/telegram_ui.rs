@@ -111,7 +111,7 @@ impl App {
         true
     }
 
-    fn select_service(&mut self, cx: &mut Cx, service: Service) {
+    pub(crate) fn select_service(&mut self, cx: &mut Cx, service: Service) {
         if self.chat.service == service && !self.chat.reopen_service {
             if self.chat.home {
                 self.show_home(cx, false);

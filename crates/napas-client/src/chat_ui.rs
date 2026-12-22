@@ -67,6 +67,8 @@ mod inspector;
 #[cfg(feature = "telegram")]
 mod media;
 mod menu;
+#[cfg(feature = "telegram")]
+mod reminders;
 mod responses;
 mod rows;
 mod screen;
@@ -588,6 +590,8 @@ pub struct ChatUi {
     scheduled: HashMap<EntityId, schedule::Pending>,
     #[cfg(feature = "telegram")]
     lightbox: Option<Lightbox>,
+    #[cfg(feature = "telegram")]
+    reminder_target: Option<(EntityId, EntityId)>,
     /// Photos of the open profile box and the one shown.
     #[cfg(feature = "telegram")]
     profile_photos: Vec<Texture>,

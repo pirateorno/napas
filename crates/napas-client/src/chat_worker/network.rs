@@ -143,6 +143,7 @@ impl Live {
             | Request::Translate(..)
             | Request::OpenLink(..)
             | Request::JoinLink(..)
+            | Request::Remind(..)
             | Request::SaveDraft(..)
             | Request::ReplyOriginal(..)
             | Request::PostPreview(..)

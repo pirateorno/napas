@@ -25,9 +25,20 @@ pub fn plain_text(markdown: &str) -> String {
 
 pub fn web_links(body: &str) -> impl Iterator<Item = String> + '_ {
     Parser::new(body).filter_map(|event| match event {
-        Event::Start(Tag::Link { dest_url, .. }) if is_web_link(&dest_url) => Some(dest_url.into_string()),
+        Event::Start(Tag::Link { dest_url, .. }) if is_web_link(&dest_url) => {
+            Some(dest_url.into_string())
+        }
         _ => None,
     })
+}
+
+#[test]
+fn gallery_uses_only_safe_web_destinations_in_message_order() {
+    let body = "[текст](<https://example.org/a(b)>) [нет](tg://user) [нет](https://user@example.org) <http://example.org>";
+    assert_eq!(
+        web_links(body).collect::<Vec<_>>(),
+        ["https://example.org/a(b)", "http://example.org"]
+    );
 }
 
 pub fn is_web_link(value: &str) -> bool {

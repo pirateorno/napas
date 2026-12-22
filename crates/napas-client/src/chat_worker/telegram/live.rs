@@ -658,6 +658,15 @@ impl Live {
                 });
                 return;
             }
+            Request::InstalledStickers => {
+                let index = self.client.installed_stickers();
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(&output, Response::InstalledStickers(transfer(index).await));
+                    None
+                });
+                return;
+            }
             Request::Suggest(emoji) => {
                 let items = self.client.suggested_stickers(emoji.clone());
                 let output = output.clone();

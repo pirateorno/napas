@@ -212,6 +212,7 @@ impl App {
         self.chat.picker = self.chat.picker.reset();
         self.ui.view(cx, ids!(stickers)).set_visible(cx, false);
         self.clear_tiles(cx);
+        self.sync_suggestions(cx);
     }
 
     fn clear_tiles(&mut self, cx: &mut Cx) {

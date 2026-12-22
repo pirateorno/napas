@@ -87,8 +87,68 @@ impl PackSticker {
     }
 }
 
+async fn sticker_set(
+    client: &Client,
+    short_name: String,
+) -> Result<tl::types::messages::StickerSet> {
+    let result = client
+        .invoke(&tl::functions::messages::GetStickerSet {
+            stickerset: tl::types::InputStickerSetShortName { short_name }.into(),
+            hash: 0,
+        })
+        .await?;
+    let tl::enums::messages::StickerSet::Set(set) = result else {
+        return Err(TelegramError::MediaUnavailable);
+    };
+    Ok(set)
+}
+
 impl TelegramClient {
-    pub fn suggested_stickers(&self, emoticon: String) -> impl Future<Output = Result<Vec<PackSticker>>> + use<> {
+    pub fn installed_stickers(
+        &self,
+    ) -> impl Future<Output = Result<HashMap<String, Vec<PackSticker>>>> + use<> {
+        let packs = self.sticker_packs();
+        let client = self.client.clone();
+        async move {
+            let mut index = HashMap::<String, Vec<PackSticker>>::new();
+            for pack in packs.await? {
+                let set = match sticker_set(&client, pack.short_name).await {
+                    Ok(set) => set,
+                    // Keep matches already found without hammering a rate-limited endpoint.
+                    Err(_) if !index.is_empty() => break,
+                    Err(error) => return Err(error),
+                };
+                let items: HashMap<_, _> = set
+                    .documents
+                    .into_iter()
+                    .filter_map(PackSticker::from_document)
+                    .map(|item| (item.id(), item))
+                    .collect();
+                // A sticker can match several emoji beyond its display emoji.
+                for tl::enums::StickerPack::Pack(group) in set.packs {
+                    let matches = index
+                        .entry(group.emoticon.replace('\u{fe0f}', ""))
+                        .or_default();
+                    for id in group.documents {
+                        if matches.len() >= 6 {
+                            break;
+                        }
+                        if let Some(item) = items.get(&id)
+                            && !matches.iter().any(|s| s.id() == id)
+                        {
+                            matches.push(item.clone());
+                        }
+                    }
+                }
+            }
+            Ok(index)
+        }
+    }
+
+    pub fn suggested_stickers(
+        &self,
+        emoticon: String,
+    ) -> impl Future<Output = Result<Vec<PackSticker>>> + use<> {
         let client = self.client.clone();
         async move {
             let tl::enums::messages::Stickers::Stickers(items) = client
@@ -97,7 +157,12 @@ impl TelegramClient {
             else {
                 return Err(TelegramError::MediaUnavailable);
             };
-            Ok(items.stickers.into_iter().filter_map(PackSticker::from_document).take(8).collect())
+            Ok(items
+                .stickers
+                .into_iter()
+                .filter_map(PackSticker::from_document)
+                .take(8)
+                .collect())
         }
     }
 
@@ -147,15 +212,7 @@ impl TelegramClient {
     ) -> impl Future<Output = Result<Vec<PackSticker>>> + use<> {
         let client = self.client.clone();
         async move {
-            let result = client
-                .invoke(&tl::functions::messages::GetStickerSet {
-                    stickerset: tl::types::InputStickerSetShortName { short_name }.into(),
-                    hash: 0,
-                })
-                .await?;
-            let tl::enums::messages::StickerSet::Set(set) = result else {
-                return Err(TelegramError::MediaUnavailable);
-            };
+            let set = sticker_set(&client, short_name).await?;
             Ok(set
                 .documents
                 .into_iter()

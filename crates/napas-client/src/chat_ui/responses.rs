@@ -204,6 +204,9 @@ impl App {
                     self.chat.notifications.clear();
                     self.chat.own_profile = None;
                     self.chat.inline = Default::default();
+                    self.close_stickers(cx);
+                    self.chat.picker = Default::default();
+                    cx.stop_timer(self.chat.suggestions.timer);
                     self.chat.suggestions = Default::default();
                     self.ui.view(cx, ids!(suggestions)).set_visible(cx, false);
                     self.chat.gallery = Default::default();
@@ -774,7 +777,17 @@ impl App {
                 return;
             }
             #[cfg(feature = "telegram")]
+            Response::InstalledStickers(result) => {
+                match result {
+                    Ok(index) => self.chat.suggestions.installed = index,
+                    Err(_) => self.chat.suggestions.requested_packs = false,
+                }
+                self.render_suggestions(cx);
+                return;
+            }
+            #[cfg(feature = "telegram")]
             Response::Suggested(emoji, result) => {
+                self.chat.suggestions.pending.remove(&emoji);
                 if let Ok(items) = result {
                     self.chat.suggestions.cache.insert(emoji, items);
                 }

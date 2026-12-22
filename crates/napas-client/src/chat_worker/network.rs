@@ -154,8 +154,9 @@ impl Live {
             | Request::ToggleReaction { .. }
             | Request::SavedGifs(..)
             | Request::Gallery(..)
-                | Request::Suggest(..)
-                | Request::StickerPacks(..)
+            | Request::Suggest(..)
+            | Request::InstalledStickers
+            | Request::StickerPacks(..)
             | Request::PackStickers(..)
             | Request::PackPreview(..)
             | Request::SendSticker(..)

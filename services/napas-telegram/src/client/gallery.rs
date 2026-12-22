@@ -19,7 +19,12 @@ fn next_cursor(offset: i32, count: usize, last: i32) -> Option<i32> {
 }
 
 impl TelegramClient {
-    pub fn gallery(&self, channel: EntityId, tab: GalleryTab, offset: i32) -> impl Future<Output = Result<GalleryPage>> + use<> {
+    pub fn gallery(
+        &self,
+        channel: EntityId,
+        tab: GalleryTab,
+        offset: i32,
+    ) -> impl Future<Output = Result<GalleryPage>> + use<> {
         use tl::enums::MessagesFilter::*;
         let client = self.client.clone();
         let session = self.session.clone();
@@ -31,7 +36,11 @@ impl TelegramClient {
                 GalleryTab::Files => InputMessagesFilterDocument,
                 GalleryTab::Links => InputMessagesFilterUrl,
             };
-            let mut search = client.search_messages(peer).filter(filter).offset_id(offset).limit(PAGE);
+            let mut search = client
+                .search_messages(peer)
+                .filter(filter)
+                .offset_id(offset)
+                .limit(PAGE);
             let mut rows = Vec::new();
             let (mut count, mut last) = (0, 0);
             // Advance by server results even if a message cannot be displayed.
@@ -42,7 +51,10 @@ impl TelegramClient {
                     rows.push(row);
                 }
             }
-            Ok(GalleryPage { rows, next: next_cursor(offset, count, last) })
+            Ok(GalleryPage {
+                rows,
+                next: next_cursor(offset, count, last),
+            })
         }
     }
 }

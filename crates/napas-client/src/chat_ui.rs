@@ -1398,8 +1398,8 @@ impl App {
             _ if self.chat.draft_timer.is_event(event).is_some() => self.save_open_draft(cx),
             #[cfg(feature = "telegram")]
             _ if self.chat.suggestions.timer.is_event(event).is_some() => self.ask_stickers(cx),
-    #[cfg(feature = "telegram")]
-    _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
+            #[cfg(feature = "telegram")]
+            _ if self.chat.inline.is_timer(event) => self.inline_timer(cx),
             #[cfg(feature = "telegram")]
             _ if self.island_event(cx, event) => {}
             _ if self.chat.chat_search_focus.is_event(event).is_some() => {

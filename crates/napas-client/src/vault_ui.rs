@@ -16,6 +16,7 @@ impl App {
     /// Shows the lock screen while the vault is closed; returns whether the session may start.
     pub(super) fn vault_ready(&mut self, cx: &mut Cx) -> bool {
         let open = self.vault.is_some();
+        self.show_weather(cx);
         self.ui.view(cx, ids!(app_body)).set_visible(cx, open);
         self.ui.view(cx, ids!(vault_screen)).set_visible(cx, !open);
         // Menus, modals and the lightbox live in the overlay, outside `app_body`.
@@ -116,6 +117,17 @@ impl App {
         self.show_pin_state(cx);
     }
 
+    /// Snow and rain read `draw_pass.time`, so the window repaints every frame while they draw:
+    /// they stop behind the lock screen and while the main window is unfocused or hidden.
+    pub(super) fn show_weather(&mut self, cx: &mut Cx) {
+        let on = crate::skin::weather_on() && self.vault.is_some() && self.main_focused;
+        let layer = self.ui.view(cx, ids!(weather_layer));
+        if layer.visible() != on {
+            layer.set_visible(cx, on);
+            self.ui.redraw(cx);
+        }
+    }
+
     /// Locked after the first unlock: the island must not show message text either.
     pub(super) fn vault_locked(&self) -> bool {
         self.session && self.vault.is_none()
@@ -171,7 +183,7 @@ impl App {
                     if self.ui.button(cx, id).clicked(actions) {
                         skin::switch_weather(cx, kind);
                         // A style reload keeps `visible` as it was, so the layer is shown here.
-                        self.ui.view(cx, ids!(weather_layer)).set_visible(cx, kind != 0);
+                        self.show_weather(cx);
                         self.ui.redraw(cx);
                         return true;
                     }

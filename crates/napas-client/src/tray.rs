@@ -103,10 +103,11 @@ impl App {
 
     fn show_main(&mut self, cx: &mut Cx, visible: bool) {
         self.ui.window(cx, ids!(main_window)).set_visible(cx, visible);
-        #[cfg(feature = "telegram")]
         if !visible {
             self.main_focused = false;
+            self.show_weather(cx);
             // A hidden window never loses focus when it started hidden: the island moves out now.
+            #[cfg(feature = "telegram")]
             self.island_to_desktop(cx);
         }
     }

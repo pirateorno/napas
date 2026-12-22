@@ -1065,11 +1065,15 @@ fn publish(output: &ToUISender<Response>, response: Response) {
 }
 
 fn action_error(action: &str, error: &(dyn std::error::Error + 'static)) -> Response {
+    Response::Status(action_error_text(action, error))
+}
+
+fn action_error_text(action: &str, error: &(dyn std::error::Error + 'static)) -> String {
     if let Some(napas_telegram::TelegramError::Request(rpc)) =
         error.downcast_ref::<napas_telegram::TelegramError>()
     {
         if rpc.is("CHAT_FORWARDS_RESTRICTED") {
-            return Response::Status("В исходном чате запрещена пересылка".into());
+            return "В исходном чате запрещена пересылка".into();
         }
         if [
             "CHAT_ADMIN_REQUIRED",
@@ -1084,10 +1088,29 @@ fn action_error(action: &str, error: &(dyn std::error::Error + 'static)) -> Resp
         .iter()
         .any(|name| rpc.is(name))
         {
-            return Response::Status(format!("Не удалось {action}: недостаточно прав в чате"));
+            return format!("Не удалось {action}: недостаточно прав в чате");
         }
     }
-    Response::Status(format!("Не удалось {action}: {error}"))
+    format!("Не удалось {action}: {error}")
+}
+
+/// `failed` is the first chat's reason; the other chats are still served.
+fn forward_summary(done: usize, chats: usize, failed: Option<String>) -> String {
+    match failed {
+        Some(reason) if chats > 1 => format!("Переслано в чаты: {done} из {chats}. {reason}"),
+        Some(reason) => reason,
+        None if chats > 1 => format!("Переслано в чаты: {chats}"),
+        None => "Переслано".into(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_partly_failed_forward_says_how_many_chats_got_it() {
+    assert_eq!(forward_summary(1, 1, None), "Переслано");
+    assert_eq!(forward_summary(3, 3, None), "Переслано в чаты: 3");
+    assert_eq!(forward_summary(0, 1, Some("Нет прав".into())), "Нет прав");
+    assert_eq!(forward_summary(2, 3, Some("Нет прав".into())), "Переслано в чаты: 2 из 3. Нет прав");
 }
 
 fn service() -> ServiceId {

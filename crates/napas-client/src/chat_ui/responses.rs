@@ -578,11 +578,8 @@ impl App {
                         self.chat.pinned = available.cloned();
                     }
                     if available.is_none()
-                        && self
-                            .chat
-                            .forward_picker
-                            .as_ref()
-                            .is_some_and(|picker| picker.messages.contains(&id) && picker.source == channel)
+                        && matches!(&self.chat.modal, Some(super::overlays::Modal::Forward(picker))
+                            if picker.messages.contains(&id) && picker.source == channel)
                     {
                         self.close_forward_picker(cx);
                     }

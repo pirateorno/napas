@@ -66,6 +66,8 @@ mod profile;
 #[cfg(feature = "telegram")]
 mod schedule;
 #[cfg(feature = "telegram")]
+mod forward;
+#[cfg(feature = "telegram")]
 mod share;
 #[cfg(feature = "telegram")]
 mod stickers;
@@ -186,37 +188,6 @@ struct MessageMenu {
     selected: String,
     message: EntityId,
     bounds: Rect,
-}
-
-#[cfg(feature = "telegram")]
-struct ForwardPicker {
-    source: EntityId,
-    messages: Vec<EntityId>,
-    /// Every writable dialog; `dialogs` is the part matching the search.
-    all: Vec<(EntityId, String)>,
-    dialogs: Vec<(EntityId, String)>,
-    /// The clicked chat; only the send button forwards.
-    picked: Option<EntityId>,
-}
-
-#[cfg(feature = "telegram")]
-impl ForwardPicker {
-    fn search(&mut self, query: &str) {
-        let query = query.trim().to_lowercase();
-        self.dialogs = self.all.iter().filter(|(_, name)| name.to_lowercase().contains(&query)).cloned().collect();
-    }
-}
-
-#[cfg(all(test, feature = "telegram"))]
-#[test]
-fn forward_search_ignores_case_and_an_empty_query_shows_all() {
-    let id = |n: u64| EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: format!("chat:{n}") };
-    let all = vec![(id(1), "Мама".to_owned()), (id(2), "Работа".to_owned())];
-    let mut picker = ForwardPicker { picked: None, source: id(1), messages: vec![id(9)], all: all.clone(), dialogs: all.clone() };
-    picker.search(" мам ");
-    assert_eq!(picker.dialogs, all[..1]);
-    picker.search("");
-    assert_eq!(picker.dialogs, all);
 }
 
 struct PostLink {
@@ -621,8 +592,6 @@ pub struct ChatUi {
     pinned: Option<ChatMessage>,
     #[cfg(feature = "telegram")]
     comment_posts: HashMap<EntityId, UnifiedMessage>,
-    #[cfg(feature = "telegram")]
-    forward_picker: Option<ForwardPicker>,
     edit_history_revision: u64,
     drafts: HashMap<EntityId, String>,
     /// Draft texts as the worker last stored them (Telegram cloud drafts).

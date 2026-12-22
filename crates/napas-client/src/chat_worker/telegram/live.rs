@@ -435,11 +435,19 @@ impl Live {
             Request::Forward {
                 from_channel,
                 messages,
-                to_channel,
+                to_channels,
+                comment,
                 drop_author,
             } => {
-                self.forward(&from_channel, &messages, &to_channel, drop_author, output)
-                    .await
+                let mut failed = None;
+                let mut done = 0;
+                for to in &to_channels {
+                    match self.forward(&from_channel, &messages, to, &comment, drop_author, output).await {
+                        Ok(()) => done += 1,
+                        Err(reason) => failed = failed.or(Some(reason)),
+                    }
+                }
+                Response::Status(forward_summary(done, to_channels.len(), failed))
             }
             Request::ToggleReaction {
                 channel,
@@ -1095,14 +1103,16 @@ impl Live {
         Ok(())
     }
 
-    pub(super) async fn forward(
+    /// The comment follows the messages, so a refused forward leaves no stray comment behind.
+    async fn forward(
         &mut self,
         from: &EntityId,
         messages: &[EntityId],
         to: &EntityId,
+        comment: &str,
         drop_author: bool,
         output: &ToUISender<Response>,
-    ) -> Response {
+    ) -> Result<(), String> {
         let result = async {
             for id in messages {
                 self.check_message_action(from, id)?;
@@ -1110,25 +1120,29 @@ impl Live {
             rpc(self.client.forward_messages(from, messages, to, drop_author)).await
         }
         .await;
-        let forwarded = match result {
-            Ok(messages) => messages,
-            Err(error) => return action_error("переслать сообщение", error.as_ref()),
+        let forwarded = result.map_err(|error| action_error_text("переслать сообщение", error.as_ref()))?;
+        let mut rows: Vec<_> = forwarded.iter().map(|message| message.chat.clone()).collect();
+        let cached = self.cache_messages(forwarded, Some(output));
+        let commented = if comment.is_empty() {
+            Ok(())
+        } else {
+            match rpc(self.client.send_text(to, comment, None, false)).await {
+                Ok(saved) => {
+                    self.cache_after_mutation(&saved, output);
+                    rows.push(saved);
+                    Ok(())
+                }
+                Err(error) => Err(action_error_text("отправить комментарий", error.as_ref())),
+            }
         };
-        let rows: Vec<_> = forwarded
-            .iter()
-            .map(|message| message.chat.clone())
-            .collect();
-        if let Err(error) = self.cache_messages(forwarded, Some(output)) {
-            return Response::Status(format!("Переслано. Не удалось обновить кэш: {error}"));
+        if cached.is_ok() {
+            self.update_dialog_preview(to, Some(output));
+            for row in rows {
+                publish(output, Response::Saved(row.message.id.clone(), to.clone(), Ok(Some(row))));
+            }
         }
-        self.update_dialog_preview(to, Some(output));
-        for row in rows {
-            publish(
-                output,
-                Response::Saved(row.message.id.clone(), to.clone(), Ok(Some(row))),
-            );
-        }
-        Response::Status("Переслано".into())
+        cached.map_err(|error| format!("Переслано. Не удалось обновить кэш: {error}"))?;
+        commented
     }
 
     pub(super) async fn search(

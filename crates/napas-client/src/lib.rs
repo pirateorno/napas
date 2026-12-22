@@ -1889,26 +1889,6 @@ script_mod! {
                                             selection_delete := ChatAction{ text: "Удалить" }
                                             selection_cancel := ChatAction{ text: "Отмена" }
                                         }
-                                        forward_picker := GlassIsland{
-                                            visible: false, width: Fill, height: 360, flow: Down
-                                            padding: 12, spacing: 4
-                                            View{
-                                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
-                                                StrongLabel{ width: Fill, text: "Переслать в чат" }
-                                                forward_drop_author := CheckBox{ text: "Без автора" }
-                                                cancel_forward := ChatAction{ text: "Отмена" }
-                                                forward_send := ChatAction{ text: "Отправить", height: 32 }
-                                            }
-                                            forward_search := PillInput{ width: Fill, height: 32, empty_text: "Поиск чата" }
-                                            forward_dialogs := PortalList{
-                                                width: Fill, height: Fill
-                                                clip_x: true, clip_y: true, reuse_items: true
-                                                ForwardDialog := View{
-                                                    width: Fill, height: Fit
-                                                    forward_to := MessageMenuItem{}
-                                                }
-                                            }
-                                        }
                                         edit_history := GlassIsland{
                                             visible: false, width: Fill, height: 160, flow: Down
                                             padding: 12, spacing: 4
@@ -2986,6 +2966,30 @@ script_mod! {
                                             poll_quiz := CheckBox{ text: "Викторина" }
                                             poll_error := SmallLabel{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_DANGER) } }
                                             poll_send := SegmentButton{ width: Fit, height: 34, text: "Отправить" }
+                                        }
+                                        forward_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
+                                            forward_quote := SmallLabel{ width: Fill, height: Fit, max_lines: 2, text_overflow: Ellipsis }
+                                            forward_search := SearchInput{ width: Fill, empty_text: "Поиск чата" }
+                                            forward_dialogs := PortalList{
+                                                width: Fill, height: 300
+                                                clip_x: true, clip_y: true, reuse_items: true
+                                                ForwardDialog := View{
+                                                    width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                    forward_to := MessageMenuItem{ height: 40 }
+                                                    forward_mark := View{
+                                                        width: Fit, height: Fit, visible: false, padding: Inset{ right: 8 }
+                                                        Icon{ icon_walk: Walk{ width: 16, height: 16 }, draw_icon +: { color: (C_ACCENT_TEXT), svg: crate_resource("self:resources/icons/check.svg") } }
+                                                    }
+                                                }
+                                            }
+                                            forward_comment := SearchInput{ width: Fill, empty_text: "Комментарий (необязательно)" }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                                forward_drop_author := CheckBox{ text: "Без автора" }
+                                                View{ width: Fill, height: 1 }
+                                                forward_send := SegmentButton{ width: 140, height: 34, text: "Отправить" }
+                                            }
                                         }
                                         new_chat_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
@@ -4505,7 +4509,7 @@ mod tests {
         );
         let forward = app.ui.widget(&cx, ids!(menu_forward));
         click(&mut app, &mut cx, forward, None);
-        assert!(app.ui.view(&cx, ids!(forward_picker)).visible());
+        assert!(app.ui.view(&cx, ids!(forward_page)).visible());
         let dialogs = app.ui.portal_list(&cx, ids!(forward_dialogs));
         let target = dialogs.item(&mut cx, 0, id!(ForwardDialog));
         let target_button = target.widget(&cx, ids!(forward_to));
@@ -4516,13 +4520,15 @@ mod tests {
             Some((dialogs.widget_uid(), target.widget_uid())),
         );
         assert!(requests.try_recv().is_err(), "picking a chat must not send");
+        app.ui.text_input(&cx, ids!(forward_comment)).set_text(&mut cx, " Смотри ");
         let send = app.ui.widget(&cx, ids!(forward_send));
         click(&mut app, &mut cx, send.clone(), None);
         assert!(matches!(requests.try_recv(),
-            Ok(Request::Forward { from_channel, messages, to_channel, drop_author: false })
-                if from_channel == channel_id && messages == [server.message.id.clone()] && to_channel == broadcast_id
+            Ok(Request::Forward { from_channel, messages, to_channels, comment, drop_author: false })
+                if from_channel == channel_id && messages == [server.message.id.clone()]
+                    && to_channels == [broadcast_id.clone()] && comment == "Смотри"
         ));
-        assert!(!app.ui.view(&cx, ids!(forward_picker)).visible());
+        assert!(!app.ui.view(&cx, ids!(forward_page)).visible());
 
         // «Выбрать» picks the message, the bar forwards every picked one.
         app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
@@ -4532,7 +4538,7 @@ mod tests {
         assert_eq!(app.ui.label(&cx, ids!(selection_count)).text(), "Выбрано: 1");
         let forward = app.ui.widget(&cx, ids!(selection_forward));
         click(&mut app, &mut cx, forward, None);
-        assert!(app.ui.view(&cx, ids!(forward_picker)).visible());
+        assert!(app.ui.view(&cx, ids!(forward_page)).visible());
         let target = dialogs.item(&mut cx, 0, id!(ForwardDialog));
         let target_button = target.widget(&cx, ids!(forward_to));
         click(&mut app, &mut cx, target_button, Some((dialogs.widget_uid(), target.widget_uid())));
@@ -4646,7 +4652,7 @@ mod tests {
             let button = app.ui.widget(&cx, action);
             click(&mut app, &mut cx, button, None);
             assert!(!app.ui.view(&cx, ids!(compose_context)).visible());
-            assert!(!app.ui.view(&cx, ids!(forward_picker)).visible());
+            assert!(!app.ui.view(&cx, ids!(forward_page)).visible());
             assert!(requests.try_recv().is_err());
         }
         deliver(

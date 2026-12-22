@@ -549,62 +549,7 @@ impl App {
                 return true;
             }
         }
-        if self.chat.forward_picker.is_none() {
-            return false;
-        }
-        if self.ui.button(cx, ids!(cancel_forward)).clicked(actions) {
-            self.close_forward_picker(cx);
-            return true;
-        }
-        if let Some(query) = self.ui.text_input(cx, ids!(forward_search)).changed(actions)
-            && let Some(picker) = &mut self.chat.forward_picker
-        {
-            picker.search(&query);
-            // The picked chat may no longer be on the list: pick again.
-            picker.picked = None;
-            self.ui.button(cx, ids!(forward_send)).set_enabled(cx, false);
-            self.ui.portal_list(cx, ids!(forward_dialogs)).set_first_id_and_scroll(0, 0.0);
-            self.ui.redraw(cx);
-            return true;
-        }
-        let list = self.ui.portal_list(cx, ids!(forward_dialogs));
-        for (index, item) in list.items_with_actions(actions) {
-            if item.button(cx, ids!(forward_to)).clicked(actions)
-                && let Some(picker) = &mut self.chat.forward_picker
-                && let Some((destination, _)) = picker.dialogs.get(index)
-            {
-                picker.picked = Some(destination.clone());
-                self.ui.button(cx, ids!(forward_send)).set_enabled(cx, true);
-                list.redraw(cx);
-                return true;
-            }
-        }
-        if !self.ui.button(cx, ids!(forward_send)).clicked(actions) {
-            return false;
-        }
-        let Some(picker) = &self.chat.forward_picker else { return false };
-        let Some(destination) = &picker.picked else { return true };
-        if !self
-            .chat
-            .snapshot
-            .channels
-            .iter()
-            .any(|channel| &channel.id == destination && self.chat.can_write(channel))
-        {
-            self.status(cx, "Нет прав на отправку в этот чат");
-            return true;
-        }
-        let request = Request::Forward {
-            from_channel: picker.source.clone(),
-            messages: picker.messages.clone(),
-            to_channel: destination.clone(),
-            drop_author: self.ui.check_box(cx, ids!(forward_drop_author)).active(cx),
-        };
-        if self.queue_telegram_action(cx, request) {
-            self.close_forward_picker(cx);
-            self.clear_selection(cx);
-        }
-        true
+        false
     }
 
     pub(crate) fn markdown_actions(

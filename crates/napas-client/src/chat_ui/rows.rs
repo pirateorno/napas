@@ -58,8 +58,6 @@ impl App {
         let chat = self.ui.portal_list(cx, ids!(chat));
         let navigation = self.ui.portal_list(cx, ids!(nav_list));
         #[cfg(feature = "telegram")]
-        let forward_dialogs = self.ui.portal_list(cx, ids!(forward_dialogs));
-        #[cfg(feature = "telegram")]
         let folders = self.ui.portal_list(cx, ids!(folder_list));
         #[cfg(feature = "telegram")]
         let contact_list = self.ui.portal_list(cx, ids!(contact_list));
@@ -92,7 +90,7 @@ impl App {
         let mut load_more_stickers = false;
         while let Some(next) = self.ui.draw(cx, &mut scope).step() {
             #[cfg(feature = "telegram")]
-            if self.draw_schedule(cx, &next) {
+            if self.draw_schedule(cx, &next) || self.draw_forward(cx, &next) {
                 continue;
             }
             if self.draw_personas(cx, &next) {
@@ -250,24 +248,6 @@ impl App {
                         if let Some(channel) = dialog_id {
                             self.chat.dialog_areas.push((channel, item.area()));
                         }
-                    }
-                }
-            }
-            #[cfg(feature = "telegram")]
-            if let Some(mut list) = forward_dialogs.borrow_mut_if_eq(&next) {
-                let dialogs = self
-                    .chat
-                    .forward_picker
-                    .as_ref()
-                    .map_or(&[][..], |picker| picker.dialogs.as_slice());
-                list.set_item_range(cx, 0, dialogs.len());
-                while let Some(index) = list.next_visible_item(cx) {
-                    if let Some((id, name)) = dialogs.get(index) {
-                        let item = list.item(cx, index, id!(ForwardDialog));
-                        let target = item.widget(cx, ids!(forward_to));
-                        let picked = self.chat.forward_picker.as_ref().is_some_and(|picker| picker.picked.as_ref() == Some(id));
-                        set_content(cx, target, &format!("{}{name}", if picked { "✓ " } else { "" }));
-                        item.draw_all(cx, &mut scope);
                     }
                 }
             }

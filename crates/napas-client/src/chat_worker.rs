@@ -272,7 +272,9 @@ pub enum Request {
     Forward {
         from_channel: EntityId,
         messages: Vec<EntityId>,
-        to_channel: EntityId,
+        to_channels: Vec<EntityId>,
+        /// Sent after the messages, unless empty.
+        comment: String,
         /// Sent as the sender's own messages, without «Переслано от».
         drop_author: bool,
     },

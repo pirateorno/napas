@@ -175,11 +175,6 @@ impl App {
                     self.clear_selection(cx);
                     return true;
                 }
-                #[cfg(feature = "telegram")]
-                if self.chat.forward_picker.is_some() {
-                    self.close_forward_picker(cx);
-                    return true;
-                }
                 false
             }
             Event::MouseUp(_) | Event::MouseMove(_) if self.composer_menu(cx).is_some() =>
@@ -751,46 +746,6 @@ impl App {
         }
         self.refresh_chat(cx);
         true
-    }
-
-    #[cfg(feature = "telegram")]
-    pub(crate) fn open_forward_picker(&mut self, cx: &mut Cx, source: EntityId, messages: Vec<EntityId>) {
-        let dialogs: Vec<_> = self
-            .chat
-            .snapshot
-            .channels
-            .iter()
-            .filter(|channel| channel.id.service == source.service && self.chat.can_write(channel))
-            .map(|channel| (channel.id.clone(), channel.name.clone()))
-            .collect();
-        if dialogs.is_empty() {
-            self.status(cx, "Нет доступных чатов для пересылки");
-            return;
-        }
-        self.close_edit_history(cx);
-        self.chat.forward_picker = Some(ForwardPicker {
-            picked: None,
-            source,
-            messages,
-            all: dialogs.clone(),
-            dialogs,
-        });
-        self.ui.text_input(cx, ids!(forward_search)).set_text(cx, "");
-        self.ui.check_box(cx, ids!(forward_drop_author)).set_active(cx, false, Animate::No);
-        self.ui
-            .portal_list(cx, ids!(forward_dialogs))
-            .set_first_id_and_scroll(0, 0.0);
-        self.ui.button(cx, ids!(forward_send)).set_enabled(cx, false);
-        self.ui.view(cx, ids!(forward_picker)).set_visible(cx, true);
-    }
-
-    #[cfg(feature = "telegram")]
-    pub(crate) fn close_forward_picker(&mut self, cx: &mut Cx) {
-        if self.chat.forward_picker.take().is_some() {
-            self.ui
-                .view(cx, ids!(forward_picker))
-                .set_visible(cx, false);
-        }
     }
 
     #[cfg(feature = "telegram")]

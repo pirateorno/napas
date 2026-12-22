@@ -332,7 +332,7 @@ tl::functions::channels (58)
     [ ] CheckSearchPostsFlood
     [ ] CheckUsername
     [ ] ConvertToGigagroup
-    [ ] CreateChannel
+    [x] CreateChannel
     [ ] DeactivateAllUsernames
     [ ] DeleteChannel
     [ ] DeleteHistory
@@ -511,7 +511,7 @@ tl::functions::messages (269)
     [ ] ClickSponsoredMessage
     [ ] ComposeMessageWithAi
     [ ] ComposeRichMessageWithAi
-    [ ] CreateChat
+    [x] CreateChat
     [x] CreateForumTopic
     [ ] DeclineUrlAuth
     [ ] DeleteChat

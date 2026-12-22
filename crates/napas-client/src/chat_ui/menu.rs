@@ -246,6 +246,7 @@ impl App {
                         .is_empty(),
             ),
             (ids!(menu_copy), main),
+            (ids!(menu_debug), main),
             (ids!(menu_forward), main && telegram),
             (ids!(menu_select), main && !deleted),
             (ids!(menu_remind), main && telegram && !busy && !deleted),
@@ -543,6 +544,7 @@ impl App {
         let selected = quote.then(|| menu.selected.clone());
         let reply = self.ui.button(cx, ids!(menu_reply)).clicked(actions);
         let copy = self.ui.button(cx, ids!(menu_copy)).clicked(actions);
+        let debug = self.ui.button(cx, ids!(menu_debug)).clicked(actions);
         let translate = self.ui.button(cx, ids!(menu_translate)).clicked(actions);
         let history = self.ui.button(cx, ids!(menu_history)).clicked(actions);
         let edit = self.ui.button(cx, ids!(menu_edit)).clicked(actions);
@@ -560,6 +562,7 @@ impl App {
         if !(reply
             || quote
             || copy
+            || debug
             || translate
             || history
             || edit
@@ -605,6 +608,10 @@ impl App {
                     .set_text(cx, original);
                 self.ui.view(cx, ids!(quote_picker)).set_visible(cx, true);
             }
+            return true;
+        }
+        if debug {
+            cx.copy_to_clipboard(&debug_dump(&row));
             return true;
         }
         if select {
@@ -904,4 +911,43 @@ fn quote_uses_utf16_and_the_selected_occurrence() {
     );
     assert_eq!(quote_fragment(text, 0, 1), None);
     assert_eq!(quote_fragment(text, 0, 0), None);
+}
+
+/// Service fields of a message for bug reports: no text, only lengths, kinds and flags.
+fn debug_dump(row: &ChatMessage) -> String {
+    let extras = &row.extras;
+    let attachments: Vec<String> = row
+        .message
+        .attachments
+        .iter()
+        .map(|file| {
+            let scheme = file.url.split(':').next().unwrap_or("");
+            format!("{{type: {:?}, size: {}, url: {scheme}:…}}", file.content_type, file.size_bytes)
+        })
+        .collect();
+    format!(
+        "id: {}\nchannel: {}\nbody: {} chars, empty: {}\ngrouped_id: {:?}\nvoice: {}\nreply_to: {}\n\
+         attachments: [{}]\noriginal_text: {:?}\nquote: {}\npoll: {}\nbuttons: {}\n\
+         forwarded: {}\ncomments: {:?}\ndeleted: {}\nedited: {}",
+        row.message.id.remote,
+        row.message.channel.remote,
+        row.message.body.chars().count(),
+        row.message.body.trim().is_empty(),
+        row.grouped_id,
+        row.voice_waveform.is_some(),
+        row.reply_to.is_some(),
+        attachments.join(", "),
+        extras.original_text.as_ref().map(|text| text.chars().count()),
+        extras.quote.is_some(),
+        extras.poll.is_some(),
+        extras.buttons.len(),
+        extras.forwarded.as_ref().map_or("нет".to_owned(), |origin| format!(
+            "name: {}, peer: {}",
+            origin.name.is_some(),
+            origin.peer.is_some()
+        )),
+        row.comments,
+        row.deleted_at_ms.is_some(),
+        row.edited_at_ms.is_some(),
+    )
 }

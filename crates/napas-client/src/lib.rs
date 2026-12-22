@@ -2545,6 +2545,7 @@ script_mod! {
                                     menu_quote := MessageMenuItem{ text: "Ответить с цитатой", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
                                     menu_reply := MessageMenuItem{ text: "Ответить", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
                                     menu_copy := MessageMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
+                                    menu_debug := MessageMenuItem{ text: "Скопировать отладку", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
                                     menu_forward := MessageMenuItem{ text: "Переслать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
                                     menu_select := MessageMenuItem{ text: "Выбрать", draw_icon +: { svg: crate_resource("self:resources/icons/check.svg") } }
                                     menu_remind := MessageMenuItem{ text: "Напомнить через…", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }

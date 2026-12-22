@@ -77,9 +77,9 @@ script_mod! {
     let C_ICON = #(skin::color(0xb8c6d8, 0x4a5568, 0xe0e0e0, 0x000000, 0xb9d2f0, 0x2b4f7f))
     let C_ACCENT = #(skin::color(0x85c7ff, 0x3b7de0, 0x00a0a0, 0x000080, 0x6fb0ea, 0x3399ff))
     let C_ACCENT_TEXT = #(skin::color(0xa6d6ff, 0x2563c9, 0x40e0ff, 0x0000ff, 0x8cc4ff, 0x0066cc))
-    let C_PRIMARY = #(skin::color(0x358ad5, 0x3b82e0, 0x008080, 0x000080, 0x3c7fb1, 0x3c7fb1))
+    let C_PRIMARY = #(skin::color(0x2b75b8, 0x2f6fd0, 0x008080, 0x000080, 0x3777a7, 0x3777a7))
     let C_PRIMARY_HOVER = #(skin::color(0x489aec, 0x4a90ec, 0x00a0a0, 0x1084d0, 0x4d9ad6, 0x4d9ad6))
-    let C_PRIMARY_DOWN = #(skin::color(0x277ab9, 0x2f6fc4, 0x006060, 0x000060, 0x2c628b, 0x2c628b))
+    let C_PRIMARY_DOWN = #(skin::color(0x235f96, 0x2a60b0, 0x006060, 0x000060, 0x2c628b, 0x2c628b))
     let C_DANGER = #(skin::color(0xffb0aa, 0xc62828, 0xff6060, 0xc00000, 0xff8a80, 0xc42b1c))
     let C_DANGER_HOVER = #(skin::color(0xffd5d1, 0xe53935, 0xff8080, 0xff0000, 0xffb4ab, 0xe81123))
     // Text on the primary color (badges) and the chat area: white in both skins / dark glass vs white field.
@@ -1162,6 +1162,12 @@ script_mod! {
         }
     }
 
+    let SettingsTab = NavItemButton{
+        width: Fill, spacing: 12
+        icon_walk: Walk{ width: 16, height: 16 }
+        draw_icon +: { color: (C_ICON) }
+    }
+
     let SettingsItem = MessageMenuItem{
         height: 42, spacing: 18, padding: Inset{ left: 14, right: 8 }
         icon_walk: Walk{ width: 20, height: 20 }
@@ -1401,6 +1407,7 @@ script_mod! {
                             telegram_service := ServiceButton{ text: "Telegram", visible: false }
                             music_service := ServiceButton{ text: "Музыка", visible: false }
                         }
+                        settings_open := RoundAction{ text: "Настройки", margin: Inset{ left: 8 }, draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
                     }
                     View{
                     width: Fill, height: Fill, flow: Overlay
@@ -1444,7 +1451,7 @@ script_mod! {
                                         }
                                         folder_glyph := View{
                                             width: Fill, height: 35, align: Align{ x: 0.5, y: 1.0 }
-                                            folder_symbol := Icon{ icon_walk: Walk{ width: 22, height: 22 }, draw_icon +: { color: #8196ab, svg: crate_resource("self:resources/icons/folder.svg") } }
+                                            folder_symbol := Icon{ icon_walk: Walk{ width: 22, height: 22 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/folder.svg") } }
                                         }
                                         View{
                                             width: Fill, height: 44, padding: Inset{ right: 4, top: 2 }
@@ -1536,7 +1543,7 @@ script_mod! {
                                                     width: Fit, height: 16, flow: Right, spacing: 2, align: Align{ y: 0.5 }
                                                     nav_pin := View{
                                                         width: Fit, height: Fit, visible: false
-                                                        Icon{ icon_walk: Walk{ width: 12, height: 12 }, draw_icon +: { color: #a1b9d0, svg: crate_resource("self:resources/icons/pin.svg") } }
+                                                        Icon{ icon_walk: Walk{ width: 12, height: 12 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/pin.svg") } }
                                                     }
                                                     nav_sent := Receipt{}
                                                     nav_read := ReadReceipt{}
@@ -1876,13 +1883,14 @@ script_mod! {
                                             selection_cancel := ChatAction{ text: "Отмена" }
                                         }
                                         forward_picker := GlassIsland{
-                                            visible: false, width: Fill, height: 248, flow: Down
+                                            visible: false, width: Fill, height: 360, flow: Down
                                             padding: 12, spacing: 4
                                             View{
                                                 width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                                 StrongLabel{ width: Fill, text: "Переслать в чат" }
                                                 forward_drop_author := CheckBox{ text: "Без автора" }
                                                 cancel_forward := ChatAction{ text: "Отмена" }
+                                                forward_send := ChatAction{ text: "Отправить", height: 32 }
                                             }
                                             forward_search := PillInput{ width: Fill, height: 32, empty_text: "Поиск чата" }
                                             forward_dialogs := PortalList{
@@ -2298,6 +2306,307 @@ script_mod! {
                             }
                         }
                     }
+                    settings_screen := Surface{
+                        visible: false, width: Fill, height: Fill, flow: Right, align: Align{ x: 0.5 }
+                        settings_panel := View{
+                        width: Fill, height: Fill, flow: Right, spacing: 24
+                        padding: Inset{ left: 24, right: 24, top: 24 }
+                        ScrollYView{
+                            width: 220, height: Fill, flow: Down, spacing: 2
+                            SmallLabel{ text: "NAPAS", margin: Inset{ left: 12, top: 0, bottom: 4 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            tab_look := SettingsTab{ text: "Оформление", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
+                            tab_start := SettingsTab{ text: "Запуск и уведомления", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                            tab_vault := SettingsTab{ text: "Сейф", draw_icon +: { svg: crate_resource("self:resources/icons/lock.svg") } }
+                            tab_storage := SettingsTab{ text: "Хранилище", draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                            tab_persona := SettingsTab{ text: "Персоны", draw_icon +: { svg: crate_resource("self:resources/icons/user-round.svg") } }
+                            SmallLabel{ text: "TELEGRAM", margin: Inset{ left: 12, top: 16, bottom: 4 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            settings_telegram_hint := SmallLabel{ width: Fill, margin: Inset{ left: 12 }, flow: Right{ wrap: true }, text: "Появятся, когда открыт Telegram" }
+                            settings_profile := SettingsTab{ text: "Мой аккаунт", draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
+                            settings_notifications := SettingsTab{ text: "Уведомления и звуки", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                            settings_privacy := SettingsTab{ text: "Конфиденциальность", draw_icon +: { svg: crate_resource("self:resources/icons/lock.svg") } }
+                            settings_autoload := SettingsTab{ text: "Автозагрузка медиа", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
+                            settings_folders_open := SettingsTab{ text: "Папки", draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                            settings_contacts := SettingsTab{ text: "Контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-round.svg") } }
+                            settings_sessions := SettingsTab{ text: "Активные сеансы", draw_icon +: { svg: crate_resource("self:resources/icons/shield-user.svg") } }
+                        }
+                        ScrollYView{
+                            width: Fill, height: Fill, flow: Down
+                            View{
+                                width: Fill, height: Fit, flow: Down, spacing: 12, padding: Inset{ bottom: 32 }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                    settings_title := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 20 } } }
+                                    settings_close := IconAction{ text: "Закрыть настройки", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                }
+                                page_look := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
+                                    ModuleCard{
+                                        flow: Down, align: Align{ y: 0.0 }, spacing: 8
+                                        SmallLabel{ width: Fill, text: "Меняется весь вид: цвета, рамки, кнопки, сообщения и остров. У каждого стиля есть тёмный и светлый вариант. Выбор сохраняется." }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 8
+                                            skin_glass := SelectorButton{ width: Fill, height: 34, text: "Тёмное стекло" }
+                                            skin_retro := SelectorButton{ width: Fill, height: 34, text: "90-е" }
+                                            skin_aero := SelectorButton{ width: Fill, height: 34, text: "Windows 7" }
+                                            skin_plain := SelectorButton{ width: Fill, height: 34, text: "Обычный" }
+                                        }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 8
+                                            skin_dark := SelectorButton{ width: Fill, height: 34, text: "Тёмная" }
+                                            skin_light := SelectorButton{ width: Fill, height: 34, text: "Светлая" }
+                                        }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 8
+                                            weather_none := SelectorButton{ width: Fill, height: 34, text: "Без погоды" }
+                                            weather_snow := SelectorButton{ width: Fill, height: 34, text: "Снег" }
+                                            weather_rain := SelectorButton{ width: Fill, height: 34, text: "Дождь" }
+                                        }
+                                    }
+                                }
+                                page_start := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
+                                    ModuleCard{
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Запускать вместе с Windows" }
+                                            SmallLabel{ width: Fill, text: "Napas стартует свёрнутым в трей. Закрытие окна тоже прячет его в трей: сообщения приходят, новые показывает остров. Выход — в меню значка в трее." }
+                                        }
+                                        autostart_enabled := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
+                                    anonymous_card := ModuleCard{
+                                        visible: false
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Анонимные уведомления" }
+                                            SmallLabel{ width: Fill, text: "Скрывать имя, фото и текст сообщения на острове и в уведомлениях Windows. Чтобы ответить, откройте чат." }
+                                        }
+                                        anonymous_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
+                                }
+                                page_vault := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
+                                    ModuleCard{
+                                        flow: Down, align: Align{ y: 0.0 }, spacing: 8
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4
+                                                StrongLabel{ text: "Шифрование профиля" }
+                                                SmallLabel{ width: Fill, text: "База, медиа и сессии зашифрованы. Блокировка: Ctrl+Shift+L, после 10 минут простоя и вместе с Windows. Ctrl+Alt+Shift+L из любого окна — экстренный выход." }
+                                            }
+                                            vault_lock := SegmentButton{ width: 130, text: "Заблокировать", height: 34 }
+                                        }
+                                        Line{}
+                                        StrongLabel{ text: "Быстрый вход по PIN (TPM)" }
+                                        SmallLabel{ width: Fill, text: "Ключ хранится в чипе этого ПК: PIN проверяет сам чип и блокируется после ошибок. На другом ПК PIN не сработает, мастер-пароль работает всегда." }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            vault_pin := PillInput{ width: 160, height: 36, empty_text: "PIN, 6–10 цифр", is_password: true }
+                                            vault_pin_toggle := SegmentButton{ width: 150, text: "Включить PIN", height: 34 }
+                                            vault_pin_status := SmallLabel{ width: Fill }
+                                        }
+                                        Line{}
+                                        StrongLabel{ text: "Сменить мастер-пароль" }
+                                        vault_old := PillInput{ width: Fill, height: 36, empty_text: "Текущий пароль", is_password: true }
+                                        vault_new := PillInput{ width: Fill, height: 36, empty_text: "Новый пароль", is_password: true }
+                                        vault_new_2 := PillInput{ width: Fill, height: 36, empty_text: "Повторите новый пароль", is_password: true }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            vault_change := SegmentButton{ width: 130, text: "Сменить", height: 34 }
+                                            vault_change_status := SmallLabel{ width: Fill }
+                                        }
+                                    }
+                                }
+                                page_storage := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
+                                    ModuleCard{
+                                        flow: Down, align: Align{ y: 0.0 }, spacing: 16
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4
+                                                StrongLabel{ text: "Дисковый кэш" }
+                                                cache_size := SmallLabel{ text: "Вычисляю размер…" }
+                                            }
+                                            clear_cache := SegmentButton{ width: 106, text: "Очистить", height: 34 }
+                                        }
+                                        Line{}
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Папка профиля" }
+                                            profile_path := SmallLabel{ width: Fill }
+                                        }
+                                    }
+                                }
+                                page_persona := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
+                                    ModuleCard{
+                                        flow: Down, align: Align{ y: 0.0 }, spacing: 8
+                                        SmallLabel{ width: Fill, text: "У каждой персоны свои аккаунты, сообщения, медиа и сессия Telegram в отдельной папке. Работает только выбранная в шапке; остальные не занимают память и сеть." }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            persona_group := PillInput{ width: 180, height: 36, empty_text: "Группа" }
+                                            persona_name := PillInput{ width: 180, height: 36, empty_text: "Персона" }
+                                            persona_add := SegmentButton{ width: 110, text: "Создать", height: 34 }
+                                            persona_rename := SegmentButton{ width: 190, text: "Переименовать текущую", height: 34 }
+                                        }
+                                        Line{}
+                                        StrongLabel{ text: "Паспорт текущей персоны" }
+                                        persona_proxy_state := SmallLabel{ width: Fill }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            persona_proxy := PillInput{ width: Fill, height: 36, empty_text: "socks5://логин:пароль@хост:порт — пусто, чтобы убрать", is_password: true }
+                                            persona_proxy_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
+                                        }
+                                        SmallLabel{ width: Fill, text: "Весь Telegram этой персоны (и медиа) идёт только через прокси: если он не отвечает, персона остаётся офлайн, без прямого подключения." }
+                                        StrongLabel{ text: "Режим сна" }
+                                        SmallLabel{ width: Fill, text: "Если по легенде персона спит, отправка сначала предупредит и предложит отложить сообщение до её пробуждения." }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            persona_zone := PillInput{ width: 170, height: 36, empty_text: "UTC+3 (пусто — как на ПК)" }
+                                            persona_sleep := PillInput{ width: 170, height: 36, empty_text: "Сон: 23:00-07:00" }
+                                            persona_schedule_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
+                                        }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4
+                                                StrongLabel{ text: "Режим призрака" }
+                                                SmallLabel{ width: Fill, text: "Чаты открываются без отметки «прочитано» и без статуса «печатает». Отметить вручную — «⋯ → Отметить прочитанным»." }
+                                            }
+                                            persona_ghost := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                        }
+                                        persona_remove_row := View{
+                                            visible: false, width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            persona_remove_pick := DropDown{ width: 240 }
+                                            persona_remove := SegmentButton{ width: 110, text: "Удалить", height: 34 }
+                                        }
+                                        persona_status := SmallLabel{ width: Fill }
+                                    }
+                                }
+                                own_profile_form := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                    View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ top: 4, bottom: 12 }
+                                        View{
+                                            width: 100, height: 100, flow: Overlay, align: Align{ x: 1.0, y: 1.0 }
+                                            own_avatar := Avatar{ width: 100, height: 100 }
+                                            own_photo := RoundAction{ draw_icon +: { svg: crate_resource("self:resources/icons/camera.svg") } }
+                                        }
+                                        own_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
+                                        SmallLabel{ text: "в сети", draw_text +: { color: (C_ACCENT_TEXT) } }
+                                    }
+                                    SmallLabel{ text: "О себе", padding: Inset{ left: 4 } }
+                                    own_about := SearchInput{ width: Fill, empty_text: "Пара слов о себе" }
+                                    SettingsHint{ text: "Любые подробности: возраст, род занятий или город. Пример: 23 года, дизайнер из Киева." }
+                                    SettingsGap{}
+                                    SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/circle-user-round.svg") } } SettingsFieldName{ text: "Имя" } own_first := SearchInput{ width: Fill, empty_text: "Имя" } own_last := SearchInput{ width: Fill, empty_text: "Фамилия" } }
+                                    SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/phone.svg") } } SettingsFieldName{ text: "Телефон" } own_phone := Label{ width: Fill, align: Align{ x: 1.0 }, draw_text +: { color: (C_ACCENT_TEXT), text_style +: { font_size: 11.5 } } } }
+                                    SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/at-sign.svg") } } SettingsFieldName{ text: "Имя пользователя" } own_username := SearchInput{ width: Fill, empty_text: "username" } }
+                                    SettingsHint{ text: "По имени пользователя вас могут найти в Telegram без номера телефона." }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4, padding: Inset{ top: 8 }
+                                        own_save := SegmentButton{ text: "Сохранить", width: 110, height: 32 }
+                                        own_photo_delete := SegmentButton{ text: "Удалить фото", width: 120, height: 32 }
+                                    }
+                                    own_status := SmallLabel{ width: Fill, text: "" }
+                                    telegram_logout := SettingsItem{ text: "Выйти", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/log-out.svg") }, draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) } }
+                                }
+                                settings_folders := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 8
+                                    View{
+                                        width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
+                                sfolder_0 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                sfolder_1 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                sfolder_2 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                sfolder_3 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                sfolder_4 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                sfolder_5 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                sfolder_6 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                sfolder_7 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
+                                    }
+                                    folder_editor := View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }, visible: false
+                                        folder_title := SearchInput{ width: Fill, empty_text: "Название" }
+                                        folder_read := IconAction{ text: "Прочитать всё", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
+                                        folder_rename := IconAction{ text: "Переименовать", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                        folder_up := IconAction{ text: "Выше", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-up.svg") } }
+                                        folder_down := IconAction{ text: "Ниже", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
+                                        folder_delete := IconAction{ text: "Удалить папку", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") } }
+                                    }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                        folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
+                                        folder_create := IconAction{ text: "Создать папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }
+                                    }
+                                    folder_hint := SmallLabel{ width: Fill, text: "Чаты добавляются в папку правым кликом в списке." }
+                                }
+                                settings_contacts_page := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                    contacts_status := SmallLabel{ width: Fill, text: "" }
+                                    contact_list := PortalList{
+                                        width: Fill, height: 360
+                                        clip_x: true, clip_y: true, reuse_items: true
+                                        ContactRow := View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                            contact_open := MessageMenuItem{ height: 40 }
+                                            contact_delete := IconAction{ text: "Удалить из контактов", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") } }
+                                        }
+                                    }
+                                }
+                                settings_sessions_page := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                    sessions_status := SmallLabel{ width: Fill, text: "" }
+                                    session_list := PortalList{
+                                        width: Fill, height: 360
+                                        clip_x: true, clip_y: true, reuse_items: true
+                                        SessionRow := View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                            padding: Inset{ left: 12, right: 4, top: 6, bottom: 6 }
+                                            session_text := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                            session_end := SegmentButton{ text: "Завершить", width: 110, height: 30 }
+                                        }
+                                    }
+                                }
+                                account_page := View{
+                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                    privacy_rows := View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 2
+                                        privacy_phone := PrivacyRow{}
+                                        privacy_last_seen := PrivacyRow{}
+                                        privacy_photo := PrivacyRow{}
+                                        privacy_forwards := PrivacyRow{}
+                                        privacy_calls := PrivacyRow{}
+                                        privacy_invites := PrivacyRow{}
+                                        privacy_about := PrivacyRow{}
+                                        SettingsHint{ text: "«+N» и «−N» — сколько людей и чатов в исключениях: им можно или нельзя вопреки правилу. Списки исключений здесь не меняются, только в официальном приложении Telegram." }
+                                    }
+                                    autoload_rows := View{
+                                        visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+                                        View{ width: Fill, height: 36, flow: Right, spacing: 4
+                                            auto_direct := SelectorButton{ text: "Личные", width: Fill, height: 32 }
+                                            auto_groups := SelectorButton{ text: "Группы", width: Fill, height: 32 }
+                                            auto_channels := SelectorButton{ text: "Каналы", width: Fill, height: 32 }
+                                        }
+                                        auto_photo := AutoloadRow{}
+                                        auto_video := AutoloadRow{}
+                                        auto_file := AutoloadRow{}
+                                        auto_voice := AutoloadRow{}
+                                        SettingsHint{ text: "Нажмите на размер, чтобы изменить предел. Для превью учитывается размер исходного файла. Вручную можно загрузить и более крупные вложения." }
+                                    }
+                                    notify_rows := View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 2
+                                        notify_users := NotifyRow{}
+                                        notify_chats := NotifyRow{}
+                                        notify_broadcasts := NotifyRow{}
+                                        SettingsHint{ text: "Для чатов этого типа без своей настройки звука. «Текст сообщения» выключен — в уведомлении только «Новое сообщение»." }
+                                    }
+                                    account_status := SmallLabel{ width: Fill, text: "" }
+                                }
+                            }
+                        }
+                        }
+                    }
                     home_screen := Surface{
                         visible: false, width: Fill, height: Fill
                         home_scroll := ScrollYView{
@@ -2347,142 +2656,6 @@ script_mod! {
                                     }
                                 }
                                 telegram_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
-                            }
-                            SmallLabel{ text: "ХРАНИЛИЩЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
-                            ModuleCard{
-                                flow: Down, align: Align{ y: 0.0 }, spacing: 16
-                                View{
-                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
-                                    View{
-                                        width: Fill, height: Fit, flow: Down, spacing: 4
-                                        StrongLabel{ text: "Дисковый кэш" }
-                                        cache_size := SmallLabel{ text: "Вычисляю размер…" }
-                                    }
-                                    clear_cache := SegmentButton{ width: 106, text: "Очистить", height: 34 }
-                                }
-                                Line{}
-                                View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 4
-                                    StrongLabel{ text: "Папка профиля" }
-                                    profile_path := SmallLabel{ width: Fill }
-                                }
-                            }
-                            SmallLabel{ text: "ГРУППЫ И ПЕРСОНЫ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
-                            ModuleCard{
-                                flow: Down, align: Align{ y: 0.0 }, spacing: 8
-                                SmallLabel{ width: Fill, text: "У каждой персоны свои аккаунты, сообщения, медиа и сессия Telegram в отдельной папке. Работает только выбранная в шапке; остальные не занимают память и сеть." }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                    persona_group := PillInput{ width: 180, height: 36, empty_text: "Группа" }
-                                    persona_name := PillInput{ width: 180, height: 36, empty_text: "Персона" }
-                                    persona_add := SegmentButton{ width: 110, text: "Создать", height: 34 }
-                                    persona_rename := SegmentButton{ width: 190, text: "Переименовать текущую", height: 34 }
-                                }
-                                Line{}
-                                StrongLabel{ text: "Паспорт текущей персоны" }
-                                persona_proxy_state := SmallLabel{ width: Fill }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                    persona_proxy := PillInput{ width: Fill, height: 36, empty_text: "socks5://логин:пароль@хост:порт — пусто, чтобы убрать", is_password: true }
-                                    persona_proxy_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
-                                }
-                                SmallLabel{ width: Fill, text: "Весь Telegram этой персоны (и медиа) идёт только через прокси: если он не отвечает, персона остаётся офлайн, без прямого подключения." }
-                                StrongLabel{ text: "Режим сна" }
-                                SmallLabel{ width: Fill, text: "Если по легенде персона спит, отправка сначала предупредит и предложит отложить сообщение до её пробуждения." }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                    persona_zone := PillInput{ width: 170, height: 36, empty_text: "UTC+3 (пусто — как на ПК)" }
-                                    persona_sleep := PillInput{ width: 170, height: 36, empty_text: "Сон: 23:00-07:00" }
-                                    persona_schedule_save := SegmentButton{ width: 130, text: "Сохранить", height: 34 }
-                                }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                    View{
-                                        width: Fill, height: Fit, flow: Down, spacing: 4
-                                        StrongLabel{ text: "Режим призрака" }
-                                        SmallLabel{ width: Fill, text: "Чаты открываются без отметки «прочитано» и без статуса «печатает». Отметить вручную — «⋯ → Отметить прочитанным»." }
-                                    }
-                                    persona_ghost := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
-                                }
-                                persona_remove_row := View{
-                                    visible: false, width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                    persona_remove_pick := DropDown{ width: 240 }
-                                    persona_remove := SegmentButton{ width: 110, text: "Удалить", height: 34 }
-                                }
-                                persona_status := SmallLabel{ width: Fill }
-                            }
-                            SmallLabel{ text: "ОФОРМЛЕНИЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
-                            ModuleCard{
-                                flow: Down, align: Align{ y: 0.0 }, spacing: 8
-                                SmallLabel{ width: Fill, text: "Меняется весь вид: цвета, рамки, кнопки, сообщения и остров. У каждого стиля есть тёмный и светлый вариант. Выбор сохраняется." }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 8
-                                    skin_glass := SegmentButton{ width: 200, height: 34, text: "Тёмное стекло" }
-                                    skin_retro := SegmentButton{ width: 200, height: 34, text: "90-е" }
-                                    skin_aero := SegmentButton{ width: 200, height: 34, text: "Windows 7" }
-                                    skin_plain := SegmentButton{ width: 200, height: 34, text: "Обычный" }
-                                }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 8
-                                    skin_dark := SegmentButton{ width: 200, height: 34, text: "Тёмная" }
-                                    skin_light := SegmentButton{ width: 200, height: 34, text: "Светлая" }
-                                }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 8
-                                    weather_none := SegmentButton{ width: 200, height: 34, text: "Без погоды" }
-                                    weather_snow := SegmentButton{ width: 200, height: 34, text: "Снег" }
-                                    weather_rain := SegmentButton{ width: 200, height: 34, text: "Дождь" }
-                                }
-                            }
-                            SmallLabel{ text: "ЗАПУСК", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
-                            ModuleCard{
-                                View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 4
-                                    StrongLabel{ text: "Запускать вместе с Windows" }
-                                    SmallLabel{ width: Fill, text: "Napas стартует свёрнутым в трей. Закрытие окна тоже прячет его в трей: сообщения приходят, новые показывает остров. Выход — в меню значка в трее." }
-                                }
-                                autostart_enabled := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
-                            }
-                            anonymous_card := ModuleCard{
-                                visible: false
-                                View{
-                                    width: Fill, height: Fit, flow: Down, spacing: 4
-                                    StrongLabel{ text: "Анонимные уведомления" }
-                                    SmallLabel{ width: Fill, text: "Скрывать имя, фото и текст сообщения на острове и в уведомлениях Windows. Чтобы ответить, откройте чат." }
-                                }
-                                anonymous_enabled := ToggleFlat{ text: "Вкл", draw_bg +: { color_active: (C_PRIMARY) } }
-                            }
-                            SmallLabel{ text: "СЕЙФ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
-                            ModuleCard{
-                                flow: Down, align: Align{ y: 0.0 }, spacing: 8
-                                View{
-                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
-                                    View{
-                                        width: Fill, height: Fit, flow: Down, spacing: 4
-                                        StrongLabel{ text: "Шифрование профиля" }
-                                        SmallLabel{ width: Fill, text: "База, медиа и сессии зашифрованы. Блокировка: Ctrl+Shift+L, после 10 минут простоя и вместе с Windows. Ctrl+Alt+Shift+L из любого окна — экстренный выход." }
-                                    }
-                                    vault_lock := SegmentButton{ width: 130, text: "Заблокировать", height: 34 }
-                                }
-                                Line{}
-                                StrongLabel{ text: "Быстрый вход по PIN (TPM)" }
-                                SmallLabel{ width: Fill, text: "Ключ хранится в чипе этого ПК: PIN проверяет сам чип и блокируется после ошибок. На другом ПК PIN не сработает, мастер-пароль работает всегда." }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                    vault_pin := PillInput{ width: 160, height: 36, empty_text: "PIN, 6–10 цифр", is_password: true }
-                                    vault_pin_toggle := SegmentButton{ width: 150, text: "Включить PIN", height: 34 }
-                                    vault_pin_status := SmallLabel{ width: Fill }
-                                }
-                                Line{}
-                                StrongLabel{ text: "Сменить мастер-пароль" }
-                                vault_old := PillInput{ width: Fill, height: 36, empty_text: "Текущий пароль", is_password: true }
-                                vault_new := PillInput{ width: Fill, height: 36, empty_text: "Новый пароль", is_password: true }
-                                vault_new_2 := PillInput{ width: Fill, height: 36, empty_text: "Повторите новый пароль", is_password: true }
-                                View{
-                                    width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
-                                    vault_change := SegmentButton{ width: 130, text: "Сменить", height: 34 }
-                                    vault_change_status := SmallLabel{ width: Fill }
-                                }
                             }
                             SmallLabel{ text: "О ПРОГРАММЕ", margin: Inset{ top: 20 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
                             ModuleCard{
@@ -2646,161 +2819,6 @@ script_mod! {
                                             width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                             modal_title := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
                                             modal_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
-                                        }
-                                        settings_page := View{
-                                            width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
-                                            settings_home := View{
-                                                width: Fill, height: Fit, flow: Down, spacing: 2
-                                                View{
-                                                    width: Fill, height: Fit, flow: Right, spacing: 16, align: Align{ y: 0.5 }
-                                                    padding: Inset{ left: 4, top: 4, bottom: 12 }
-                                                    settings_avatar := Avatar{ width: 72, height: 72 }
-                                                    View{
-                                                        width: Fill, height: Fit, flow: Down, spacing: 3
-                                                        settings_name := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
-                                                        settings_phone := SmallLabel{ width: Fill }
-                                                        settings_username := SmallLabel{ width: Fill, draw_text +: { color: (C_ACCENT_TEXT) } }
-                                                    }
-                                                }
-                                                SettingsGap{}
-                                                settings_profile := SettingsItem{ text: "Мой аккаунт", draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
-                                                settings_notifications := SettingsItem{ text: "Уведомления и звуки", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
-                                                settings_privacy := SettingsItem{ text: "Конфиденциальность", draw_icon +: { svg: crate_resource("self:resources/icons/lock.svg") } }
-                                                settings_autoload := SettingsItem{ text: "Автозагрузка медиа", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
-                                                settings_chats := SettingsItem{ text: "Настройки чатов", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
-                                                settings_folders_open := SettingsItem{ text: "Папки", draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
-                                                settings_contacts := SettingsItem{ text: "Контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-round.svg") } }
-                                                settings_sessions := SettingsItem{ text: "Активные сеансы", draw_icon +: { svg: crate_resource("self:resources/icons/shield-user.svg") } }
-                                                settings_advanced := SettingsItem{ text: "Продвинутые настройки", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
-                                                settings_devices := SettingsItem{ text: "Звук и камера", draw_icon +: { svg: crate_resource("self:resources/icons/volume-2.svg") } }
-                                                settings_battery := SettingsItem{ text: "Батарея и анимации", draw_icon +: { svg: crate_resource("self:resources/icons/battery-charging.svg") } }
-                                                settings_language := SettingsItem{ text: "Язык · Русский", draw_icon +: { svg: crate_resource("self:resources/icons/languages.svg") } }
-                                                SettingsGap{}
-                                                telegram_logout := SettingsItem{ text: "Выйти", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/log-out.svg") }, draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) } }
-                                            }
-                                            own_profile_form := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
-                                                settings_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
-                                                View{
-                                                    width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ top: 4, bottom: 12 }
-                                                    View{
-                                                        width: 100, height: 100, flow: Overlay, align: Align{ x: 1.0, y: 1.0 }
-                                                        own_avatar := Avatar{ width: 100, height: 100 }
-                                                        own_photo := RoundAction{ draw_icon +: { svg: crate_resource("self:resources/icons/camera.svg") } }
-                                                    }
-                                                    own_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
-                                                    SmallLabel{ text: "в сети", draw_text +: { color: (C_ACCENT_TEXT) } }
-                                                }
-                                                SmallLabel{ text: "О себе", padding: Inset{ left: 4 } }
-                                                own_about := SearchInput{ width: Fill, empty_text: "Пара слов о себе" }
-                                                SettingsHint{ text: "Любые подробности: возраст, род занятий или город. Пример: 23 года, дизайнер из Киева." }
-                                                SettingsGap{}
-                                                SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/circle-user-round.svg") } } SettingsFieldName{ text: "Имя" } own_first := SearchInput{ width: Fill, empty_text: "Имя" } own_last := SearchInput{ width: Fill, empty_text: "Фамилия" } }
-                                                SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/phone.svg") } } SettingsFieldName{ text: "Телефон" } own_phone := Label{ width: Fill, align: Align{ x: 1.0 }, draw_text +: { color: (C_ACCENT_TEXT), text_style +: { font_size: 11.5 } } } }
-                                                SettingsField{ Icon{ icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/at-sign.svg") } } SettingsFieldName{ text: "Имя пользователя" } own_username := SearchInput{ width: Fill, empty_text: "username" } }
-                                                SettingsHint{ text: "По имени пользователя вас могут найти в Telegram без номера телефона." }
-                                                View{
-                                                    width: Fill, height: Fit, flow: Right, spacing: 4, padding: Inset{ top: 8 }
-                                                    own_save := SegmentButton{ text: "Сохранить", width: 110, height: 32 }
-                                                    own_photo_delete := SegmentButton{ text: "Удалить фото", width: 120, height: 32 }
-                                                }
-                                                own_status := SmallLabel{ width: Fill, text: "" }
-                                            }
-                                            settings_folders := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 8
-                                                SmallLabel{ text: "ПАПКИ", margin: Inset{ top: 8 }, draw_text +: { text_style: theme.font_bold { font_size: 9.5 } } }
-                                                View{
-                                                    width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
-                                            sfolder_0 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                            sfolder_1 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                            sfolder_2 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                            sfolder_3 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                            sfolder_4 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                            sfolder_5 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                            sfolder_6 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                            sfolder_7 := SelectorButton{ visible: false, width: Fit, height: 30, padding: Inset{ left: 12, right: 12 } }
-                                                }
-                                                folder_editor := View{
-                                                    width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }, visible: false
-                                                    folder_title := SearchInput{ width: Fill, empty_text: "Название" }
-                                                    folder_read := IconAction{ text: "Прочитать всё", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
-                                                    folder_rename := IconAction{ text: "Переименовать", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
-                                                    folder_up := IconAction{ text: "Выше", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-up.svg") } }
-                                                    folder_down := IconAction{ text: "Ниже", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
-                                                    folder_delete := IconAction{ text: "Удалить папку", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") } }
-                                                }
-                                                View{
-                                                    width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
-                                                    folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
-                                                    folder_create := IconAction{ text: "Создать папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }
-                                                }
-                                                folder_hint := SmallLabel{ width: Fill, text: "Чаты добавляются в папку правым кликом в списке." }
-                                            }
-                                            settings_contacts_page := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
-                                                contacts_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
-                                                contacts_status := SmallLabel{ width: Fill, text: "" }
-                                                contact_list := PortalList{
-                                                    width: Fill, height: 360
-                                                    clip_x: true, clip_y: true, reuse_items: true
-                                                    ContactRow := View{
-                                                        width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
-                                                        contact_open := MessageMenuItem{ height: 40 }
-                                                        contact_delete := IconAction{ text: "Удалить из контактов", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") } }
-                                                    }
-                                                }
-                                            }
-                                            settings_sessions_page := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
-                                                sessions_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
-                                                sessions_status := SmallLabel{ width: Fill, text: "" }
-                                                session_list := PortalList{
-                                                    width: Fill, height: 360
-                                                    clip_x: true, clip_y: true, reuse_items: true
-                                                    SessionRow := View{
-                                                        width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
-                                                        padding: Inset{ left: 12, right: 4, top: 6, bottom: 6 }
-                                                        session_text := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                                        session_end := SegmentButton{ text: "Завершить", width: 110, height: 30 }
-                                                    }
-                                                }
-                                            }
-                                            account_page := View{
-                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
-                                                account_back := SettingsItem{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-left.svg") } }
-                                                privacy_rows := View{
-                                                    width: Fill, height: Fit, flow: Down, spacing: 2
-                                                    privacy_phone := PrivacyRow{}
-                                                    privacy_last_seen := PrivacyRow{}
-                                                    privacy_photo := PrivacyRow{}
-                                                    privacy_forwards := PrivacyRow{}
-                                                    privacy_calls := PrivacyRow{}
-                                                    privacy_invites := PrivacyRow{}
-                                                    privacy_about := PrivacyRow{}
-                                                    SettingsHint{ text: "«+N» и «−N» — сколько людей и чатов в исключениях: им можно или нельзя вопреки правилу. Списки исключений здесь не меняются, только в официальном приложении Telegram." }
-                                                }
-                                                autoload_rows := View{
-                                                    visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
-                                                    View{ width: Fill, height: 36, flow: Right, spacing: 4
-                                                        auto_direct := SelectorButton{ text: "Личные", width: Fill, height: 32 }
-                                                        auto_groups := SelectorButton{ text: "Группы", width: Fill, height: 32 }
-                                                        auto_channels := SelectorButton{ text: "Каналы", width: Fill, height: 32 }
-                                                    }
-                                                    auto_photo := AutoloadRow{}
-                                                    auto_video := AutoloadRow{}
-                                                    auto_file := AutoloadRow{}
-                                                    auto_voice := AutoloadRow{}
-                                                    SettingsHint{ text: "Нажмите на размер, чтобы изменить предел. Для превью учитывается размер исходного файла. Вручную можно загрузить и более крупные вложения." }
-                                                }
-                                                notify_rows := View{
-                                                    width: Fill, height: Fit, flow: Down, spacing: 2
-                                                    notify_users := NotifyRow{}
-                                                    notify_chats := NotifyRow{}
-                                                    notify_broadcasts := NotifyRow{}
-                                                    SettingsHint{ text: "Для чатов этого типа без своей настройки звука. «Текст сообщения» выключен — в уведомлении только «Новое сообщение»." }
-                                                }
-                                                account_status := SmallLabel{ width: Fill, text: "" }
-                                            }
                                         }
                                         profile_page := View{
                                             width: Fill, height: Fit, flow: Down, visible: false
@@ -3413,6 +3431,9 @@ impl AppMain for App {
         if self.message_menu_event(cx, event) {
             return;
         }
+        if self.settings_key_event(cx, event) {
+            return;
+        }
         self.login_event(cx, event);
         self.chat_event(cx, event);
         self.ui.handle_event(cx, event, &mut Scope::empty());
@@ -3767,7 +3788,9 @@ mod tests {
         // Folders are created in the settings box, from the open chat.
         let settings = app.ui.widget(&cx, ids!(rail_settings));
         click(&mut app, &mut cx, settings, None);
-        assert!(app.ui.view(&cx, ids!(settings_page)).visible());
+        assert!(app.ui.view(&cx, ids!(settings_screen)).visible());
+        // The storage page shows the cache size.
+        assert!(matches!(requests.try_recv(), Ok(Request::Cache(false))));
         assert!(matches!(
             requests.try_recv(),
             Ok(Request::OwnProfile(crate::chat_worker::OwnProfileEdit::Load))
@@ -3783,9 +3806,10 @@ mod tests {
         assert!(
             matches!(requests.try_recv(), Ok(Request::EditFolder(napas_telegram::FolderEdit::Create(name, id))) if name == "Задачи" && id == channel_id)
         );
-        let close = app.ui.widget(&cx, ids!(modal_close));
+        let close = app.ui.widget(&cx, ids!(settings_close));
         click(&mut app, &mut cx, close, None);
-        assert!(!app.ui.view(&cx, ids!(modal)).visible());
+        assert!(!app.ui.view(&cx, ids!(settings_screen)).visible());
+        assert!(app.ui.view(&cx, ids!(chat_root)).visible());
         // The chat's right-click menu in the list.
         let open_menu = |app: &mut App, cx: &mut Cx| {
             app.open_dialog_menu(cx, channel_id.clone(), DVec2::default(), false);
@@ -4336,6 +4360,9 @@ mod tests {
             target_button,
             Some((dialogs.widget_uid(), target.widget_uid())),
         );
+        assert!(requests.try_recv().is_err(), "picking a chat must not send");
+        let send = app.ui.widget(&cx, ids!(forward_send));
+        click(&mut app, &mut cx, send.clone(), None);
         assert!(matches!(requests.try_recv(),
             Ok(Request::Forward { from_channel, messages, to_channel, drop_author: false })
                 if from_channel == channel_id && messages == [server.message.id.clone()] && to_channel == broadcast_id
@@ -4354,6 +4381,7 @@ mod tests {
         let target = dialogs.item(&mut cx, 0, id!(ForwardDialog));
         let target_button = target.widget(&cx, ids!(forward_to));
         click(&mut app, &mut cx, target_button, Some((dialogs.widget_uid(), target.widget_uid())));
+        click(&mut app, &mut cx, send, None);
         assert!(matches!(requests.try_recv(),
             Ok(Request::Forward { messages, .. }) if messages == [server.message.id.clone()]
         ));

@@ -40,6 +40,7 @@ pub(crate) mod custom_emoji;
 mod format_keys;
 mod palette;
 pub(crate) mod personas;
+mod settings;
 #[cfg(feature = "telegram")]
 mod inline_bots;
 #[cfg(feature = "telegram")]
@@ -194,6 +195,8 @@ struct ForwardPicker {
     /// Every writable dialog; `dialogs` is the part matching the search.
     all: Vec<(EntityId, String)>,
     dialogs: Vec<(EntityId, String)>,
+    /// The clicked chat; only the send button forwards.
+    picked: Option<EntityId>,
 }
 
 #[cfg(feature = "telegram")]
@@ -209,7 +212,7 @@ impl ForwardPicker {
 fn forward_search_ignores_case_and_an_empty_query_shows_all() {
     let id = |n: u64| EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: format!("chat:{n}") };
     let all = vec![(id(1), "Мама".to_owned()), (id(2), "Работа".to_owned())];
-    let mut picker = ForwardPicker { source: id(1), messages: vec![id(9)], all: all.clone(), dialogs: all.clone() };
+    let mut picker = ForwardPicker { picked: None, source: id(1), messages: vec![id(9)], all: all.clone(), dialogs: all.clone() };
     picker.search(" мам ");
     assert_eq!(picker.dialogs, all[..1]);
     picker.search("");
@@ -466,6 +469,10 @@ pub struct ChatUi {
     pub(super) snapshot: StateSnapshot,
     pub(super) service: Service,
     pub(super) home: bool,
+    /// The settings page open over the home screen.
+    pub(super) settings: Option<settings::SettingsPage>,
+    /// The settings were opened from the home page, not from a chat.
+    settings_from_home: bool,
     disabled: [bool; 2],
     pub(super) reopen_service: bool,
     focus_search: bool,
@@ -1402,7 +1409,7 @@ impl App {
                 }
                 self.chat.window_width = change.new_geom.inner_size.x - 2.0 * inset;
                 self.fit_page_panels(cx);
-                self.chat.compact = self.chat.window_width < 720.0;
+                self.chat.compact = self.chat.window_width < 900.0;
                 self.refresh_chat(cx);
             }
             // A skin switch re-applies the markup, which resets the panels to `Fill`.
@@ -1779,12 +1786,17 @@ fn album_boundaries_override_time_grouping() {
 }
 
 impl App {
-    /// Home and music pages: a centred column at most 820 px wide.
+    /// Home and music pages: a centred column at most 820 px wide; the settings get 980.
     fn fit_page_panels(&mut self, cx: &mut Cx) {
         let panel_width = self.chat.window_width.clamp(1.0, 820.0);
-        for panel in [ids!(home_panel), ids!(music_panel)] {
+        let settings_width = self.chat.window_width.clamp(1.0, 980.0);
+        for (panel, width) in [
+            (ids!(home_panel), panel_width),
+            (ids!(music_panel), panel_width),
+            (ids!(settings_panel), settings_width),
+        ] {
             if let Some(mut panel) = self.ui.view(cx, panel).borrow_mut() {
-                panel.walk.width = Size::Fixed(panel_width);
+                panel.walk.width = Size::Fixed(width);
             }
         }
     }

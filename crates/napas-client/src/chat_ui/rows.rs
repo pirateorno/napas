@@ -30,6 +30,10 @@ impl App {
     }
 
     pub(crate) fn draw_chat(&mut self, cx: &mut Cx2d) {
+        // A style reload resets the marks.
+        if self.chat.settings.is_some() {
+            self.mark_skin(cx);
+        }
         #[cfg(feature = "telegram")]
         {
             let profile = self.ui.widget(cx, ids!(profile_avatar));
@@ -251,10 +255,11 @@ impl App {
                     .map_or(&[][..], |picker| picker.dialogs.as_slice());
                 list.set_item_range(cx, 0, dialogs.len());
                 while let Some(index) = list.next_visible_item(cx) {
-                    if let Some((_, name)) = dialogs.get(index) {
+                    if let Some((id, name)) = dialogs.get(index) {
                         let item = list.item(cx, index, id!(ForwardDialog));
                         let target = item.widget(cx, ids!(forward_to));
-                        set_content(cx, target, name);
+                        let picked = self.chat.forward_picker.as_ref().is_some_and(|picker| picker.picked.as_ref() == Some(id));
+                        set_content(cx, target, &format!("{}{name}", if picked { "✓ " } else { "" }));
                         item.draw_all(cx, &mut scope);
                     }
                 }

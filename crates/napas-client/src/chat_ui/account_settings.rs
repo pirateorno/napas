@@ -3,7 +3,8 @@
 //! without their own mute setting notify here.
 
 use super::*;
-use crate::chat_worker::{AccountSettings, AccountSettingsEdit as Edit};
+use super::settings::SettingsPage;
+use crate::chat_worker::{AccountRequest, AccountSettings, AccountSettingsEdit as Edit};
 use napas_telegram::{split_topic, NotifyDefault, NotifyScope, PrivacyKey, PrivacyOption, PrivacyRule};
 
 const PRIVACY_ROWS: [(&[LiveId], PrivacyKey, &str); 7] = [
@@ -42,7 +43,6 @@ pub(super) struct AccountUi {
     /// `None` until loaded, then in the order of [`NotifyScope::ALL`].
     notify: Option<[NotifyDefault; 3]>,
     notify_requested: bool,
-    privacy_page: bool,
     autoload: Option<napas_core::storage::Autoload>,
     auto_scope: usize,
 }
@@ -79,20 +79,6 @@ impl ChatUi {
 
 impl App {
     pub(super) fn account_settings_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        for (button, page) in [
-            (ids!(settings_privacy), Edit::LoadPrivacy),
-            (ids!(settings_notifications), Edit::LoadNotify),
-            (ids!(settings_autoload), Edit::LoadAutoload),
-        ] {
-            if self.ui.button(cx, button).clicked(actions) {
-                self.open_account_settings(cx, page);
-                return true;
-            }
-        }
-        if self.ui.button(cx, ids!(account_back)).clicked(actions) {
-            self.show_account_page(cx, false);
-            return true;
-        }
         if !self.ui.view(cx, ids!(account_page)).visible() {
             return false;
         }
@@ -157,25 +143,40 @@ impl App {
         false
     }
 
-    fn open_account_settings(&mut self, cx: &mut Cx, edit: Edit) {
-        let privacy = matches!(edit, Edit::LoadPrivacy);
-        self.ui
-            .view(cx, ids!(autoload_rows))
-            .set_visible(cx, matches!(edit, Edit::LoadAutoload));
-        self.chat.account.privacy_page = privacy;
-        self.ui.view(cx, ids!(settings_home)).set_visible(cx, false);
-        self.ui
-            .view(cx, ids!(settings_folders))
-            .set_visible(cx, false);
-        self.ui.view(cx, ids!(account_page)).set_visible(cx, true);
-        self.ui
-            .view(cx, ids!(privacy_rows))
-            .set_visible(cx, privacy);
-        self.ui
-            .view(cx, ids!(notify_rows))
-            .set_visible(cx, matches!(edit, Edit::LoadNotify));
+    /// Loads one of the settings pages kept on the Telegram server.
+    pub(super) fn load_settings_page(&mut self, cx: &mut Cx, page: SettingsPage) {
+        let edit = match page {
+            SettingsPage::Profile => {
+                self.edit_own_profile(cx, crate::chat_worker::OwnProfileEdit::Load, "Загружаю профиль…");
+                return;
+            }
+            SettingsPage::Contacts => {
+                self.chat.confirm_contact = None;
+                if self.queue_telegram_action(cx, Request::Account(AccountRequest::Contacts)) {
+                    self.account_status(cx, "Загружаю контакты…");
+                }
+                return;
+            }
+            SettingsPage::Sessions => {
+                self.chat.confirm_session = None;
+                if self.queue_telegram_action(cx, Request::Account(AccountRequest::Sessions)) {
+                    self.account_status(cx, "Загружаю сеансы…");
+                }
+                return;
+            }
+            SettingsPage::Privacy => Edit::LoadPrivacy,
+            SettingsPage::Notifications => Edit::LoadNotify,
+            SettingsPage::Autoload => Edit::LoadAutoload,
+            _ => return,
+        };
+        for (rows, of) in [
+            (ids!(privacy_rows), SettingsPage::Privacy),
+            (ids!(notify_rows), SettingsPage::Notifications),
+            (ids!(autoload_rows), SettingsPage::Autoload),
+        ] {
+            self.ui.view(cx, rows).set_visible(cx, page == of);
+        }
         self.account_request(cx, edit, "Загружаю…");
-        self.render_overlays(cx);
     }
 
     fn account_request(&mut self, cx: &mut Cx, edit: Edit, text: &str) {
@@ -188,13 +189,13 @@ impl App {
 
     fn settings_status(&self, cx: &mut Cx, text: &str) {
         self.ui.label(cx, ids!(account_status)).set_text(cx, text);
-        self.ui.widget(cx, ids!(modal)).redraw(cx);
+        self.ui.widget(cx, ids!(settings_screen)).redraw(cx);
     }
 
-    /// Fills the open page and gives its title; `None` while it is closed.
-    pub(super) fn render_account_settings(&self, cx: &mut Cx) -> Option<&'static str> {
+    /// Fills the open page.
+    pub(super) fn render_account_settings(&self, cx: &mut Cx) {
         if !self.ui.view(cx, ids!(account_page)).visible() {
-            return None;
+            return;
         }
         let account = &self.chat.account;
         if self.ui.view(cx, ids!(autoload_rows)).visible() {
@@ -221,7 +222,7 @@ impl App {
                     .map_or_else(|| "Без ограничений".to_string(), |mb| format!("{mb} МБ"));
                 row.button(cx, ids!(limit)).set_text(cx, &limit);
             }
-            return Some("Автозагрузка медиа");
+            return;
         }
         for (row, key, name) in PRIVACY_ROWS {
             let row = self.ui.widget(cx, row);
@@ -250,11 +251,6 @@ impl App {
                 Animate::No,
             );
         }
-        Some(if account.privacy_page {
-            "Конфиденциальность"
-        } else {
-            "Уведомления и звуки"
-        })
     }
 
     pub(super) fn account_settings_response(

@@ -283,21 +283,6 @@ mod presence_tests {
 impl App {
     pub(super) fn own_profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         use crate::chat_worker::OwnProfileEdit;
-        if self.ui.button(cx, ids!(settings_profile)).clicked(actions) {
-            self.show_account_page(cx, true);
-            self.edit_own_profile(cx, OwnProfileEdit::Load, "Загружаю профиль…");
-            return true;
-        }
-        if self.ui.button(cx, ids!(settings_back)).clicked(actions) {
-            self.show_account_page(cx, false);
-            return true;
-        }
-        if self.ui.button(cx, ids!(settings_folders_open)).clicked(actions) {
-            let folders = self.ui.view(cx, ids!(settings_folders));
-            folders.set_visible(cx, !folders.visible());
-            self.ui.widget(cx, ids!(modal)).redraw(cx);
-            return true;
-        }
         if self.ui.button(cx, ids!(own_save)).clicked(actions) {
             let Some(old) = self.chat.own_profile.clone() else {
                 return true;
@@ -335,17 +320,6 @@ impl App {
             return true;
         }
         false
-    }
-
-    /// Switches the settings box between its list and "Мой аккаунт".
-    pub(super) fn show_account_page(&mut self, cx: &mut Cx, open: bool) {
-        self.ui.view(cx, ids!(settings_home)).set_visible(cx, !open);
-        self.ui.view(cx, ids!(own_profile_form)).set_visible(cx, open);
-        self.ui.view(cx, ids!(settings_folders)).set_visible(cx, false);
-        self.ui.view(cx, ids!(settings_contacts_page)).set_visible(cx, false);
-        self.ui.view(cx, ids!(settings_sessions_page)).set_visible(cx, false);
-        self.ui.view(cx, ids!(account_page)).set_visible(cx, false);
-        self.render_overlays(cx);
     }
 
     /// The account header of the settings box and the avatar of "Мой аккаунт".
@@ -389,7 +363,7 @@ impl App {
 
     fn own_status(&self, cx: &mut Cx, text: &str) {
         self.ui.label(cx, ids!(own_status)).set_text(cx, text);
-        self.ui.widget(cx, ids!(modal)).redraw(cx);
+        self.ui.widget(cx, ids!(settings_screen)).redraw(cx);
     }
 
     pub(super) fn own_profile_response(

@@ -167,9 +167,9 @@ impl App {
 
     fn filter_palette(&mut self, cx: &mut Cx, query: &str) {
         let mut items = vec![("Заблокировать".to_owned(), Target::Lock), ("Главная".to_owned(), Target::Home)];
+        items.push(("Настройки".to_owned(), Target::Settings));
         #[cfg(feature = "telegram")]
         {
-            items.push(("Настройки".to_owned(), Target::Settings));
             if self.chat.is_telegram() && self.chat.saved_messages_id().is_some() {
                 items.push(("Новое сообщение в Избранное".to_owned(), Target::Saved));
             }
@@ -229,8 +229,7 @@ impl App {
             Target::Persona(id) => self.switch_persona(cx, id),
             Target::Lock => self.lock_vault(cx),
             Target::Home => self.show_home(cx, true),
-            #[cfg(feature = "telegram")]
-            Target::Settings => self.open_modal(cx, overlays::Modal::Settings),
+            Target::Settings => self.open_settings(cx, settings::SettingsPage::Look),
             #[cfg(feature = "telegram")]
             Target::Saved => {
                 if self.chat.home {

@@ -12,6 +12,7 @@ impl App {
 
     pub(crate) fn show_home(&mut self, cx: &mut Cx, visible: bool) {
         self.chat.home = visible;
+        self.chat.settings = None;
         #[cfg(all(windows, feature = "spotify"))]
         {
             self.chat.music.open = false;
@@ -33,6 +34,8 @@ impl App {
         let music = false;
         self.ui.view(cx, ids!(music_screen)).set_visible(cx, music);
         let home = self.chat.home;
+        let settings = self.chat.settings.is_some();
+        self.ui.view(cx, ids!(settings_screen)).set_visible(cx, settings);
         let telegram = self.chat.is_telegram();
         let discord_login = !home && !telegram && self.login.screen_visible;
         #[cfg(feature = "telegram")]
@@ -42,7 +45,7 @@ impl App {
         if home || discord_login || telegram_login {
             self.clear_message_pointer(cx);
         }
-        self.ui.view(cx, ids!(home_screen)).set_visible(cx, home && !music);
+        self.ui.view(cx, ids!(home_screen)).set_visible(cx, home && !music && !settings);
         self.ui
             .view(cx, ids!(login_screen))
             .set_visible(cx, discord_login);
@@ -241,7 +244,7 @@ impl App {
         set_selected(
             cx,
             self.ui.button(cx, ids!(home_service)),
-            chat.home && !music,
+            chat.home && !music && chat.settings.is_none(),
             Animate::Yes,
         );
         self.ui.label(cx, ids!(profile_discord)).set_text(

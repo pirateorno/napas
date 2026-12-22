@@ -6,7 +6,7 @@ instead of inventing their own.
 
 ## Skins
 
-Four skins, switched in Главная → Оформление and saved in `skin` next to `vault.bin`
+Four skins, switched in Настройки → Оформление and saved in `skin` next to `vault.bin`
 (with an optional third word for weather: `snow` or `rain`, drawn on the wallpaper under
 the glass): dark glass (default), «Обычный» (`plain`: the glass palette as flat panels with
 a hairline, no wallpaper, blur or gloss), the 90s (Windows 95: grey `#c0c0c0`, navy title, bevelled
@@ -45,7 +45,7 @@ overlays (hover, shadows) keep their own values.
 | `C_ICON` | `#b8c6d8` | icons |
 | `C_ACCENT` | `#85c7ff` | focus, links pressed |
 | `C_ACCENT_TEXT` | `#a6d6ff` | links, quote authors |
-| `C_PRIMARY` / `_HOVER` / `_DOWN` | `#358ad5` / `#489aec` / `#277ab9` | primary buttons, toggles |
+| `C_PRIMARY` / `_HOVER` / `_DOWN` | `#2b75b8` / `#489aec` / `#235f96` | primary buttons, toggles; white text on it needs 4.5:1 |
 | `C_DANGER` / `_HOVER` | `#ffb0aa` / `#ffd5d1` | delete, kick |
 
 Sender names take one of seven stable colours, picked by hashing the author id

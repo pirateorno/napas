@@ -747,6 +747,7 @@ impl App {
         }
         self.close_edit_history(cx);
         self.chat.forward_picker = Some(ForwardPicker {
+            picked: None,
             source,
             messages,
             all: dialogs.clone(),
@@ -757,6 +758,7 @@ impl App {
         self.ui
             .portal_list(cx, ids!(forward_dialogs))
             .set_first_id_and_scroll(0, 0.0);
+        self.ui.button(cx, ids!(forward_send)).set_enabled(cx, false);
         self.ui.view(cx, ids!(forward_picker)).set_visible(cx, true);
     }
 

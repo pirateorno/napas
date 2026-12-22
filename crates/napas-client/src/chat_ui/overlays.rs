@@ -19,7 +19,6 @@ pub(crate) struct DialogMenu {
 }
 
 pub(crate) enum Modal {
-    Settings,
     /// The chat and its card text, None while it loads.
     Profile(EntityId, Option<String>),
     Moderation { group: EntityId, author: EntityId, name: String },
@@ -379,16 +378,7 @@ impl App {
         self.chat.settings_folder = None;
         self.chat.confirm_folder_delete = false;
         self.chat.confirm_kick = None;
-        #[cfg(feature = "telegram")]
-        let settings = matches!(modal, Modal::Settings);
         self.chat.modal = Some(modal);
-        #[cfg(feature = "telegram")]
-        if settings {
-            self.show_account_page(cx, false);
-            if self.chat.own_profile.is_none() && self.chat.is_telegram() {
-                self.chat.send(Request::OwnProfile(crate::chat_worker::OwnProfileEdit::Load));
-            }
-        }
         self.render_overlays(cx);
     }
 
@@ -400,15 +390,14 @@ impl App {
         true
     }
 
-    /// Shows the open box, or hides it.
+    /// Shows the open box, or hides it; keeps the settings page up to date too.
     pub(crate) fn render_overlays(&self, cx: &mut Cx) {
         let modal = self.chat.modal.as_ref();
         self.ui.view(cx, ids!(modal)).set_visible(cx, modal.is_some());
         let page = |kind| match (modal, kind) {
-            (Some(Modal::Settings), 0) | (Some(Modal::Profile(..)), 1) | (Some(Modal::Moderation { .. }), 2) => true,
+            (Some(Modal::Profile(..)), 1) | (Some(Modal::Moderation { .. }), 2) => true,
             _ => false,
         };
-        self.ui.view(cx, ids!(settings_page)).set_visible(cx, page(0));
         self.ui.view(cx, ids!(profile_page)).set_visible(cx, page(1));
         self.ui.view(cx, ids!(moderation_page)).set_visible(cx, page(2));
         self.ui.view(cx, ids!(poll_page)).set_visible(cx, matches!(modal, Some(Modal::Poll(_))));
@@ -416,22 +405,6 @@ impl App {
         #[cfg(all(windows, feature = "link-inspector"))]
         self.ui.view(cx, ids!(link_page)).set_visible(cx, matches!(modal, Some(Modal::Link(_))));
         let title = match modal {
-            Some(Modal::Settings) => {
-                self.render_settings_folders(cx);
-                #[cfg(feature = "telegram")]
-                self.render_settings_header(cx);
-                if self.ui.view(cx, ids!(own_profile_form)).visible() {
-                    "Мой аккаунт".to_owned()
-                } else if self.ui.view(cx, ids!(settings_contacts_page)).visible() {
-                    "Контакты".to_owned()
-                } else if self.ui.view(cx, ids!(settings_sessions_page)).visible() {
-                    "Активные сеансы".to_owned()
-                } else if let Some(title) = self.render_account_settings(cx) {
-                    title.to_owned()
-                } else {
-                    "Настройки".to_owned()
-                }
-            }
             Some(Modal::Profile(_, text)) => {
                 self.ui
                     .label(cx, ids!(profile_body))
@@ -468,6 +441,7 @@ impl App {
         };
         self.ui.label(cx, ids!(modal_title)).set_text(cx, &title);
         self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
+        self.render_settings(cx);
     }
 
     pub(crate) fn modal_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
@@ -476,10 +450,6 @@ impl App {
             return true;
         }
         if self.poll_actions(cx, actions) {
-            return true;
-        }
-        if self.ui.button(cx, ids!(rail_settings)).clicked(actions) {
-            self.open_modal(cx, Modal::Settings);
             return true;
         }
         if self.ui.button(cx, ids!(open_profile)).clicked(actions)
@@ -497,12 +467,6 @@ impl App {
             return self.close_modal(cx);
         }
         match self.chat.modal {
-            Some(Modal::Settings) => {
-                self.own_profile_actions(cx, actions)
-                    || self.settings_folder_actions(cx, actions)
-                    || self.account_actions(cx, actions)
-                    || self.account_settings_actions(cx, actions)
-            }
             Some(Modal::Moderation { .. }) => self.moderation_actions(cx, actions),
             Some(Modal::Profile(..)) => self.profile_actions(cx, actions),
             Some(Modal::NewChat(_)) => self.new_chat_actions(cx, actions),

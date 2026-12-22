@@ -1,53 +1,22 @@
-//! The account's contacts and active sessions: two pages of the settings box.
+//! The account's contacts and active sessions: two pages of the settings.
 
 use super::*;
 use crate::chat_worker::AccountRequest;
 
 impl App {
-    /// Shows the contacts (`true`) or sessions page instead of the settings list.
-    fn show_account_list(&mut self, cx: &mut Cx, contacts: bool, status: &str) {
-        self.show_account_page(cx, false);
-        self.ui.view(cx, ids!(settings_home)).set_visible(cx, false);
-        self.ui.view(cx, ids!(settings_contacts_page)).set_visible(cx, contacts);
-        self.ui.view(cx, ids!(settings_sessions_page)).set_visible(cx, !contacts);
-        self.account_status(cx, status);
-        self.render_overlays(cx);
-    }
-
-    fn account_status(&self, cx: &mut Cx, text: &str) {
+    pub(super) fn account_status(&self, cx: &mut Cx, text: &str) {
         self.ui.label(cx, ids!(contacts_status)).set_text(cx, text);
         self.ui.label(cx, ids!(sessions_status)).set_text(cx, text);
     }
 
     pub(super) fn account_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if self.ui.button(cx, ids!(settings_contacts)).clicked(actions) {
-            self.chat.confirm_contact = None;
-            if self.queue_telegram_action(cx, Request::Account(AccountRequest::Contacts)) {
-                self.show_account_list(cx, true, "Загружаю контакты…");
-            }
-            return true;
-        }
-        if self.ui.button(cx, ids!(settings_sessions)).clicked(actions) {
-            self.chat.confirm_session = None;
-            if self.queue_telegram_action(cx, Request::Account(AccountRequest::Sessions)) {
-                self.show_account_list(cx, false, "Загружаю сеансы…");
-            }
-            return true;
-        }
-        if self.ui.button(cx, ids!(contacts_back)).clicked(actions)
-            || self.ui.button(cx, ids!(sessions_back)).clicked(actions)
-        {
-            self.show_account_page(cx, false);
-            return true;
-        }
         let list = self.ui.portal_list(cx, ids!(contact_list));
         for (index, item) in list.items_with_actions(actions) {
             let Some(contact) = self.chat.contacts.get(index) else { continue };
             let (id, name) = (contact.channel.id.clone(), contact.channel.name.clone());
             if item.button(cx, ids!(contact_open)).clicked(actions) {
                 if self.chat.snapshot.channels.iter().any(|channel| channel.id == id) {
-                    self.close_modal(cx);
-                    self.open_chat(cx, id, None);
+                    self.contact_opened(cx, id);
                 } else {
                     let channel = contact.channel.clone();
                     self.queue_telegram_action(cx, Request::Account(AccountRequest::OpenContact(channel)));
@@ -119,8 +88,11 @@ impl App {
     }
 
     pub(super) fn contact_opened(&mut self, cx: &mut Cx, id: EntityId) {
-        if matches!(self.chat.modal, Some(overlays::Modal::Settings | overlays::Modal::NewChat(_))) {
+        if matches!(self.chat.modal, Some(overlays::Modal::NewChat(_))) {
             self.close_modal(cx);
+        }
+        if self.chat.settings.is_some() {
+            self.show_home(cx, false);
         }
         self.open_chat(cx, id, None);
     }

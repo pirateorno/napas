@@ -190,6 +190,9 @@ impl App {
         if self.music_actions(cx, actions) {
             return;
         }
+        if self.settings_actions(cx, actions) {
+            return;
+        }
         #[cfg(feature = "telegram")]
         if self.island_actions(cx, actions)
             || self.modal_actions(cx, actions)
@@ -556,46 +559,51 @@ impl App {
             && let Some(picker) = &mut self.chat.forward_picker
         {
             picker.search(&query);
+            // The picked chat may no longer be on the list: pick again.
+            picker.picked = None;
+            self.ui.button(cx, ids!(forward_send)).set_enabled(cx, false);
             self.ui.portal_list(cx, ids!(forward_dialogs)).set_first_id_and_scroll(0, 0.0);
             self.ui.redraw(cx);
             return true;
         }
-        let Some(picker) = &self.chat.forward_picker else {
-            return false;
-        };
-        let drop_author = self.ui.check_box(cx, ids!(forward_drop_author)).active(cx);
         let list = self.ui.portal_list(cx, ids!(forward_dialogs));
         for (index, item) in list.items_with_actions(actions) {
             if item.button(cx, ids!(forward_to)).clicked(actions)
+                && let Some(picker) = &mut self.chat.forward_picker
                 && let Some((destination, _)) = picker.dialogs.get(index)
             {
-                if !self
-                    .chat
-                    .snapshot
-                    .channels
-                    .iter()
-                    .any(|channel| &channel.id == destination && self.chat.can_write(channel))
-                {
-                    self.close_forward_picker(cx);
-                    self.status(cx, "Публикация в этом чате недоступна");
-                    return true;
-                }
-                if self.queue_telegram_action(
-                    cx,
-                    Request::Forward {
-                        from_channel: picker.source.clone(),
-                        messages: picker.messages.clone(),
-                        to_channel: destination.clone(),
-                        drop_author,
-                    },
-                ) {
-                    self.close_forward_picker(cx);
-                    self.clear_selection(cx);
-                }
+                picker.picked = Some(destination.clone());
+                self.ui.button(cx, ids!(forward_send)).set_enabled(cx, true);
+                list.redraw(cx);
                 return true;
             }
         }
-        false
+        if !self.ui.button(cx, ids!(forward_send)).clicked(actions) {
+            return false;
+        }
+        let Some(picker) = &self.chat.forward_picker else { return false };
+        let Some(destination) = &picker.picked else { return true };
+        if !self
+            .chat
+            .snapshot
+            .channels
+            .iter()
+            .any(|channel| &channel.id == destination && self.chat.can_write(channel))
+        {
+            self.status(cx, "Нет прав на отправку в этот чат");
+            return true;
+        }
+        let request = Request::Forward {
+            from_channel: picker.source.clone(),
+            messages: picker.messages.clone(),
+            to_channel: destination.clone(),
+            drop_author: self.ui.check_box(cx, ids!(forward_drop_author)).active(cx),
+        };
+        if self.queue_telegram_action(cx, request) {
+            self.close_forward_picker(cx);
+            self.clear_selection(cx);
+        }
+        true
     }
 
     pub(crate) fn markdown_actions(

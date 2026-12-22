@@ -54,7 +54,9 @@ pub fn render(body: &str, revealed: &HashSet<usize>, now_seconds: i64) -> String
     let mut fields = Vec::new();
     let mut spoiler = 0;
     let mut end = 0;
-    for (offset, token) in body.match_indices(&['|', '<']) {
+    // Where the open `++` underline closes.
+    let mut underline = None;
+    for (offset, token) in body.match_indices(&['|', '<', '+']) {
         if offset < end || protected.iter().any(|range| range.contains(&offset)) {
             continue;
         }
@@ -76,6 +78,30 @@ pub fn render(body: &str, revealed: &HashSet<usize>, now_seconds: i64) -> String
                 })
             }
             "<" if !body[..offset].ends_with('\\') => timestamp(tail, now_seconds),
+            "+" if Some(offset) == underline => {
+                underline = None;
+                Some((2, "</u>".to_owned()))
+            }
+            // `C++` stays literal: `++` never touches a word from outside.
+            "+" if underline.is_none()
+                && tail.starts_with("++")
+                && tail[2..].starts_with(|ch: char| !ch.is_whitespace())
+                && !body[..offset].ends_with(['\\', '+'])
+                && !body[..offset].ends_with(char::is_alphanumeric) =>
+            {
+                let line = tail[2..].split('\n').next().unwrap_or_default();
+                line.match_indices("++")
+                    .map(|(index, _)| offset + 2 + index)
+                    .find(|close| {
+                        !body[..*close].ends_with([' ', '\t', '\\'])
+                            && !body[close + 2..].starts_with(char::is_alphanumeric)
+                            && !protected.iter().any(|range| range.contains(close))
+                    })
+                    .map(|close| {
+                        underline = Some(close);
+                        (2, "<u>".to_owned())
+                    })
+            }
             _ => None,
         };
         if let Some((length, value)) = field {

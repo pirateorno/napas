@@ -98,6 +98,7 @@ pub struct TelegramDialogs {
 pub struct TelegramMessage {
     pub chat: ChatMessage,
     pub author: Option<UnifiedUser>,
+    /// The text in composer markers (`**bold**`, `__italic__`, ...), ready for editing.
     pub text: String,
     pub reactions_partial: bool,
     /// For a group message, the root of the reply thread it belongs to.
@@ -929,8 +930,7 @@ impl TelegramClient {
     ) -> Result<ChatMessage> {
         let peer = self.peer_ref(channel).await?;
         let reply_to = reply_target(peer.id, channel, reply_to)?;
-        let input = InputMessage::new()
-            .text(text)
+        let input = crate::markdown::input_message(text)
             .reply_to(reply_to)
             .silent(silent);
         let message = self.client.send_message(peer, input).await?;
@@ -951,8 +951,7 @@ impl TelegramClient {
         async move {
             let peer = peer_ref(&session, &channel).await?;
             let reply = reply_target(peer.id, &channel, reply.as_ref())?;
-            let input = InputMessage::new()
-                .text(text)
+            let input = crate::markdown::input_message(&text)
                 .reply_to(reply)
                 .schedule_date(Some(schedule_time(at, std::time::SystemTime::now())?));
             client.send_message(peer, input).await?;
@@ -1019,8 +1018,7 @@ impl TelegramClient {
             let date = schedule
                 .map(|at| schedule_time(at, std::time::SystemTime::now()))
                 .transpose()?;
-            let input = InputMessage::new()
-                .text(caption)
+            let input = crate::markdown::input_message(&caption)
                 .silent(silent)
                 .reply_to(reply)
                 .schedule_date(date);
@@ -1125,7 +1123,9 @@ impl TelegramClient {
     ) -> Result<()> {
         let peer = self.peer_ref(channel).await?;
         let message = self.own_message(peer, message).await?;
-        self.client.edit_message(peer, message.id(), text).await?;
+        self.client
+            .edit_message(peer, message.id(), crate::markdown::input_message(text))
+            .await?;
         Ok(())
     }
 
@@ -1861,7 +1861,10 @@ fn describe(message: &Message, own_id: PeerId) -> Option<TelegramMessage> {
     Some(TelegramMessage {
         chat,
         author,
-        text: message.text().to_owned(),
+        text: crate::markdown::entities_to_composer(
+            message.text(),
+            message.fmt_entities().map_or(&[], Vec::as_slice),
+        ),
         reactions_partial: message_reactions(message).is_some_and(|reactions| reactions.min),
         thread: crate::convert::reply_thread(message),
     })

@@ -70,8 +70,7 @@ impl TelegramClient {
                 .upload_stream(&mut ogg.as_slice(), ogg.len(), "voice.ogg".into())
                 .await
                 .map_err(TelegramError::File)?;
-            let input = InputMessage::new()
-                .text(caption)
+            let input = crate::markdown::input_message(&caption)
                 .reply_to(reply)
                 .mime_type("audio/ogg")
                 .document(file)

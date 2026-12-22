@@ -431,7 +431,7 @@ impl App {
         let draft = self.ui.text_input(cx, ids!(draft)).text();
         #[cfg(feature = "telegram")]
         if self.chat.is_telegram() {
-            return napas_telegram::entities_to_markdown(draft.trim(), &[]) == body;
+            return napas_telegram::composer_to_markdown(draft.trim()) == body;
         }
         draft.trim() == body
     }

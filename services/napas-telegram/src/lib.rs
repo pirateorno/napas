@@ -29,7 +29,7 @@ pub use client::{
 pub use config::TelegramConfig;
 pub use convert::split_topic;
 pub use dialog_state::{DialogChange, DialogState, UserPresence};
-pub use markdown::entities_to_markdown;
+pub use markdown::{composer_to_markdown, entities_to_markdown};
 pub use session::{LoginState, TelegramSession};
 
 pub const MAX_WEBM_STICKER_BYTES: usize = 256 * 1024;

@@ -461,6 +461,7 @@ impl App {
             self.ui
                 .button(cx, ids!(schedule_submit))
                 .set_enabled(cx, !pending);
+            self.render_share(cx, available);
         }
         #[cfg(feature = "telegram")]
         {

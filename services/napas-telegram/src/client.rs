@@ -61,6 +61,8 @@ pub use links::{LinkTarget, TelegramLink};
 mod video;
 pub(crate) use video::round_document;
 pub use video::{MAX_VIDEO_BYTES, RoundVideo};
+mod share;
+pub use share::SharedMedia;
 mod voice;
 pub use voice::{MAX_VOICE_BYTES, VoiceNote};
 

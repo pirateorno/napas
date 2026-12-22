@@ -158,6 +158,7 @@ impl Live {
             | Request::PackPreview(..)
             | Request::SendSticker(..)
             | Request::SendPoll(..)
+            | Request::SendShared(..)
             | Request::Schedule(..)
             | Request::Quiet(..)
             | Request::NextPin(..)

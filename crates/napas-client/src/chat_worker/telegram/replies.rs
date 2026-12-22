@@ -72,6 +72,7 @@ pub(super) fn reply_unavailable(
         | Request::Send(row)
         | Request::SendSticker(row, _)
         | Request::SendPoll(row, _)
+        | Request::SendShared(row, _)
         | Request::Quiet(row, _)
         | Request::SendMedia(row, _) => {
             Response::Saved(row.message.id, row.message.channel, Err(reason.into()))

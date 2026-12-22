@@ -234,10 +234,10 @@ tl::functions::account (128)
     [x] UpdateNotifySettings
     [ ] UpdatePasswordSettings
     [ ] UpdatePersonalChannel
-    [ ] UpdateProfile
+    [x] UpdateProfile
     [ ] UpdateStatus
     [ ] UpdateTheme
-    [ ] UpdateUsername
+    [x] UpdateUsername
     [ ] UpdateWebBrowserSettings
     [ ] UploadRingtone
     [ ] UploadTheme
@@ -263,12 +263,12 @@ tl::functions::auth (30)
     [ ] CheckPassword
     [ ] CheckRecoveryPassword
     [ ] DropTempAuthKeys
-    [ ] ExportAuthorization
+    [x] ExportAuthorization
     [ ] ExportLoginToken
     [ ] FinishFirebasePnvLogin
     [ ] FinishPasskeyLogin
     [ ] FirebasePnvSignUp
-    [ ] ImportAuthorization
+    [x] ImportAuthorization
     [ ] ImportBotAuthorization
     [ ] ImportLoginToken
     [ ] ImportWebTokenAuthorization
@@ -360,7 +360,7 @@ tl::functions::channels (58)
     [ ] InviteToChannel
     [x] JoinChannel
     [ ] LeaveChannel
-    [ ] ReadHistory
+    [x] ReadHistory
     [ ] ReadMessageContents
     [ ] ReorderUsernames
     [ ] ReportAntiSpamFalsePositive
@@ -438,7 +438,7 @@ tl::functions::contacts (30)
     [ ] ResetTopPeerRating
     [ ] ResolvePhone
     [x] ResolveUsername
-    [ ] Search
+    [x] Search
     [ ] SetBlocked
     [ ] ToggleTopPeers
     [ ] Unblock
@@ -467,7 +467,7 @@ tl::functions::help (25)
     [ ] GetAppConfig
     [ ] GetAppUpdate
     [ ] GetCdnConfig
-    [ ] GetConfig
+    [x] GetConfig
     [ ] GetCountriesList
     [ ] GetDeepLinkInfo
     [ ] GetInviteText
@@ -518,7 +518,7 @@ tl::functions::messages (269)
     [x] DeleteChatUser
     [ ] DeleteExportedChatInvite
     [ ] DeleteFactCheck
-    [ ] DeleteHistory
+    [x] DeleteHistory
     [ ] DeleteMessages
     [ ] DeleteParticipantReaction
     [ ] DeleteParticipantReactions
@@ -549,7 +549,7 @@ tl::functions::messages (269)
     [ ] EditWidgetData
     [ ] ExportChatInvite
     [ ] FaveSticker
-    [ ] ForwardMessages
+    [x] ForwardMessages
     [ ] GetAdminsWithInvites
     [x] GetAllDrafts
     [x] GetAllStickers
@@ -560,7 +560,7 @@ tl::functions::messages (269)
     [ ] GetAvailableEffects
     [ ] GetAvailableReactions
     [ ] GetBotApp
-    [ ] GetBotCallbackAnswer
+    [x] GetBotCallbackAnswer
     [ ] GetBotWidgetQueryAnswer
     [ ] GetChatInviteImporters
     [ ] GetChats
@@ -597,7 +597,7 @@ tl::functions::messages (269)
     [ ] GetFutureChatCreatorAfterLeave
     [ ] GetGameHighScores
     [ ] GetHistory
-    [ ] GetInlineBotResults
+    [x] GetInlineBotResults
     [ ] GetInlineGameHighScores
     [ ] GetMaskStickers
     [ ] GetMessageEditData
@@ -628,7 +628,7 @@ tl::functions::messages (269)
     [ ] GetRichMessage
     [ ] GetSavedDialogs
     [ ] GetSavedDialogsById
-    [ ] GetSavedGifs
+    [x] GetSavedGifs
     [ ] GetSavedHistory
     [ ] GetSavedReactionTags
     [ ] GetScheduledHistory
@@ -663,7 +663,7 @@ tl::functions::messages (269)
     [x] ReadDiscussion
     [ ] ReadEncryptedHistory
     [ ] ReadFeaturedStickers
-    [ ] ReadHistory
+    [x] ReadHistory
     [ ] ReadMentions
     [ ] ReadMessageContents
     [ ] ReadPollVotes
@@ -707,7 +707,7 @@ tl::functions::messages (269)
     [ ] SendEncrypted
     [ ] SendEncryptedFile
     [ ] SendEncryptedService
-    [ ] SendInlineBotResult
+    [x] SendInlineBotResult
     [x] SendMedia
     [ ] SendMessage
     [x] SendMultiMedia
@@ -716,7 +716,7 @@ tl::functions::messages (269)
     [ ] SendReaction
     [ ] SendScheduledMessages
     [ ] SendScreenshotNotification
-    [ ] SendVote
+    [x] SendVote
     [ ] SendWebViewData
     [ ] SendWebViewResultMessage
     [ ] SetBotCallbackAnswer
@@ -891,9 +891,9 @@ tl::functions::phone (43)
 tl::functions::photos (5)
     [ ] DeletePhotos
     [x] GetUserPhotos
-    [ ] UpdateProfilePhoto
+    [x] UpdateProfilePhoto
     [ ] UploadContactProfilePhoto
-    [ ] UploadProfilePhoto
+    [x] UploadProfilePhoto
 
 tl::functions::premium (5)
     [ ] ApplyBoost
@@ -976,14 +976,14 @@ tl::functions::toncenter (2)
 tl::functions::updates (3)
     [ ] GetChannelDifference
     [ ] GetDifference
-    [ ] GetState
+    [x] GetState
 
 tl::functions::upload (8)
     [ ] GetCdnFile
     [ ] GetCdnFileHashes
     [ ] GetFile
     [ ] GetFileHashes
-    [ ] GetWebFile
+    [x] GetWebFile
     [ ] ReuploadCdnFile
     [ ] SaveBigFilePart
     [ ] SaveFilePart
@@ -993,7 +993,7 @@ tl::functions::users (7)
     [ ] GetRequirementsToContact
     [ ] GetSavedMusic
     [ ] GetSavedMusicById
-    [ ] GetUsers
+    [x] GetUsers
     [ ] SetSecureValueErrors
     [ ] SuggestBirthday
 

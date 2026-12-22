@@ -57,6 +57,8 @@ mod profile;
 #[cfg(feature = "telegram")]
 mod schedule;
 #[cfg(feature = "telegram")]
+mod share;
+#[cfg(feature = "telegram")]
 mod stickers;
 
 mod actions;
@@ -594,6 +596,9 @@ pub struct ChatUi {
     pending_media: HashMap<EntityId, MediaDraft>,
     #[cfg(feature = "telegram")]
     schedule_open: bool,
+    /// The open location or contact form above the composer.
+    #[cfg(feature = "telegram")]
+    share: Option<share::Form>,
     #[cfg(feature = "telegram")]
     quiet: bool,
     #[cfg(feature = "telegram")]

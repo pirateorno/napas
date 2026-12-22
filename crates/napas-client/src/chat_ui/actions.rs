@@ -48,6 +48,7 @@ impl App {
         {
             self.chat.pending_read = None;
             self.chat.schedule_open = false;
+            self.chat.share = None;
         }
         self.chat.media_reveals.clear();
         #[cfg(feature = "telegram")]
@@ -224,6 +225,7 @@ impl App {
         }
         #[cfg(feature = "telegram")]
         if self.schedule_actions(cx, actions)
+            || self.share_actions(cx, actions)
             || self.voice_actions(cx, actions)
             || self.camera_actions(cx, actions)
             || self.link_actions(cx, actions)

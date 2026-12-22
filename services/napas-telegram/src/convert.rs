@@ -354,7 +354,7 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
             body: if message.text().trim().is_empty() {
                 media.map_or_else(
                     || message.text().to_owned(),
-                    |media| media_label(media).to_owned(),
+                    |media| media_text(&media).unwrap_or_else(|| media_label(media).to_owned()),
                 )
             } else {
                 entities_to_markdown(message.text(), entities)
@@ -558,6 +558,40 @@ pub(crate) fn reaction_models(reactions: &tl::types::MessageReactions) -> Vec<Me
             })
         })
         .collect()
+}
+
+/// Locations and contacts carry no file: their body is their content.
+fn media_text(media: &Media) -> Option<String> {
+    let place = |geo: &Option<grammers_client::media::Geo>| {
+        geo.as_ref().map(|geo| location_markdown(geo.latitue(), geo.longitude()))
+    };
+    match media {
+        Media::Geo(geo) => Some(location_markdown(geo.latitue(), geo.longitude())),
+        Media::GeoLive(live) => place(&live.geo),
+        Media::Venue(venue) => place(&venue.geo).map(|place| {
+            format!("{place} {}", entities_to_markdown(venue.title(), &[]))
+        }),
+        Media::Contact(contact) => Some(contact_markdown(
+            contact.phone_number(),
+            contact.first_name(),
+            contact.last_name(),
+        )),
+        _ => None,
+    }
+}
+
+/// «📍 lat, lon» linking to the point on openstreetmap.org.
+pub(crate) fn location_markdown(latitude: f64, longitude: f64) -> String {
+    format!(
+        "📍 [{latitude:.5}, {longitude:.5}](https://www.openstreetmap.org/?mlat={latitude:.6}&mlon={longitude:.6}#map=16/{latitude:.6}/{longitude:.6})"
+    )
+}
+
+/// «👤 First Last, phone», escaped: names are arbitrary text.
+pub(crate) fn contact_markdown(phone: &str, first_name: &str, last_name: &str) -> String {
+    let name = format!("{first_name} {last_name}");
+    let text = [name.trim(), phone].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ");
+    format!("👤 {}", entities_to_markdown(&text, &[]))
 }
 
 fn media_label(media: Media) -> &'static str {
@@ -772,6 +806,27 @@ mod tests {
             };
             assert_eq!(media_label(Media::from_raw(raw.into()).unwrap()), label);
         }
+    }
+
+    #[test]
+    fn received_locations_and_contacts_show_their_content() {
+        let geo = tl::types::MessageMediaGeo {
+            geo: tl::types::GeoPoint { long: 37.6173, lat: 55.7558, access_hash: 0, accuracy_radius: None }
+                .into(),
+        };
+        let body = media_text(&Media::from_raw(geo.into()).unwrap()).unwrap();
+        assert!(body.starts_with("📍 [55.75580, 37.61730](https://www.openstreetmap.org/?mlat=55.755800"));
+        let contact = tl::types::MessageMediaContact {
+            phone_number: "79991234567".into(),
+            first_name: "Иван".into(),
+            last_name: "Петров".into(),
+            vcard: String::new(),
+            user_id: 0,
+        };
+        assert_eq!(
+            media_text(&Media::from_raw(contact.into()).unwrap()).as_deref(),
+            Some("👤 Иван Петров\\, 79991234567")
+        );
     }
 
     #[test]

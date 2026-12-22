@@ -1020,7 +1020,7 @@ script_mod! {
     }
 
     let PillInput = TextInput{
-        margin: 0
+        margin: 0, padding: Inset{ left: 12, right: 12, top: 9, bottom: 9 }
         draw_bg +: {
             color: (C_FIELD), color_hover: (C_FIELD_HOVER), color_empty: (C_FIELD)
             color_focus: (C_FIELD_HOVER), color_down: (C_FIELD_HOVER)
@@ -2438,7 +2438,7 @@ script_mod! {
                                                 StrongLabel{ text: "Папка профиля" }
                                                 profile_path := SmallLabel{ width: Fill }
                                             }
-                                            open_folder := SegmentButton{ width: 160, height: 34, text: "Открыть папку", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
+                                            open_folder := SegmentButton{ width: 160, height: 34, text: "Открыть папку", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/folder.svg") } }
                                         }
                                     }
                                 }
@@ -2447,7 +2447,7 @@ script_mod! {
                                     View{
                                         width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
                                         SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "У каждой персоны свои аккаунты, сообщения и медиа. Работает только активная." }
-                                        group_add := SegmentButton{ width: 120, height: 34, text: "Группа", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                        group_add := SegmentButton{ width: 120, height: 34, text: "Группа", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/plus.svg") } }
                                     }
                                     persona_status := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
                                     persona_box := View{
@@ -2474,7 +2474,7 @@ script_mod! {
                                                     group_name := StrongLabel{ draw_text +: { text_style +: { font_size: 12 } } }
                                                     group_count := SmallLabel{ width: Fill }
                                                     group_edit := IconAction{ text: "Изменить группу", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
-                                                    person_add := SegmentButton{ width: 118, height: 32, text: "Персона", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                                    person_add := SegmentButton{ width: 118, height: 32, text: "Персона", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/plus.svg") } }
                                                 }
                                             }
                                             PersonRow := View{
@@ -2538,14 +2538,14 @@ script_mod! {
                                                         StrongLabel{ text: "Режим призрака" }
                                                         SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Без отметки «прочитано» и статуса «печатает»." }
                                                     }
-                                                    form_ghost := ToggleFlat{ text: "", draw_bg +: { color_active: (C_PRIMARY) } }
+                                                    form_ghost := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
                                                 }
                                                 View{
                                                     width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
                                                     form_save := SegmentButton{ width: 110, height: 34, text: "Сохранить" }
                                                     form_cancel := SegmentButton{ width: 90, height: 34, text: "Отмена" }
                                                     View{ width: Fill, height: 1 }
-                                                    form_delete := SegmentButton{ width: 220, height: 34, text: "Удалить" }
+                                                    form_delete := SegmentButton{ width: 130, height: 34, text: "Удалить" }
                                                 }
                                             }
                                         }
@@ -3117,64 +3117,64 @@ script_mod! {
                                     }
                                 }
                             }
-                        }
-                    }
-                    }
-                    // Persona switcher: groups on click, the group's personas on hover.
-                    persona_menu := View{
-                        width: 290, height: Fit, visible: false
-                        FrostedSurface{
-                            height: Fit, flow: Down, padding: 8
-                            persona_menu_box := View{
-                                width: Fill, height: 300
-                                persona_menu_list := PortalList{
-                                    width: Fill, height: Fill, clip_x: true, clip_y: true
-                                    MenuHead := View{
-                                        width: Fill, height: 26, align: Align{ y: 0.5 }, padding: Inset{ left: 12 }
-                                        head := SmallLabel{ draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                            // Persona switcher, time zone and sleep menus.
+                            persona_menu := View{
+                                width: 290, height: Fit, visible: false
+                                FrostedSurface{
+                                    height: Fit, flow: Down, padding: 8
+                                    persona_menu_box := View{
+                                        width: Fill, height: 300
+                                        persona_menu_list := PortalList{
+                                            width: Fill, height: Fill, clip_x: true, clip_y: true
+                                            MenuHead := View{
+                                                width: Fill, height: 26, align: Align{ y: 0.5 }, padding: Inset{ left: 12 }
+                                                head := SmallLabel{ draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                                            }
+                                            MenuRow := View{
+                                                width: Fill, height: 34, flow: Overlay, align: Align{ x: 1.0, y: 0.5 }
+                                                pick := SelectorButton{ width: Fill, height: 32, align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 12, right: 12 } }
+                                                detail := SmallLabel{ margin: Inset{ right: 12 } }
+                                            }
+                                        }
                                     }
-                                    MenuRow := View{
-                                        width: Fill, height: 34, flow: Overlay, align: Align{ x: 1.0, y: 0.5 }
-                                        pick := SelectorButton{ width: Fill, height: 32, align: Align{ x: 0.0, y: 0.5 }, padding: Inset{ left: 12, right: 12 } }
-                                        detail := SmallLabel{ margin: Inset{ right: 12 } }
+                                }
+                            }
+                            sleep_menu := View{
+                                width: 340, height: Fit, visible: false
+                                FrostedSurface{
+                                    height: Fit, flow: Down, padding: 12, spacing: 10
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 6
+                                        sleep_early := SelectorButton{ width: Fill, height: 32, text: "22:00–06:00" }
+                                        sleep_usual := SelectorButton{ width: Fill, height: 32, text: "23:00–07:00" }
+                                        sleep_late := SelectorButton{ width: Fill, height: 32, text: "00:00–08:00" }
+                                    }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 8
+                                        StrongLabel{ width: Fill, text: "Засыпает" }
+                                        StrongLabel{ width: Fill, text: "Просыпается" }
+                                    }
+                                    View{
+                                        width: Fill, height: 190, flow: Right, spacing: 8
+                                        sleep_from := PortalList{
+                                            width: Fill, height: Fill, clip_x: true, clip_y: true
+                                            TimeRow := View{ width: Fill, height: 34, pick := SelectorButton{ width: Fill, height: 32 } }
+                                        }
+                                        sleep_to := PortalList{
+                                            width: Fill, height: Fill, clip_x: true, clip_y: true
+                                            TimeRow := View{ width: Fill, height: 34, pick := SelectorButton{ width: Fill, height: 32 } }
+                                        }
+                                    }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                        sleep_note := SmallLabel{ width: Fill }
+                                        sleep_none := SegmentButton{ width: 90, height: 34, text: "Не спит" }
+                                        sleep_done := SegmentButton{ width: 90, height: 34, text: "Готово" }
                                     }
                                 }
                             }
                         }
                     }
-                    sleep_menu := View{
-                        width: 340, height: Fit, visible: false
-                        FrostedSurface{
-                            height: Fit, flow: Down, padding: 12, spacing: 10
-                            View{
-                                width: Fill, height: Fit, flow: Right, spacing: 6
-                                sleep_early := SelectorButton{ width: Fill, height: 32, text: "22:00–06:00" }
-                                sleep_usual := SelectorButton{ width: Fill, height: 32, text: "23:00–07:00" }
-                                sleep_late := SelectorButton{ width: Fill, height: 32, text: "00:00–08:00" }
-                            }
-                            View{
-                                width: Fill, height: Fit, flow: Right, spacing: 8
-                                StrongLabel{ width: Fill, text: "Засыпает" }
-                                StrongLabel{ width: Fill, text: "Просыпается" }
-                            }
-                            View{
-                                width: Fill, height: 190, flow: Right, spacing: 8
-                                sleep_from := PortalList{
-                                    width: Fill, height: Fill, clip_x: true, clip_y: true
-                                    TimeRow := View{ width: Fill, height: 34, pick := SelectorButton{ width: Fill, height: 32 } }
-                                }
-                                sleep_to := PortalList{
-                                    width: Fill, height: Fill, clip_x: true, clip_y: true
-                                    TimeRow := View{ width: Fill, height: 34, pick := SelectorButton{ width: Fill, height: 32 } }
-                                }
-                            }
-                            View{
-                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
-                                sleep_note := SmallLabel{ width: Fill }
-                                sleep_none := SegmentButton{ width: 90, height: 34, text: "Не спит" }
-                                sleep_done := SegmentButton{ width: 90, height: 34, text: "Готово" }
-                            }
-                        }
                     }
                 }
             }
@@ -3284,6 +3284,9 @@ struct MessageMenuOverlay {
     draw_list: DrawList2d,
     #[walk]
     walk: Walk,
+    /// Between the draw steps of the lists inside.
+    #[rust]
+    drawing: bool,
 }
 
 impl Widget for MessageMenuOverlay {
@@ -3293,9 +3296,18 @@ impl Widget for MessageMenuOverlay {
 
     fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, _walk: Walk) -> DrawStep {
         // This list is composited above the window and never advances the workspace turtle.
-        self.draw_list.begin_overlay_reuse(cx);
-        cx.begin_root_turtle_for_pass(Layout::flow_overlay());
-        self.content.draw_all(cx, scope);
+        if !self.drawing {
+            self.draw_list.begin_overlay_reuse(cx);
+            cx.begin_root_turtle_for_pass(Layout::flow_overlay());
+            self.drawing = true;
+        }
+        // A list inside hands its rows to the app one step at a time: keep the layer open for them.
+        let walk = self.content.walk(cx);
+        let step = self.content.draw_walk(cx, scope, walk);
+        if !step.is_done() {
+            return step;
+        }
+        self.drawing = false;
         cx.end_pass_sized_turtle();
         self.draw_list.end(cx);
         DrawStep::done()

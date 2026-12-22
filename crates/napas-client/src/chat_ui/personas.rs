@@ -399,7 +399,7 @@ impl App {
             (ids!(form_proxy), self.persona_ui.proxy.as_str()),
             (ids!(form_zone), if zone.is_empty() { "Как на ПК" } else { zone.as_str() }),
             (ids!(form_sleep), if sleep.is_empty() { "Не спит" } else { sleep.as_str() }),
-            (ids!(form_delete), if self.persona_ui.confirm { "Точно удалить все данные?" } else { "Удалить" }),
+            (ids!(form_delete), if self.persona_ui.confirm { "Да, удалить" } else { "Удалить" }),
         ] {
             let widget = item.widget(cx, id);
             set_content(cx, widget, text);
@@ -412,6 +412,8 @@ impl App {
         if ghost.active(cx) != self.persona_ui.ghost {
             ghost.set_active(cx, self.persona_ui.ghost, Animate::No);
         }
+        let ghost = item.widget(cx, ids!(form_ghost));
+        set_content(cx, ghost, if self.persona_ui.ghost { "Вкл" } else { "Выкл" });
     }
 
     /// The active Persona's folder; the list is read once the vault is open (it is sealed).

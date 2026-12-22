@@ -735,7 +735,7 @@ impl Live {
                         .and_then(|row| row.edited_at_ms);
                     let mut hash = DefaultHasher::new();
                     (&channel, &id, edited_at).hash(&mut hash);
-                    (u128::from_be_bytes(*b"tgpostpv\0\0\0\0\0\0\0\0") | u128::from(hash.finish()))
+                    u128::from_be_bytes(*b"tgpostpv\0\0\0\0\0\0\0\0") | u128::from(hash.finish())
                 });
                 let cached = key.and_then(|key| self.store.media().get(key).ok().flatten());
                 let slots = self.chat_slots.clone();

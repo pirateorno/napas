@@ -14,7 +14,7 @@ pub(super) fn choice(ui: &WidgetRef, cx: &Cx, actions: &Actions) -> Option<Delay
         (ids!(remind_tomorrow), Delay::Tomorrow),
     ]
     .into_iter()
-    .find(|(id, _)| ui.button(cx, id).clicked(actions))
+    .find(|(id, _)| ui.button(cx, *id).clicked(actions))
     .map(|(_, delay)| delay)
 }
 

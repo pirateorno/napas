@@ -35,6 +35,7 @@ mod account;
 mod account_settings;
 #[cfg(feature = "telegram")]
 mod folders;
+mod format_keys;
 mod palette;
 pub(crate) mod personas;
 #[cfg(feature = "telegram")]

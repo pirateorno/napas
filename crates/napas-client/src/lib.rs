@@ -3258,6 +3258,9 @@ impl AppMain for App {
         if self.vault_event(cx, event) {
             return;
         }
+        if self.format_key_event(cx, event) {
+            return;
+        }
         if self.palette_event(cx, event) {
             return;
         }

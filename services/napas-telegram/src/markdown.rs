@@ -7,6 +7,8 @@ use napas_core::markdown::is_web_link;
 enum Style<'a> {
     Bold,
     Italic,
+    Underline,
+    Strike,
     Code,
     Pre(&'a str),
     Url(Option<&'a str>),
@@ -21,12 +23,19 @@ struct Span<'a> {
 }
 
 impl Style<'_> {
+    /// Styles written as paired delimiters around Markdown text.
+    fn inline(self) -> bool {
+        matches!(self, Self::Bold | Self::Italic | Self::Underline | Self::Strike)
+    }
+
     fn order(self) -> u8 {
         match self {
             Self::Spoiler | Self::Pre(_) | Self::Code => 0,
             Self::Url(_) | Self::Mention => 1,
             Self::Bold => 2,
             Self::Italic => 3,
+            Self::Underline => 4,
+            Self::Strike => 5,
         }
     }
 }
@@ -69,7 +78,7 @@ pub fn entities_to_markdown(text: &str, entities: &[MessageEntity]) -> String {
             .iter()
             .take_while(|spoiler| spoiler.start < span.range.end)
             .all(|spoiler| {
-                matches!(span.style, Style::Bold | Style::Italic)
+                span.style.inline()
                     && span.range.start <= spoiler.start
                     && span.range.end >= spoiler.end
             })
@@ -109,8 +118,18 @@ pub fn entities_to_markdown(text: &str, entities: &[MessageEntity]) -> String {
         escape(&mut result, &text[cursor..range.start]);
         cursor = range.start;
         match style {
-            Style::Bold | Style::Italic => {
-                let marker = if style == Style::Bold { "**" } else { "*" };
+            // Napas finds `++` outside of links only.
+            Style::Underline
+                if open
+                    .iter()
+                    .any(|(_, active, _)| matches!(active, Style::Url(_) | Style::Mention)) => {}
+            Style::Bold | Style::Italic | Style::Underline | Style::Strike => {
+                let marker = match style {
+                    Style::Bold => "**",
+                    Style::Italic => "*",
+                    Style::Underline => "++",
+                    _ => "~~",
+                };
                 result.push_str(marker);
                 open.push((range.end, style, marker.into()));
             }
@@ -162,6 +181,173 @@ pub fn entities_to_markdown(text: &str, entities: &[MessageEntity]) -> String {
     result
 }
 
+/// Paired composer markers, as in Telegram Desktop. `++` is Napas's own: Telegram Desktop has none.
+const MARKERS: [(&str, Style<'static>); 5] = [
+    ("**", Style::Bold),
+    ("__", Style::Italic),
+    ("++", Style::Underline),
+    ("~~", Style::Strike),
+    ("||", Style::Spoiler),
+];
+
+/// Splits composer text into the plain text and the entities Telegram sends. Understands
+/// `**bold**`, `__italic__`, `++underline++`, `~~strike~~`, `||spoiler||`, `` `code` `` and
+/// `[text](https://link)`. Unpaired markers stay as typed.
+// shortcut: no backslash escapes or ``` blocks, add them if users need literal markers.
+pub fn parse_composer(source: &str) -> (String, Vec<MessageEntity>) {
+    // Matched opening and closing delimiters, in byte ranges of `source`.
+    let mut pairs: Vec<(Range<usize>, Range<usize>, Style<'static>)> = Vec::new();
+    let mut open: Vec<(Range<usize>, Style<'static>)> = Vec::new();
+    let mut at = 0;
+    while let Some(ch) = source[at..].chars().next() {
+        let rest = &source[at..];
+        let after_text = source[..at].chars().next_back().is_some_and(|ch| !ch.is_whitespace());
+        if !after_text && (rest.starts_with("https://") || rest.starts_with("http://")) {
+            // `__` and `**` inside a bare link are part of it.
+            at += rest.find(char::is_whitespace).unwrap_or(rest.len());
+            continue;
+        }
+        if ch == '`' {
+            if let Some(length) = rest[1..].find('`').filter(|length| *length != 0) {
+                pairs.push((at..at + 1, at + 1 + length..at + 2 + length, Style::Code));
+                at += length + 2;
+                continue;
+            }
+        } else if let Some((marker, style)) = MARKERS.iter().find(|(marker, _)| rest.starts_with(marker)) {
+            let end = at + marker.len();
+            let next = source[end..].chars().next();
+            // `C++` stays literal: `++` never touches a word from outside.
+            let word = |ch: Option<char>| *style == Style::Underline && ch.is_some_and(char::is_alphanumeric);
+            if let Some(index) = open
+                .iter()
+                .rposition(|(_, active)| active == style)
+                .filter(|_| after_text && !word(next))
+            {
+                // Markers opened inside and never closed stay literal.
+                let (start, _) = open.drain(index..).next().unwrap();
+                if start.end < at {
+                    pairs.push((start, at..end, *style));
+                }
+                at = end;
+                continue;
+            }
+            if next.is_some_and(|ch| !ch.is_whitespace()) && !word(source[..at].chars().next_back()) {
+                open.push((at..end, *style));
+                at = end;
+                continue;
+            }
+        } else if ch == '[' {
+            open.push((at..at + 1, Style::Url(None)));
+        } else if rest.starts_with("](")
+            && let Some(index) = open.iter().rposition(|(_, active)| *active == Style::Url(None))
+            && let Some(length) = rest[2..].find(')')
+            && is_web_link(&rest[2..2 + length])
+            && open[index].0.end < at
+        {
+            let (start, _) = open.drain(index..).next().unwrap();
+            pairs.push((start, at..at + length + 3, Style::Url(None)));
+            at += length + 3;
+            continue;
+        }
+        at += ch.len_utf8();
+    }
+
+    let mut cuts: Vec<(Range<usize>, usize)> = pairs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (start, end, _))| [(start.clone(), index), (end.clone(), index)])
+        .collect();
+    cuts.sort_by_key(|(range, _)| range.start);
+    let mut text = String::with_capacity(source.len());
+    let mut offset = 0i32;
+    let mut starts = vec![0i32; pairs.len()];
+    let mut entities = Vec::new();
+    let mut cursor = 0;
+    for (range, index) in cuts {
+        let chunk = &source[cursor..range.start];
+        text.push_str(chunk);
+        offset += chunk.encode_utf16().count() as i32;
+        cursor = range.end;
+        let (start, end, style) = &pairs[index];
+        if range == *start {
+            starts[index] = offset;
+            continue;
+        }
+        use grammers_client::tl::types::*;
+        let (offset, length) = (starts[index], offset - starts[index]);
+        let entity: MessageEntity = match style {
+            Style::Bold => MessageEntityBold { offset, length }.into(),
+            Style::Italic => MessageEntityItalic { offset, length }.into(),
+            Style::Underline => MessageEntityUnderline { offset, length }.into(),
+            Style::Strike => MessageEntityStrike { offset, length }.into(),
+            Style::Spoiler => MessageEntitySpoiler { offset, length }.into(),
+            Style::Code => MessageEntityCode { offset, length }.into(),
+            _ => MessageEntityTextUrl {
+                offset,
+                length,
+                url: source[end.start + 2..end.end - 1].into(),
+            }
+            .into(),
+        };
+        entities.push((offset, entity));
+    }
+    text.push_str(&source[cursor..]);
+    // Inner entities close first: list them by where they start.
+    entities.sort_by_key(|(offset, _)| *offset);
+    (text, entities.into_iter().map(|(_, entity)| entity).collect())
+}
+
+/// The Markdown body Napas shows for composer text once Telegram has it.
+pub fn composer_to_markdown(source: &str) -> String {
+    let (text, entities) = parse_composer(source);
+    entities_to_markdown(&text, &entities)
+}
+
+/// Writes a message back in composer markers, so editing it keeps its formatting.
+pub fn entities_to_composer(text: &str, entities: &[MessageEntity]) -> String {
+    let mut boundaries = Vec::new();
+    for (byte, ch) in text.char_indices() {
+        boundaries.push(Some(byte));
+        if ch.len_utf16() == 2 {
+            boundaries.push(None);
+        }
+    }
+    boundaries.push(Some(text.len()));
+    // (byte, opens, nesting key, marker): at one byte markers close before others open,
+    // and outer markers open first and close last.
+    let mut inserts: Vec<(usize, bool, isize, String)> = Vec::new();
+    for Span { range, style } in entities.iter().filter_map(|entity| span(text, &boundaries, entity)) {
+        let (open, close) = match style {
+            Style::Url(Some(url)) if is_web_link(url) => ("[".to_owned(), format!("]({url})")),
+            Style::Code => ("`".to_owned(), "`".to_owned()),
+            style => match MARKERS.iter().find(|(_, marker)| *marker == style) {
+                Some((marker, _)) => (marker.to_string(), marker.to_string()),
+                None => continue,
+            },
+        };
+        inserts.push((range.start, true, -(range.end as isize), open));
+        inserts.push((range.end, false, -(range.start as isize), close));
+    }
+    inserts.sort_by_key(|(byte, opens, key, _)| (*byte, *opens, *key));
+    let mut result = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (byte, _, _, marker) in inserts {
+        result.push_str(&text[cursor..byte]);
+        result.push_str(&marker);
+        cursor = byte;
+    }
+    result.push_str(&text[cursor..]);
+    result
+}
+
+/// The message to send for composer text, with its formatting as entities.
+pub(crate) fn input_message(source: &str) -> grammers_client::message::InputMessage {
+    let (text, entities) = parse_composer(source);
+    grammers_client::message::InputMessage::new()
+        .text(text)
+        .fmt_entities(entities)
+}
+
 fn span<'a>(
     text: &str,
     boundaries: &[Option<usize>],
@@ -170,6 +356,8 @@ fn span<'a>(
     let (offset, length, style) = match entity {
         MessageEntity::Bold(e) => (e.offset, e.length, Style::Bold),
         MessageEntity::Italic(e) => (e.offset, e.length, Style::Italic),
+        MessageEntity::Underline(e) => (e.offset, e.length, Style::Underline),
+        MessageEntity::Strike(e) => (e.offset, e.length, Style::Strike),
         MessageEntity::Code(e) => (e.offset, e.length, Style::Code),
         MessageEntity::Pre(e) => (e.offset, e.length, Style::Pre(&e.language)),
         MessageEntity::Url(e) => (e.offset, e.length, Style::Url(None)),
@@ -184,7 +372,7 @@ fn span<'a>(
     if start >= end {
         return None;
     }
-    if matches!(style, Style::Bold | Style::Italic) {
+    if style.inline() {
         let content = &text[start..end];
         start += content.len() - content.trim_start().len();
         end -= content.len() - content.trim_end().len();

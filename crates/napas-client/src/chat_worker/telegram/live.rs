@@ -1111,7 +1111,7 @@ impl Live {
     ) -> ChatResult<ChatMessage> {
         let mut row = self.store.chat_message(id)?.ok_or("Сообщение недоступно")?;
         rpc(self.client.edit_message(channel, id, text)).await?;
-        let body = napas_telegram::entities_to_markdown(text, &[]);
+        let body = napas_telegram::composer_to_markdown(text);
         row.has_edits |= row.message.body != body;
         row.message.body = body;
         row.edited_at_ms =

@@ -1588,7 +1588,9 @@ script_mod! {
                                 }
                             }
 
-                            chat := PortalList{
+                            View{
+                              width: Fill, height: Fill, flow: Overlay, event_order: EventOrder.Up
+                              chat := PortalList{
                                 width: Fill, height: Fill
                                 margin: Inset{ left: 0, right: 0, top: 0, bottom: 0 }
                                 clip_x: true, clip_y: true
@@ -1796,6 +1798,24 @@ script_mod! {
                                         }
                                     }
                                 }
+                              }
+                              down_overlay := View{
+                                visible: false, width: Fill, height: Fill, flow: Down
+                                align: Align{ x: 1.0, y: 1.0 }, padding: Inset{ right: 16, bottom: 12 }
+                                View{
+                                    width: Fit, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
+                                    down_badge := RoundedView{
+                                        width: Fit, height: 20, padding: Inset{ left: 8, right: 8 }
+                                        align: Align{ y: 0.5 }
+                                        draw_bg +: { color: (C_PRIMARY), border_radius: 99.0 }
+                                        down_count := StrongLabel{ draw_text +: { color: (C_ON_PRIMARY), text_style +: { font_size: 10.5 } } }
+                                    }
+                                    scroll_down := SendButton{
+                                        text: "К новым сообщениям", label_walk: Walk{ width: 0, height: 0 }, spacing: 0
+                                        draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") }
+                                    }
+                                }
+                              }
                             }
 
                             View{

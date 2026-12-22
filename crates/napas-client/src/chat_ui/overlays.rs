@@ -306,7 +306,7 @@ impl App {
             Request::DeleteDialog(channel)
         } else if clicked(self, cx, ids!(latest)) {
             self.close_dialog_menu(cx);
-            self.open_chat(cx, channel, None);
+            self.open_latest(cx, channel);
             return true;
         } else if clicked(self, cx, ids!(view_profile)) {
             self.close_dialog_menu(cx);

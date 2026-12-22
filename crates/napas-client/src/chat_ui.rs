@@ -559,6 +559,8 @@ pub struct ChatUi {
     #[cfg(feature = "telegram")]
     older_history: OlderHistory,
     anchor: Option<EntityId>,
+    highlight: Option<Timer>,
+    opening_read: Option<napas_core::model::ReadState>,
     message_areas: Vec<(EntityId, Area)>,
     /// Messages picked with «Выбрать»; a click toggles one while any is picked.
     selected: HashSet<EntityId>,
@@ -622,6 +624,13 @@ pub struct ChatUi {
 }
 
 impl ChatUi {
+    fn open_unread_count(&self) -> u32 {
+        self.snapshot.read_states.iter()
+            .find(|read| Some(&read.channel) == self.channel.as_ref())
+            .and_then(|read| read.unread_count)
+            .unwrap_or(0)
+    }
+
     /// Whether the chat pane lists message hits instead of the open chat.
     /// A Telegram chat list search finds chats, so only the header search does.
     fn searching_messages(&self) -> bool {
@@ -1333,6 +1342,10 @@ impl App {
                 self.chat.telegram_status_timer = Timer::default();
                 self.chat.telegram_status_deadline = None;
                 self.refresh_chat(cx);
+            }
+            _ if self.chat.highlight.is_some_and(|timer| timer.is_event(event).is_some()) => {
+                self.chat.highlight = None;
+                self.ui.portal_list(cx, ids!(chat)).redraw(cx);
             }
             _ if self.chat.search_timer.is_event(event).is_some() => {
                 self.chat.search_timer = Timer::default();

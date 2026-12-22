@@ -23,9 +23,7 @@ impl App {
         }) {
             return;
         }
-        let count = self.chat.snapshot.read_states.iter()
-            .find(|read| &read.channel == channel)
-            .and_then(|read| read.unread_count).unwrap_or(0);
+        let count = self.chat.open_unread_count();
         if count == 0 || self.chat.send(Request::ReadThrough(channel.clone(), id.clone(), count)) {
             self.chat.pending_read = None;
         }
@@ -270,6 +268,17 @@ impl App {
                 self.draw_emoji(cx, &mut scope, &mut list);
             }
         }
+        // PortalList finalizes is_at_end after the draw pass. Anchored pages end at the target.
+        let show = !self.chat.rows.is_empty()
+            && !self.chat.searching_messages()
+            && self.chat.tab != Tab::Friends
+            && self.chat.channel.is_some()
+            && (!chat.is_at_end() || self.chat.anchor.is_some());
+        let overlay = self.ui.widget(cx, ids!(down_overlay));
+        if overlay.visible() != show {
+            overlay.set_visible(cx, show);
+            chat.redraw(cx);
+        }
         // Updating the pack status redraws sticker_tiles and must happen after
         // the PortalList borrow and the entire widget draw pass have ended.
         #[cfg(feature = "telegram")]
@@ -469,7 +478,9 @@ impl App {
             }
             {
                 let mut lane = item.widget(cx, ids!(message_lane));
-                let tint = if self.chat.selected.contains(&message.id) {
+                let highlighted = self.chat.highlight.is_some() && self.chat.rows[album.clone()]
+                    .iter().any(|row| Some(&row.message.id) == self.chat.anchor.as_ref());
+                let tint = if highlighted || self.chat.selected.contains(&message.id) {
                     crate::skin::rgba(0x358ad566, 0x358ad552, 0x0000806e, 0x00008052, 0x3c7fb166, 0x3c7fb152)
                 } else {
                     vec4(0.0, 0.0, 0.0, 0.0)

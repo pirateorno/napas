@@ -1,6 +1,57 @@
 //! Applies worker responses to the chat state and keeps the scroll position stable.
 
 use super::*;
+use napas_core::model::ReadState;
+
+impl ChatUi {
+    fn first_unread_index(&self, rows: &[ChatMessage], read: &ReadState) -> Option<usize> {
+        let count = read.unread_count.filter(|&n| n > 0)? as usize;
+        let incoming = |row: &ChatMessage| {
+            row.deleted_at_ms.is_none() && !self.owned(&row.message.author)
+        };
+        // Telegram IDs may include the dialog ID, and the read message may be missing.
+        let number = |id: &EntityId| id.remote.rsplit(':').next()?.parse::<u64>().ok();
+        if let Some(last) = read.last_read_message.as_ref().and_then(number) {
+            return rows.iter().position(|row| {
+                incoming(row) && number(&row.message.id).is_some_and(|id| id > last)
+            });
+        }
+        // A page can contain fewer incoming messages than the dialog's unread count.
+        rows.iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, row)| incoming(row))
+            .take(count)
+            .last()
+            .map(|(index, _)| index)
+    }
+}
+
+#[test]
+fn first_unread_index() {
+    let chat = ChatUi::default();
+    let id = |remote: &str| EntityId {
+        service: napas_core::model::ServiceId("telegram".into()),
+        remote: remote.into(),
+    };
+    let mut rows = [7, 9, 10, 11].map(|n| ChatMessage::from(UnifiedMessage {
+        id: id(&format!("message:42:{n}")), channel: id("42"), author: id("1"),
+        body: String::new(), sent_at_unix_ms: n, attachments: vec![],
+    }));
+    rows[1].deleted_at_ms = Some(12);
+    let mut read = ReadState {
+        channel: id("42"), last_read_message: Some(id("message:42:8")),
+        unread_count: Some(1), mention_count: 0,
+    };
+    assert_eq!(chat.first_unread_index(&rows, &read), Some(2));
+    assert_eq!(chat.first_unread_index(&rows[..2], &read), None);
+    read.last_read_message = None;
+    assert_eq!(chat.first_unread_index(&rows, &read), Some(3));
+    read.unread_count = Some(20);
+    assert_eq!(chat.first_unread_index(&rows, &read), Some(0));
+    read.unread_count = Some(0);
+    assert_eq!(chat.first_unread_index(&rows, &read), None);
+}
 
 /// Rows of one open chat kept in memory while scrolling up.
 #[cfg(feature = "telegram")]
@@ -958,7 +1009,7 @@ impl App {
     }
 
     pub(crate) fn position_opened_page(
-        &self,
+        &mut self,
         cx: &mut Cx,
         rows: &[ChatMessage],
         anchor: Option<&EntityId>,
@@ -970,11 +1021,20 @@ impl App {
         let anchor_index = anchor.and_then(|id| index(rows, id));
         let found_anchor =
             anchor_index.is_some() && anchor.and_then(|id| index(&self.chat.rows, id)).is_none();
-        if first_page || found_anchor {
-            list.set_tail_range(anchor_index.is_none());
+        let unread = self.chat.opening_read.as_ref()
+            .and_then(|read| self.chat.first_unread_index(rows, read));
+        if first_page || found_anchor || unread.is_some() {
+            if unread.is_some() {
+                self.chat.opening_read = None;
+            }
+            if anchor_index.is_some() {
+                self.chat.highlight = Some(cx.start_timeout(1.5));
+            }
+            let target = anchor_index.or(unread).map(|i| albums::span(rows, i).start);
+            list.set_tail_range(target.is_none());
             list.set_first_id_and_scroll(
-                anchor_index.unwrap_or_else(|| rows.len().saturating_sub(1)),
-                self.chat.chat_insets.anchor_offset(anchor_index),
+                target.unwrap_or_else(|| rows.len().saturating_sub(1)),
+                self.chat.chat_insets.anchor_offset(target),
             );
         } else if anchor.is_none() && list.is_at_end() {
             if self.chat.rows.last().map(|row| &row.message.id)

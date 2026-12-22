@@ -115,6 +115,13 @@ impl App {
         }
         let chat = &self.chat;
         let telegram = chat.is_telegram();
+        let unread = chat.open_unread_count();
+        let badge = self.ui.widget(cx, ids!(down_badge));
+        set_visibility(cx, badge, unread > 0);
+        if unread > 0 {
+            let label = self.ui.widget(cx, ids!(down_count));
+            set_content(cx, label, &unread.to_string());
+        }
         self.ui.button(cx, ids!(attach_file)).set_visible(
             cx,
             cfg!(all(feature = "telegram", not(target_os = "android")))

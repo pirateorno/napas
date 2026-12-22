@@ -58,6 +58,13 @@ impl App {
                 self.chat.pinned = None;
             }
         }
+        // The worker may mark the dialog read before returning the first page.
+        self.chat.opening_read = self.chat.snapshot.read_states.iter()
+            .find(|read| anchor.is_none() && read.channel == id && read.unread_count.unwrap_or(0) > 0)
+            .cloned();
+        if let Some(timer) = self.chat.highlight.take() {
+            cx.stop_timer(timer);
+        }
         self.chat.channel = Some(id);
         self.chat.tab = tab;
         if tab == Tab::Guilds {
@@ -72,6 +79,11 @@ impl App {
         self.chat.rebuild_navigation();
         self.status(cx, "Загружаю сообщения…");
         self.refresh_chat(cx);
+    }
+
+    pub(super) fn open_latest(&mut self, cx: &mut Cx, channel: EntityId) {
+        self.open_chat(cx, channel, None);
+        self.chat.opening_read = None;
     }
 
     pub(super) fn switch_tab(&mut self, cx: &mut Cx, tab: Tab) {
@@ -330,6 +342,19 @@ impl App {
             return;
         }
         let list = self.ui.portal_list(cx, ids!(chat));
+        if self.ui.button(cx, ids!(scroll_down)).clicked(actions)
+            && let Some(channel) = &self.chat.channel
+        {
+            if self.chat.anchor.is_some() {
+                self.open_latest(cx, channel.clone());
+            } else {
+                self.chat.opening_read = None;
+                list.set_tail_range(true);
+                list.set_first_id_and_scroll(self.chat.rows.len().saturating_sub(1), 0.0);
+                list.redraw(cx);
+            }
+            return;
+        }
         #[cfg(feature = "telegram")]
         if (list.scrolled(actions) || list.reached_start(actions))
             && self.chat.is_telegram()

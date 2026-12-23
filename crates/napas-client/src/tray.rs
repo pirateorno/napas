@@ -151,7 +151,9 @@ impl App {
                     item if item == live_id!(open) => self.show_main(cx, true),
                     item if item == live_id!(lock) => self.lock_vault(cx),
                     item if item == live_id!(quit) => {
-                        crate::chat_ui::personas::flush_registry();
+                        // Stores the open draft and the Persona list before the process ends.
+                        self.end_session(cx);
+                        crate::chat_worker::wait_stopped(std::time::Duration::from_secs(3));
                         cx.quit()
                     }
                     _ => {}

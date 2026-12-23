@@ -186,11 +186,13 @@ impl App {
     #[cfg(feature = "telegram")]
     pub(crate) fn save_open_draft(&mut self, cx: &mut Cx) {
         self.chat.draft_timer = Timer::default();
-        if matches!(self.chat.compose, Some(Compose::Edit(_))) {
-            return;
-        }
         if let Some(channel) = self.chat.channel.clone() {
-            let text = self.ui.text_input(cx, ids!(draft)).text();
+            // Mid-edit the draft is the text put aside, not the edit buffer.
+            let text = if matches!(self.chat.compose, Some(Compose::Edit(_))) {
+                self.chat.draft_before_edit.clone()
+            } else {
+                self.ui.text_input(cx, ids!(draft)).text()
+            };
             self.store_draft(&channel, &text);
         }
     }
@@ -459,6 +461,8 @@ impl App {
         }
         // The edit buffer is not the draft: keep the draft aside and stop its pending save.
         if !matches!(self.chat.compose, Some(Compose::Edit(_))) {
+            #[cfg(feature = "telegram")]
+            self.save_open_draft(cx);
             self.chat.draft_before_edit = self.ui.text_input(cx, ids!(draft)).text();
         }
         #[cfg(feature = "telegram")]

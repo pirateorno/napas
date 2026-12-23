@@ -15,6 +15,8 @@ pub(crate) struct Unsent {
     pending_media: HashMap<EntityId, MediaDraft>,
     #[cfg(feature = "telegram")]
     scheduled: HashMap<EntityId, schedule::Pending>,
+    #[cfg(feature = "telegram")]
+    polls: polls::Polls,
 }
 
 /// Files staged per chat. What does not fit into one album waits for the next message.
@@ -85,6 +87,14 @@ pub(super) fn typed_text(row: &ChatMessage) -> Option<&str> {
 pub(super) const VOICE_BODY: &str = "[Голосовое]";
 pub(super) const ROUND_BODY: &str = "[Кружок]";
 
+/// Text given back goes under what is typed since.
+fn add_text(draft: &mut String, text: &str) {
+    if !draft.is_empty() {
+        draft.push('\n');
+    }
+    draft.push_str(text);
+}
+
 impl Unsent {
     /// The server's answer to one of these messages; returns whether it was one.
     fn settle(&mut self, id: &EntityId, channel: &EntityId, failed: bool) -> bool {
@@ -102,17 +112,17 @@ impl Unsent {
         }
         let Some(row) = self.pending.remove(id) else { return false };
         #[cfg(feature = "telegram")]
+        if self.polls.settle(id, channel, failed) {
+            return true;
+        }
+        #[cfg(feature = "telegram")]
         if let Some(media) = self.pending_media.remove(id)
             && failed
         {
             self.media.give_back(channel, media);
         }
         if failed && let Some(text) = typed_text(&row) {
-            let draft = self.drafts.entry(channel.clone()).or_default();
-            if !draft.is_empty() {
-                draft.push('\n');
-            }
-            draft.push_str(text);
+            add_text(self.drafts.entry(channel.clone()).or_default(), text);
         }
         true
     }
@@ -136,6 +146,8 @@ impl ChatUi {
             pending_media: std::mem::take(&mut self.pending_media),
             #[cfg(feature = "telegram")]
             scheduled: std::mem::take(&mut self.scheduled),
+            #[cfg(feature = "telegram")]
+            polls: std::mem::take(&mut self.polls),
         };
         if let Some(own) = self.own_id() {
             self.unsent.insert(own, unsent);
@@ -157,6 +169,7 @@ impl ChatUi {
             self.attachment_drafts = unsent.media;
             self.pending_media = unsent.pending_media;
             self.scheduled = unsent.scheduled;
+            self.polls = unsent.polls;
         }
     }
 }
@@ -181,10 +194,36 @@ impl App {
         if self.settle_unsent(cx, &response) {
             return;
         }
-        if let Response::Unsent(channel, draft) = response
-            && let Some((_, unsent)) = self.chat.unsent.iter_mut().find(|(own, _)| own.service == channel.service)
-        {
-            unsent.media.give_back(&channel, draft);
+        let Some((_, unsent)) = self.chat.unsent.iter_mut().find(|(own, _)| own.service.0 == "telegram") else { return };
+        match response {
+            Response::Unsent(channel, draft) => unsent.media.give_back(&channel, draft),
+            Response::Forwarded(outcome) => {
+                if !outcome.comment.is_empty()
+                    && let Some(channel) = outcome.failed.first().or(outcome.uncommented.first())
+                {
+                    add_text(unsent.drafts.entry(channel.clone()).or_default(), &outcome.comment);
+                }
+                self.status(cx, &outcome.status);
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts undelivered text into the chat's draft.
+    #[cfg(feature = "telegram")]
+    pub(super) fn return_text(&mut self, cx: &mut Cx, channel: &EntityId, text: &str) {
+        if self.chat.channel.as_ref() != Some(channel) {
+            let draft = self.chat.drafts.entry(channel.clone()).or_default();
+            add_text(draft, text);
+            let draft = draft.clone();
+            self.store_draft(channel, &draft);
+        } else if matches!(self.chat.compose, Some(Compose::Edit(_))) {
+            add_text(&mut self.chat.draft_before_edit, text);
+        } else {
+            let input = self.ui.text_input(cx, ids!(draft));
+            let mut draft = input.text();
+            add_text(&mut draft, text);
+            input.set_text(cx, &draft);
         }
     }
 }
@@ -261,6 +300,52 @@ mod tests {
         app.chat_response(&mut cx, state("telegram", "other"));
         assert!(app.chat.drafts.is_empty() && app.chat.attachment_drafts.is_empty());
         assert!(app.chat.unsent.keys().all(|own| own.service != telegram.service));
+    }
+
+    #[test]
+    fn a_draft_put_aside_by_an_edit_is_stored() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let (send, receive) = std::sync::mpsc::sync_channel(8);
+        app.chat.outgoing = Some(send);
+        app.chat.service = Service::Telegram;
+        app.chat.channel = Some(id("telegram", "c"));
+        app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "draft");
+        app.begin_edit(&mut cx, id("telegram", "m"), "edited");
+        let saved = receive.try_iter().any(|request| matches!(request, Request::SaveDraft(_, body) if body == "draft"));
+        assert!(saved);
+        app.save_open_draft(&mut cx);
+        assert_eq!(receive.try_iter().count(), 0, "the edit buffer is not a draft");
+    }
+
+    #[test]
+    fn a_recording_the_queue_refused_comes_back_as_a_file() {
+        let output = ToUIReceiver::default();
+        let samples = vec![0.1; 48_000];
+        let request = Request::SendVoice(row(&id("telegram", "c"), "m", VOICE_BODY), samples, 48_000.0);
+        chat_worker::hand_back(request, output.sender());
+        for _ in 0..500 {
+            if let Ok(Response::Telegram(response)) = output.try_recv() {
+                assert!(matches!(*response, Response::Unsent(_, file) if file.size_bytes > 0));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no recording");
+    }
+
+    #[test]
+    fn a_refused_poll_is_kept_and_never_becomes_a_draft() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        app.chat.service = Service::Telegram;
+        app.chat_response(&mut cx, state("telegram", "me"));
+        let channel = id("telegram", "c");
+        let sent = row(&channel, "m", "question");
+        app.chat.polls.add(sent.message.id.clone(), Default::default());
+        app.chat.pending.insert(sent.message.id.clone(), sent.clone());
+        app.chat_response(&mut cx, Response::Saved(sent.message.id, channel.clone(), Err("нет сети".into())));
+        assert!(app.chat.polls.refused(&channel) && app.chat.drafts.is_empty());
     }
 
     #[test]

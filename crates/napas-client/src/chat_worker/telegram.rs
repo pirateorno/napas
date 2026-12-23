@@ -27,7 +27,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-use super::{ChatResult, DecodedPostPreview, MediaDraft, Request, Response};
+use super::{ChatResult, DecodedPostPreview, Forwarded, MediaDraft, Request, Response};
 use makepad_widgets::image_cache::ImageBuffer;
 
 mod dialogs;
@@ -646,7 +646,7 @@ impl Actor {
 
     /// While Discord is open only the fate of messages already sent still matters.
     fn emit(&self, response: Response) {
-        if self.active || matches!(response, Response::Saved(..) | Response::Unsent(..)) {
+        if self.active || matches!(response, Response::Saved(..) | Response::Unsent(..) | Response::Forwarded(..)) {
             publish(&self.output, response);
         }
     }

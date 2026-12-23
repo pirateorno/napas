@@ -11,6 +11,31 @@ const ROWS: [&[LiveId]; 10] = [
 ];
 
 /// The poll being written; option texts live in the inputs.
+/// Polls on their way to Telegram, and those it refused, by chat: the form opens with them again.
+#[derive(Default)]
+pub(crate) struct Polls {
+    pending: HashMap<EntityId, PollDraft>,
+    refused: HashMap<EntityId, PollDraft>,
+}
+
+impl Polls {
+    pub(super) fn add(&mut self, id: EntityId, draft: PollDraft) {
+        self.pending.insert(id, draft);
+    }
+
+    #[cfg(test)]
+    pub(super) fn refused(&self, channel: &EntityId) -> bool {
+        self.refused.contains_key(channel)
+    }
+
+    /// The answer to a sent poll; returns whether it was one and it was refused.
+    pub(super) fn settle(&mut self, id: &EntityId, channel: &EntityId, failed: bool) -> bool {
+        let Some(draft) = self.pending.remove(id).filter(|_| failed) else { return false };
+        self.refused.insert(channel.clone(), draft);
+        true
+    }
+}
+
 pub(crate) struct PollForm {
     channel: EntityId,
     rows: usize,
@@ -59,7 +84,19 @@ impl App {
             self.ui.check_box(cx, ids!(poll_multiple)).set_active(cx, false, Animate::No);
             self.ui.check_box(cx, ids!(poll_quiz)).set_active(cx, false, Animate::No);
             self.ui.label(cx, ids!(poll_error)).set_text(cx, "");
-            self.open_modal(cx, Modal::Poll(PollForm { channel, rows: 2, correct: None }));
+            let mut form = PollForm { rows: 2, correct: None, channel };
+            if let Some(draft) = self.chat.polls.refused.remove(&form.channel) {
+                self.ui.text_input(cx, ids!(poll_question)).set_text(cx, &draft.question);
+                for (row, text) in draft.options.iter().enumerate().take(ROWS.len()) {
+                    self.set_option_text(cx, row, text);
+                }
+                self.ui.check_box(cx, ids!(poll_anonymous)).set_active(cx, draft.anonymous, Animate::No);
+                self.ui.check_box(cx, ids!(poll_multiple)).set_active(cx, draft.multiple, Animate::No);
+                self.ui.check_box(cx, ids!(poll_quiz)).set_active(cx, draft.quiz.is_some(), Animate::No);
+                form.rows = draft.options.len().clamp(2, ROWS.len());
+                form.correct = draft.quiz;
+            }
+            self.open_modal(cx, Modal::Poll(form));
             self.ui.widget(cx, ids!(poll_question)).set_key_focus(cx);
             return true;
         }
@@ -168,11 +205,12 @@ impl App {
             attachments: Vec::new(),
         }
         .into();
-        if !self.chat.send(Request::SendPoll(row.clone(), draft)) {
+        if !self.chat.send(Request::SendPoll(row.clone(), draft.clone())) {
             error.set_text(cx, "Не удалось поставить опрос в очередь");
             return;
         }
         self.close_modal(cx);
+        self.chat.polls.add(id.clone(), draft);
         self.chat.pending.insert(id, row.clone());
         if self.chat.channel.as_ref() == Some(&channel) {
             self.chat.rows.push(row);

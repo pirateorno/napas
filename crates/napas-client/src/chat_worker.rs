@@ -55,6 +55,21 @@ pub(super) struct MediaDraft {
     pub can_send_as_photo: bool,
 }
 
+/// How a forward ended, with what is needed to try the rest again.
+#[cfg(feature = "telegram")]
+#[derive(Debug)]
+pub(super) struct Forwarded {
+    pub from: EntityId,
+    pub messages: Vec<EntityId>,
+    pub comment: String,
+    pub drop_author: bool,
+    /// Chats that did not get the messages.
+    pub failed: Vec<EntityId>,
+    /// Chats that got the messages without the comment.
+    pub uncommented: Vec<EntityId>,
+    pub status: String,
+}
+
 /// Files Telegram groups into one album.
 #[cfg(feature = "telegram")]
 pub(super) const MAX_ALBUM: usize = 10;
@@ -446,6 +461,8 @@ pub enum Response {
     /// The new chat and how many people could not be added.
     #[cfg(feature = "telegram")]
     ChatCreated(ChatResult<(napas_core::model::UnifiedChannel, usize)>),
+    #[cfg(feature = "telegram")]
+    Forwarded(Box<Forwarded>),
     /// A recording Telegram refused, back to the composer of its chat as an attachment:
     /// kept in RAM only, so the vault never sees it written in the clear.
     #[cfg(feature = "telegram")]

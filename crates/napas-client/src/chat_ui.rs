@@ -642,6 +642,11 @@ pub struct ChatUi {
     /// The own profile as loaded, to tell a changed username apart.
     #[cfg(feature = "telegram")]
     own_profile: Option<napas_telegram::OwnProfile>,
+    /// What the profile form last got from the server or sent to it, by [`profile::OWN_FIELDS`].
+    #[cfg(feature = "telegram")]
+    own_shown: [String; 4],
+    #[cfg(feature = "telegram")]
+    polls: polls::Polls,
     #[cfg(feature = "telegram")]
     account: account_settings::AccountUi,
     #[cfg(feature = "telegram")]

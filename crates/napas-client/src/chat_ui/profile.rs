@@ -302,6 +302,9 @@ mod presence_tests {
 }
 
 /// "Мой профиль" in the settings: name, username, bio and photo.
+/// The profile form: first name, last name, username, about.
+pub(super) const OWN_FIELDS: [&[LiveId]; 4] = [ids!(own_first), ids!(own_last), ids!(own_username), ids!(own_about)];
+
 impl App {
     pub(super) fn own_profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         use crate::chat_worker::OwnProfileEdit;
@@ -322,6 +325,7 @@ impl App {
                 self.own_status(cx, "Имя не может быть пустым");
             } else {
                 // The confirmed profile changes only when the server answers.
+                self.chat.own_shown = OWN_FIELDS.map(|id| self.ui.text_input(cx, id).text());
                 self.edit_own_profile(cx, OwnProfileEdit::Save(profile, old.username), "Сохраняю…");
             }
             return true;
@@ -450,14 +454,15 @@ impl App {
     ) {
         match result {
             Ok(Some(profile)) => {
-                for (id, text) in [
-                    (ids!(own_first), &profile.first_name),
-                    (ids!(own_last), &profile.last_name),
-                    (ids!(own_username), &profile.username),
-                    (ids!(own_about), &profile.about),
-                ] {
-                    self.ui.text_input(cx, id).set_text(cx, text);
+                let server = [&profile.first_name, &profile.last_name, &profile.username, &profile.about].map(String::clone);
+                for ((id, text), shown) in OWN_FIELDS.into_iter().zip(&server).zip(&self.chat.own_shown) {
+                    let input = self.ui.text_input(cx, id);
+                    // Typed since the request left: the answer must not erase it.
+                    if input.text() == *shown {
+                        input.set_text(cx, text);
+                    }
                 }
+                self.chat.own_shown = server;
                 self.chat.own_profile = Some(profile);
                 self.own_status(cx, "");
                 self.render_settings_header(cx);

@@ -84,8 +84,18 @@ pub(super) fn reply_unavailable(
         Request::Edit(id, channel, _) | Request::Delete(id, channel) => {
             Response::Saved(id, channel, Err(reason.into()))
         }
-        Request::Forward { .. }
-        | Request::Pin { .. }
+        Request::Forward { from_channel, messages, to_channels, comment, drop_author } => {
+            Response::Forwarded(Box::new(Forwarded {
+                from: from_channel,
+                messages,
+                comment,
+                drop_author,
+                failed: to_channels,
+                uncommented: Vec::new(),
+                status: reason.into(),
+            }))
+        }
+        Request::Pin { .. }
         | Request::EditFolder(..)
         | Request::SwapFolders(..)
         | Request::PinDialog(..)

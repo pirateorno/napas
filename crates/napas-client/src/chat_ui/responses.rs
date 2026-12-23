@@ -59,6 +59,7 @@ const MAX_LOADED_ROWS: usize = 5000;
 
 impl App {
     pub(crate) fn drain_chat_responses(&mut self, cx: &mut Cx) {
+        self.show_persona_report(cx);
         let start = Instant::now();
         #[cfg(all(windows, feature = "spotify"))]
         self.drain_music(cx);
@@ -218,6 +219,10 @@ impl App {
                     #[cfg(windows)]
                     self.chat.notifications.clear();
                     self.chat.own_profile = None;
+                    self.chat.own_shown = Default::default();
+                    for id in profile::OWN_FIELDS {
+                        self.ui.text_input(cx, id).set_text(cx, "");
+                    }
                     self.chat.contacts.clear();
                     self.chat.sessions.clear();
                     self.chat.profile = None;
@@ -554,6 +559,16 @@ impl App {
                         Err(error) => {
                             self.status(cx, &format!("Не удалось запланировать отправку. {error}"))
                         }
+                    }
+                    self.refresh_chat(cx);
+                    return;
+                }
+                #[cfg(feature = "telegram")]
+                if self.chat.polls.settle(&id, &channel, result.is_err()) {
+                    self.chat.pending.remove(&id);
+                    self.chat.rows.retain(|row| row.message.id != id);
+                    if let Err(error) = result {
+                        self.status(cx, &format!("{error}. Опрос сохранён: откройте «Опрос» в этом чате ещё раз"));
                     }
                     self.refresh_chat(cx);
                     return;
@@ -929,6 +944,8 @@ impl App {
             Response::Link(url, result) => {
                 self.link_resolved(cx, url, result.map_err(|error| error.to_string()));
             }
+            #[cfg(feature = "telegram")]
+            Response::Forwarded(outcome) => self.forwarded(cx, *outcome),
             #[cfg(feature = "telegram")]
             Response::Unsent(channel, draft) => {
                 self.chat.attachment_drafts.give_back(&channel, draft);

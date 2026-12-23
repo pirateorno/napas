@@ -66,6 +66,33 @@ impl App {
         self.open_modal(cx, Modal::Forward(picker));
     }
 
+    /// The end of a forward. What was not delivered stays at hand: the box opens again with the
+    /// same chats and comment, and a comment that alone failed goes to that chat's draft.
+    pub(super) fn forwarded(&mut self, cx: &mut Cx, outcome: crate::chat_worker::Forwarded) {
+        if !outcome.comment.is_empty() {
+            for channel in &outcome.uncommented {
+                self.return_text(cx, channel, &outcome.comment);
+            }
+        }
+        if !outcome.failed.is_empty() && self.chat.modal.is_none() {
+            self.open_forward_picker(cx, outcome.from, outcome.messages);
+        } else if let Some(channel) = outcome.failed.first().filter(|_| !outcome.comment.is_empty()) {
+            self.return_text(cx, channel, &outcome.comment);
+            self.status(cx, &outcome.status);
+            return;
+        } else {
+            self.status(cx, &outcome.status);
+            return;
+        }
+        if let Some(picker) = self.forward_picker() {
+            picker.picked = outcome.failed;
+            self.ui.text_input(cx, ids!(forward_comment)).set_text(cx, &outcome.comment);
+            self.ui.check_box(cx, ids!(forward_drop_author)).set_active(cx, outcome.drop_author, Animate::No);
+            self.render_overlays(cx);
+        }
+        self.status(cx, &outcome.status);
+    }
+
     pub(super) fn close_forward_picker(&mut self, cx: &mut Cx) {
         if matches!(self.chat.modal, Some(Modal::Forward(_))) {
             self.close_modal(cx);

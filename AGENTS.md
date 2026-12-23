@@ -34,6 +34,7 @@ napas/
 │   ├── napas-spotify/          # Spotify Web API (PKCE-вход, трек, обложка, управление) + тексты LRCLIB на wreq
 │   └── napas-telegram/         # Адаптер Telegram на grammers 0.12
 ├── scripts/
+│   ├── stage.ps1              # Napas на вымышленном аккаунте: открыть экран и снять его
 │   ├── release.ps1            # Релиз: номер версии, дата в CHANGELOG.md, коммит и тег
 │   └── check-tls-deps.ps1      # Проверка Cargo.lock: только BoringSSL (btls-sys), без openssl-sys
 └── sources/                    # Справочные исходники других клиентов (НЕ часть сборки Napas!)
@@ -145,6 +146,14 @@ cargo check --locked -p napas-client --features discord-login
 
 # Всё сразу: 6 комбинаций фич по очереди (-j 2), тесты, Clippy, cargo audit, TLS. -Quick — без тестов
 ./scripts/check-all.ps1
+
+# Посмотреть дизайн: Napas на вымышленном аккаунте Telegram, окно скрыто (-Show — показать).
+# Открывает любой экран и снимает его, не трогая мышь, интернет и настоящий профиль (свой — target/stage).
+# Имена кнопок — id из script_mod!; b=1 — правая кнопка; все команды — help.
+./scripts/stage.ps1 start
+./scripts/stage.ps1 ui act q=path=settings_open press wait=1
+./scripts/stage.ps1 grab out=C:/shot.png
+./scripts/stage.ps1 stop
 
 # Сборка нативной библиотеки для Android ARM64 (NDK 27.1+, API 29)
 cargo rustc --locked -p napas-client --lib --target aarch64-linux-android --crate-type cdylib

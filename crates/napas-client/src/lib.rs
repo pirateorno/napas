@@ -3554,6 +3554,14 @@ pub fn run() {
     main();
 }
 
+/// For `examples/stage.rs`: no process guard (it blocks Makepad's remote control), panic hotkey or
+/// other system-wide hooks, which belong to the real Napas.
+#[doc(hidden)]
+#[cfg(not(target_os = "android"))]
+pub fn run_stage() {
+    main();
+}
+
 /// Appends each panic to `crashes.log` in the profile: time, thread, code place and version in
 /// the clear, the panic text sealed by the vault (it may quote messages or names). With the vault
 /// closed the text is left out, never written in the clear. Read it with [`read_crash_log`].

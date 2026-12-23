@@ -87,7 +87,7 @@ fn chats_come_with_folders_drafts_and_people() {
     with_client(async |_, client, _| {
         let all = client.load_dialogs().await.unwrap();
         let names: Vec<_> = all.snapshot.channels.iter().map(|channel| channel.name.as_str()).collect();
-        for name in ["Оля Тест", "Группа", "Форум", "Новости", "Бот"] {
+        for name in ["Оля Коваль", "Группа", "Форум", "Новости", "Бот"] {
             assert!(names.contains(&name), "{name} in {names:?}");
         }
         assert!(all.bots.contains(&id(BOT)) && !all.bots.contains(&id(FRIEND)));
@@ -325,7 +325,7 @@ fn forums_open_topics_and_comments() {
 fn profiles_contacts_and_sessions_are_shown() {
     with_client(async |fake, client, _| {
         let card = client.profile(&id(FRIEND)).await.unwrap();
-        assert_eq!((card.title.as_str(), card.about.as_deref()), ("Оля Тест", Some("о себе")));
+        assert_eq!((card.title.as_str(), card.about.as_deref()), ("Оля Коваль", Some("о себе")));
         assert_eq!(client.profile(&id(GROUP)).await.unwrap().about.as_deref(), Some("о группе"));
         assert_eq!(client.profile(&id(NEWS)).await.unwrap().members, Some(5000));
         let mine = client.own_profile().await.unwrap();
@@ -336,7 +336,7 @@ fn profiles_contacts_and_sessions_are_shown() {
         client.set_own_photo(None).await.unwrap();
         assert_eq!(client.presences(vec![id(FRIEND)]).await.unwrap().len(), 1);
 
-        assert_eq!(client.contacts().await.unwrap()[0].channel.name, "Оля Тест");
+        assert_eq!(client.contacts().await.unwrap()[0].channel.name, "Оля Коваль");
         client.set_contact(&id(FRIEND), "Оля".into(), true).await.unwrap();
         client.set_contact(&id(FRIEND), "Оля".into(), false).await.unwrap();
         let sessions = client.sessions().await.unwrap();

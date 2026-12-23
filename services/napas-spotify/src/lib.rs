@@ -231,7 +231,17 @@ impl Spotify {
         read_body(reply, 8 << 20).await
     }
 
+    /// A 401 means the access token was refused before anything ran, so one retry with a
+    /// refreshed token is safe for commands too.
     async fn api(&mut self, method: Method, path: &str) -> Result<wreq::Response> {
+        let reply = self.api_once(method.clone(), path).await?;
+        if reply.status() == StatusCode::UNAUTHORIZED {
+            return self.api_once(method, path).await;
+        }
+        Ok(reply)
+    }
+
+    async fn api_once(&mut self, method: Method, path: &str) -> Result<wreq::Response> {
         let token = self.access_token().await?;
         let mut request = self.http.request(method.clone(), format!("{API}{path}")).bearer_auth(token.as_str()).timeout(TIMEOUT);
         if method != Method::GET {

@@ -557,7 +557,6 @@ Spotify (уже сделано):
 
 ## CRITICAL — потеря данных, утечка приватного, обход сейфа, приложение не запускается. Чинить сразу, релиз не выпускать
 
-- [ ] [Spotify] при выключении текстов во время входа воркер продолжает передавать данные треков LRCLIB, `crates/napas-client/src/spotify_worker.rs:130` (AUDIT_REPORT.md, C02). Не проверено в приложении.
 - [ ] [Telegram] при занятой очереди или ошибке после ухода в Discord теряется единственная копия голосового или кружка, `crates/napas-client/src/chat_worker/telegram/replies.rs:136` (AUDIT_REPORT.md, C03). Не проверено в приложении.
 - [ ] [UI] при переключении Персоны или блокировке остаются значения формы входа Discord и номер Telegram, `crates/napas-client/src/login_ui.rs:73` (AUDIT_REPORT.md, C06). Не проверено в приложении.
 - [ ] [UI] при смене чата или Персоны незакрытая форма контакта или геопозиции сохраняет прежние значения, `crates/napas-client/src/chat_ui/actions.rs:44` (AUDIT_REPORT.md, C08). Не проверено в приложении.
@@ -580,7 +579,6 @@ Spotify (уже сделано):
 - [ ] [Telegram] после смены аккаунта Telegram в той же Персоне остаются прежние контакты, данные устройств с IP и поля профиля до успешного обновления, `crates/napas-client/src/chat_ui/account.rs:100` (AUDIT_REPORT.md, C12). Не проверено в приложении.
 - [ ] [Discord] автоматическое открытие канала и запоздалая история обнуляют локальные непрочитанные, `crates/napas-client/src/chat_worker/network.rs:84` (AUDIT_REPORT.md, M01). Не проверено в приложении.
 - [ ] [Discord] при позднем ответе REST старый текст заменяет более свежую правку из Gateway, `crates/napas-client/src/chat_worker/network.rs:245` (AUDIT_REPORT.md, M02). Не проверено в приложении.
-- [ ] [Spotify] после 401 плеера опрос прекращается даже при сохранённом refresh-токене, `crates/napas-client/src/spotify_worker.rs:207` (AUDIT_REPORT.md, M05). Не проверено в приложении.
 - [ ] [UI] блокировка сейфа ждёт запись Персон до пяти секунд в UI и игнорирует таймаут, `crates/napas-client/src/chat_ui/personas.rs:884` (AUDIT_REPORT.md, M09). Не проверено в приложении.
 - [ ] [Telegram] постоянная ошибка SaveDraft одного чата прерывает повторную синхронизацию остальных черновиков, `crates/napas-client/src/chat_worker/telegram/drafts.rs:67` (AUDIT_REPORT.md, M10). Не проверено в приложении.
 - [ ] [Telegram] при частичной загрузке миниатюр inline-бота варианты без картинки недоступны для выбора, `crates/napas-client/src/chat_ui/inline_bots.rs:136` (AUDIT_REPORT.md, M12). Не проверено в приложении.
@@ -600,7 +598,6 @@ Spotify (уже сделано):
 ## LOW — косметика, редкие случаи, техдолг
 
 - [ ] [Telegram] при блокировке между выборкой напоминания и обработкой события оно исчезает без показа, `crates/napas-core/src/storage/client_state.rs:117` (AUDIT_REPORT.md, M03). Не проверено в приложении.
-- [ ] [Spotify] локальная команда прерывает ожидание после HTTP 429 и вызывает преждевременный опрос, `crates/napas-client/src/spotify_worker.rs:104` (AUDIT_REPORT.md, M04). Не проверено в приложении.
 - [ ] [UI] текстуры пользовательских эмодзи и идентификаторы запросов накапливаются без лимита и сброса сессии, `crates/napas-client/src/chat_ui/custom_emoji.rs:10` (AUDIT_REPORT.md, M06). Не проверено в приложении.
 - [ ] [UI] в ночь перевода часов неверно вычисляются пробуждение Персоны и время отправки «Через час», `crates/napas-core/src/personas.rs:310` (AUDIT_REPORT.md, M08). Не проверено в приложении.
 - [ ] [Telegram] после изменения inline-запроса в одном чате остаётся доступным результат предыдущего запроса, `crates/napas-client/src/chat_ui/inline_bots.rs:71` (AUDIT_REPORT.md, M11). Не проверено в приложении.

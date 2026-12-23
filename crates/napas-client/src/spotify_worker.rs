@@ -5,7 +5,7 @@
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use makepad_widgets::{ToUISender, image_cache::ImageBuffer};
@@ -96,12 +96,16 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
     let mut cover: Option<String> = None;
     let mut lyrics_for: Option<(String, String)> = None;
     let mut last_error: Option<String> = None;
-    // Set by a 429 (Retry-After) or a failure: the next poll waits this long instead.
+    // Set by a failure: the next poll waits this long instead.
     let mut backoff: Option<Duration> = None;
+    // Set by a 429 (Retry-After): nothing is asked of the player before this moment.
+    let mut hold: Option<Instant> = None;
     loop {
         let request = if signed_in {
             // Nothing playing: the next change is rarely urgent, so poll less often.
-            let wait = if let Some(wait) = backoff.take() {
+            let wait = if let Some(wait) = held(hold, Instant::now()) {
+                wait
+            } else if let Some(wait) = backoff.take() {
                 wait
             } else if last.as_ref().is_some_and(|now| now.playing) {
                 POLL
@@ -125,6 +129,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 let open = move |url: &str| {
                     let _ = opener.send(SpotifyUpdate::Open(url.into()));
                 };
+                let lyrics = std::cell::Cell::new(lyrics_on);
                 // The browser may take minutes: keep reading the queue, so a logout cancels the
                 // wait and a closed queue (session ended) stops the worker at once.
                 let watch = async {
@@ -133,7 +138,10 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                         match requests.try_recv() {
                             Ok(SpotifyRequest::Logout) => return Stop::Cancelled,
                             Ok(SpotifyRequest::Island(on)) => save_flag(ISLAND_OFF, on),
-                            Ok(SpotifyRequest::Lyrics(on)) => save_flag(LYRICS_OFF, on),
+                            Ok(SpotifyRequest::Lyrics(on)) => {
+                                save_flag(LYRICS_OFF, on);
+                                lyrics.set(on);
+                            }
                             Ok(_) | Err(TryRecvError::Empty) => {}
                             Err(TryRecvError::Disconnected) => return Stop::Closed,
                         }
@@ -145,6 +153,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                         stop = watch => stop,
                     }
                 });
+                lyrics_on = lyrics.get();
                 match outcome {
                     Stop::Done(Ok(())) => signed_in = true,
                     Stop::Done(Err(error)) => send(SpotifyUpdate::Error(error.to_string())),
@@ -161,7 +170,14 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 send(SpotifyUpdate::SignedIn(false));
             }
             Some(SpotifyRequest::Command(command)) => {
-                if let Err(error) = runtime.block_on(spotify.command(command)) {
+                let result = match held(hold, Instant::now()) {
+                    Some(wait) => Err(SpotifyError::RateLimited(wait)),
+                    None => runtime.block_on(spotify.command(command)),
+                };
+                if let Err(error) = result {
+                    if let SpotifyError::RateLimited(wait) = &error {
+                        hold = Some(Instant::now() + *wait);
+                    }
                     send(SpotifyUpdate::Error(error.to_string()));
                 }
             }
@@ -176,6 +192,9 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
         if !signed_in {
             last = None;
             cover = None;
+            continue;
+        }
+        if held(hold, Instant::now()).is_some() {
             continue;
         }
         match runtime.block_on(spotify.now_playing()) {
@@ -208,7 +227,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 signed_in = false;
                 send(SpotifyUpdate::SignedIn(false));
             }
-            Err(SpotifyError::RateLimited(wait)) => backoff = Some(wait),
+            Err(SpotifyError::RateLimited(wait)) => hold = Some(Instant::now() + wait),
             // Said once, not every second while the network is down.
             Err(error) => {
                 backoff = Some(POLL * 10);
@@ -220,6 +239,21 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
             }
         }
     }
+}
+
+/// What is left of a Retry-After pause.
+fn held(until: Option<Instant>, now: Instant) -> Option<Duration> {
+    until.and_then(|until| until.checked_duration_since(now)).filter(|left| !left.is_zero())
+}
+
+#[cfg(test)]
+#[test]
+fn a_retry_after_pause_counts_down_and_ends() {
+    let now = Instant::now();
+    let until = Some(now + Duration::from_secs(60));
+    assert_eq!(held(until, now + Duration::from_secs(1)), Some(Duration::from_secs(59)));
+    assert_eq!(held(until, now + Duration::from_secs(60)), None);
+    assert_eq!(held(None, now), None);
 }
 
 /// A feature is on unless its file exists in the profile root.

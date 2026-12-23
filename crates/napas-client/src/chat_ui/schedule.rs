@@ -20,7 +20,8 @@ pub(crate) struct Calendar {
     /// First day of the shown month.
     month: Date,
     /// A time from the send menu, used instead of the calendar.
-    quick: Option<DateTime>,
+    /// The local time to show and the moment itself.
+    quick: Option<(DateTime, i64)>,
 }
 
 /// The day in a cell of the month's grid; weeks start on Monday.
@@ -68,11 +69,16 @@ impl App {
                 continue;
             }
             self.ui.view(cx, ids!(send_options)).set_visible(cx, false);
-            let now = jiff::ZonedDateTime::now().datetime();
+            let now = jiff::ZonedDateTime::now();
+            // An hour is an hour even when the clock changes meanwhile.
             let at = if id == ids!(send_hour) {
-                now.checked_add(jiff::SignedDuration::from_hours(1)).ok()
+                now.checked_add(jiff::SignedDuration::from_hours(1)).ok().map(|at| (at.datetime(), at.timestamp().as_second()))
             } else {
-                now.date().tomorrow().ok().map(|day| day.at(9, 0, 0, 0))
+                now.date().tomorrow().ok().and_then(|day| {
+                    let local = day.at(9, 0, 0, 0);
+                    let at = now.time_zone().to_ambiguous_timestamp(local).compatible().ok()?;
+                    Some((local, at.as_second()))
+                })
             };
             let text = self.ui.text_input(cx, ids!(draft)).text();
             let attached = self.chat.channel.as_ref().is_some_and(|id| self.chat.attachment_drafts.contains_key(id));
@@ -274,8 +280,8 @@ impl App {
         row: ChatMessage,
         attachment: Option<MediaDraft>,
     ) {
-        let local = self.chat.calendar.quick.or_else(|| self.picked(cx));
-        let Some((local, at)) = local.and_then(|local| Some((local, timestamp(local, unix_millis() / 1000)?))) else {
+        let picked = || self.picked(cx).and_then(|local| Some((local, timestamp(local, unix_millis() / 1000)?)));
+        let Some((local, at)) = self.chat.calendar.quick.or_else(picked) else {
             self.status(cx, "Выберите время минимум на минуту вперёд");
             return;
         };

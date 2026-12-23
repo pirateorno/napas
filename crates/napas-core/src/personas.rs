@@ -309,7 +309,6 @@ impl Passport {
     /// in seconds, used when the legend has no zone), the unix time it wakes up.
     pub fn asleep_until(&self, now: i64, local_offset: i32) -> Option<i64> {
         let [from, to] = self.sleep?;
-        // shortcut: one offset for the whole night, so a clock change during it shifts the wake-up by an hour.
         let offset = i64::from(self.offset_seconds(now, local_offset));
         let minute = (now + offset).rem_euclid(86_400) / 60;
         let (from, to) = (i64::from(from), i64::from(to));
@@ -318,6 +317,13 @@ impl Passport {
             return None;
         }
         let until_wake = (to - minute).rem_euclid(24 * 60);
+        // In a named zone the clock may change during the night: the wake-up is a time on that clock.
+        if let Some(zone) = self.zone.as_deref().and_then(|zone| jiff::tz::TimeZone::get(zone).ok()) {
+            let at = zone.to_datetime(jiff::Timestamp::from_second(now).ok()?);
+            let day = if to > minute { at.date() } else { at.date().tomorrow().ok()? };
+            let wake = zone.to_ambiguous_timestamp(day.at((to / 60) as i8, (to % 60) as i8, 0, 0)).compatible().ok()?;
+            return Some(wake.as_second());
+        }
         // Wake at the start of the `to` minute.
         Some(now - (now + offset).rem_euclid(60) + until_wake * 60)
     }
@@ -414,6 +420,14 @@ mod tests {
         assert_eq!(passport.asleep_until(midnight_utc + 12 * 3600 + 30, 3600), Some(midnight_utc + 13 * 3600));
         assert_eq!(passport.asleep_until(midnight_utc + 13 * 3600, 3600), None);
         assert_eq!(offset_text(-330 * 60), "UTC-5:30");
+    }
+
+    #[test]
+    fn the_wake_up_follows_a_clock_change_during_the_night() {
+        let passport = Passport { zone: Some("Europe/Kyiv".into()), sleep: Some([23 * 60, 7 * 60]), ..Default::default() };
+        // 2030-03-30 22:00 UTC is midnight in Kyiv; at 03:00 the clock jumps to 04:00, so 07:00 is 04:00 UTC.
+        let midnight = 1_901_138_400;
+        assert_eq!(passport.asleep_until(midnight, 0), Some(midnight + 6 * 3600));
     }
 
     #[test]

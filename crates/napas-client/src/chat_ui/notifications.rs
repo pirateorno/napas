@@ -118,6 +118,10 @@ impl App {
         text: &str,
         reminder: bool,
     ) {
+        // Tests must not put made-up messages on the user's screen.
+        if cfg!(test) {
+            return;
+        }
         if self
             .chat
             .notifications

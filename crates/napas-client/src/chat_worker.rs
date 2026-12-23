@@ -1025,10 +1025,17 @@ fn start_worker(
 /// The profile root: vault, Persona list and app-wide settings. Each Persona's data lives in
 /// `napas_core::personas::Registry::directory(root, id)`.
 pub(crate) fn profile() -> PathBuf {
-    if let Some(directory) = std::env::var_os("NAPAS_PROFILE_DIR") {
-        return directory.into();
+    // Tests never touch the real profile: each test thread gets its own folder, gone when it ends.
+    #[cfg(test)]
+    {
+        thread_local!(static PROFILE: tempfile::TempDir = tempfile::tempdir().unwrap());
+        PROFILE.with(|dir| dir.path().join("local-chat"))
     }
-    base_dir().join("Napas Client").join("local-chat")
+    #[cfg(not(test))]
+    match std::env::var_os("NAPAS_PROFILE_DIR") {
+        Some(directory) => directory.into(),
+        None => base_dir().join("Napas Client").join("local-chat"),
+    }
 }
 
 /// Per-user app data: never `%TEMP%`, which other tools clean and other users may read.

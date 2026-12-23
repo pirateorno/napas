@@ -22,3 +22,8 @@ zeroize = "1"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "time", "net", "io-util"] }
+# The fake Telegram server in tests/fake; all of these are already part of the tree.
+flate2 = "1"
+grammers-crypto = "0.12"
+grammers-tl-types = "0.12"
+sha2 = "0.11"

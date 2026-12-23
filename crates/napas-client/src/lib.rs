@@ -3806,7 +3806,7 @@ mod tests {
         assert_draws(&mut app, &mut cx);
     }
 
-    fn assert_draws(app: &mut App, cx: &mut Cx) {
+    pub(crate) fn assert_draws(app: &mut App, cx: &mut Cx) {
         app.handle_event(
             cx,
             &Event::Draw(DrawEvent {
@@ -3841,7 +3841,7 @@ mod tests {
         });
     }
 
-    fn click(app: &mut App, cx: &mut Cx, widget: WidgetRef, group: Option<(WidgetUid, WidgetUid)>) {
+    pub(crate) fn click(app: &mut App, cx: &mut Cx, widget: WidgetRef, group: Option<(WidgetUid, WidgetUid)>) {
         assert!(!widget.is_empty());
         let actions = cx.capture_actions(|cx| {
             let emit = |cx: &mut Cx| {
@@ -3859,7 +3859,7 @@ mod tests {
         app.handle_event(cx, &Event::Actions(actions));
     }
 
-    fn change_input(app: &mut App, cx: &mut Cx, input: &[LiveId], text: &str) {
+    pub(crate) fn change_input(app: &mut App, cx: &mut Cx, input: &[LiveId], text: &str) {
         let input = app.ui.text_input(cx, input);
         input.set_text(cx, text);
         let actions = cx.capture_actions(|cx| {

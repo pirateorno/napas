@@ -44,6 +44,11 @@ zxcvbn = "3.1.2"
 tempfile.workspace = true
 
 [dev-dependencies]
+# The fake Telegram server of napas-telegram's tests; already part of the tree.
+flate2 = "1"
+grammers-crypto = "0.12"
+grammers-tl-types = "0.12"
+sha2 = "0.11"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.7", optional = true }

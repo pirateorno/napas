@@ -18,7 +18,7 @@ const MONTHS: [&str; 12] = [
 pub(crate) struct Calendar {
     day: Date,
     /// First day of the shown month.
-    month: Date,
+    pub(super) month: Date,
     /// A time from the send menu, used instead of the calendar.
     /// The local time to show and the moment itself.
     quick: Option<(DateTime, i64)>,

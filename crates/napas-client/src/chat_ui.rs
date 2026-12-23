@@ -96,6 +96,8 @@ mod screen;
 #[cfg(feature = "telegram")]
 mod video;
 mod unsent;
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+mod telegram_tests;
 #[cfg(feature = "telegram")]
 mod voice;
 

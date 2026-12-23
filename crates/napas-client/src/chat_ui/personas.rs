@@ -17,7 +17,7 @@ const SLEEP_PRESETS: [(&[LiveId], [u16; 2]); 3] =
 
 /// The row of the Persona list that is open for editing.
 #[derive(Clone, Debug, Default, PartialEq)]
-enum Form {
+pub(super) enum Form {
     #[default]
     Closed,
     NewGroup,
@@ -39,14 +39,14 @@ enum Menu {
 #[derive(Default)]
 pub(crate) struct PersonaUi {
     form: Form,
-    name: String,
+    pub(super) name: String,
     /// Empty keeps the saved proxy: its password is not shown back.
     proxy: zeroize::Zeroizing<String>,
     drop_proxy: bool,
     /// The picked zone; the outer None keeps the saved one.
     zone: Option<Option<&'static str>>,
-    sleep: Option<[u16; 2]>,
-    ghost: bool,
+    pub(super) sleep: Option<[u16; 2]>,
+    pub(super) ghost: bool,
     /// The next click on «Удалить» erases the Persona.
     confirm: bool,
     focus: bool,
@@ -54,7 +54,7 @@ pub(crate) struct PersonaUi {
 }
 
 impl PersonaUi {
-    fn open(&mut self, form: Form, name: &str) {
+    pub(super) fn open(&mut self, form: Form, name: &str) {
         *self = Self { form, name: name.to_owned(), focus: true, ..Self::default() };
     }
 
@@ -678,7 +678,7 @@ impl App {
         result.ok()
     }
 
-    fn save_persona_form(&mut self, cx: &mut Cx) {
+    pub(super) fn save_persona_form(&mut self, cx: &mut Cx) {
         match self.persona_ui.form.clone() {
             Form::Closed => {}
             Form::NewGroup => {

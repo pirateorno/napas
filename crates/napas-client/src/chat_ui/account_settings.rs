@@ -39,11 +39,11 @@ const AUTO_ROWS: [(&[LiveId], &str); 4] = [
 
 #[derive(Default)]
 pub(super) struct AccountUi {
-    privacy: Vec<(PrivacyKey, PrivacyRule)>,
+    pub(super) privacy: Vec<(PrivacyKey, PrivacyRule)>,
     /// `None` until loaded, then in the order of [`NotifyScope::ALL`].
-    notify: Option<[NotifyDefault; 3]>,
+    pub(super) notify: Option<[NotifyDefault; 3]>,
     notify_requested: bool,
-    autoload: Option<napas_core::storage::Autoload>,
+    pub(super) autoload: Option<napas_core::storage::Autoload>,
     auto_scope: usize,
     /// Requests without an answer yet. Until the last one is answered the page shows the
     /// user's own choice, and quick clicks build on it.

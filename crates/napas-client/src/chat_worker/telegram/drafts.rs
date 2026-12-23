@@ -18,7 +18,11 @@ fn now_ms() -> i64 {
 
 impl Live {
     pub(super) fn drafts_response(&self) -> Response {
-        Response::Drafts(self.store.drafts(&service()).unwrap_or_default())
+        match self.store.drafts(&service()) {
+            Ok(drafts) => Response::Drafts(drafts),
+            // An empty list would mean that every draft was cleared.
+            Err(error) => Response::Status(format!("Черновики не прочитаны: {error}")),
+        }
     }
 
     /// Stores a draft typed here; it waits for Telegram as unsynced.
@@ -64,12 +68,19 @@ impl Actor {
                 live.store.save_draft(draft)?;
             }
             let now = now_ms();
+            let mut refused = None;
             for local in live.store.drafts(&service())? {
                 if napas_telegram::split_topic(&local.channel).is_some() {
                     continue;
                 }
                 if !local.synced {
-                    live.push_draft(local).await?;
+                    if let Err(error) = live.push_draft(local).await {
+                        // Telegram refused this chat only; without a connection the rest would fail too.
+                        if !matches!(error.downcast_ref(), Some(napas_telegram::TelegramError::Request(_))) {
+                            return Err(error);
+                        }
+                        refused = refused.or(Some(error));
+                    }
                 } else if !remote.iter().any(|draft| draft.channel == local.channel)
                     && now - local.updated_at_ms > CLEARED_AFTER_MS
                 {
@@ -81,7 +92,7 @@ impl Actor {
                     })?;
                 }
             }
-            Ok(())
+            refused.map_or(Ok(()), Err)
         }
         .await;
         if let Err(error) = result {

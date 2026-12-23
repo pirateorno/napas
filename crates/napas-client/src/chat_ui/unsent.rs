@@ -88,7 +88,7 @@ pub(super) const VOICE_BODY: &str = "[Голосовое]";
 pub(super) const ROUND_BODY: &str = "[Кружок]";
 
 /// Text given back goes under what is typed since.
-fn add_text(draft: &mut String, text: &str) {
+pub(super) fn add_text(draft: &mut String, text: &str) {
     if !draft.is_empty() {
         draft.push('\n');
     }

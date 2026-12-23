@@ -152,7 +152,7 @@ impl Live {
         self.store.insert_missing_messages(&snapshot.recent_messages)?;
         self.snapshot = snapshot;
         self.relist_topics()?;
-        self.list_comments(false);
+        self.list_comments();
         self.store
             .replace_client_state(&service(), &self.snapshot)?;
         // Joined link chats are dialogs now; the rest stay listed but are not cached.
@@ -664,7 +664,7 @@ impl Live {
                 use crate::chat_worker::AccountRequest;
                 let output = output.clone();
                 let error = |action: &str, error: Box<dyn std::error::Error + Send + Sync>| {
-                    Response::Status(format!("Не удалось {action}: {error}"))
+                    Response::AccountFailed(format!("Не удалось {action}: {error}"))
                 };
                 match request {
                     AccountRequest::OpenContact(channel) => {
@@ -807,7 +807,11 @@ impl Live {
                 let fetch = self.client.custom_emoji(ids.clone());
                 let output = output.clone();
                 previews.spawn(async move {
-                    let pictures = tokio::time::timeout(RPC_TIMEOUT, fetch).await.ok().and_then(Result::ok).unwrap_or_default();
+                    let pictures = match tokio::time::timeout(RPC_TIMEOUT, fetch).await {
+                        Ok(Ok(pictures)) => pictures,
+                        // Not marked missing: the UI asks again later.
+                        _ => return None,
+                    };
                     let decoded = tokio::task::spawn_blocking(move || {
                         pictures
                             .into_iter()

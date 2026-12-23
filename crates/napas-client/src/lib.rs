@@ -5074,7 +5074,11 @@ mod tests {
         assert_eq!(app.ui.label(&cx, ids!(channel_title)).text(), "Илья");
         cx.with_vm(|vm| vm.capture_errors());
         assert_draws(&mut app, &mut cx);
-        assert_eq!(app.chat.snapshot.read_states[0].mention_count, 0);
+        // Shown by itself: still unread until the user opens it.
+        assert_eq!(app.chat.snapshot.read_states[0].mention_count, 1);
+        let channel = app.chat.channel.clone().unwrap();
+        app.open_chat(&mut cx, channel, None);
+        wait_for(&mut app, &mut cx, |app, _cx| app.chat.snapshot.read_states[0].mention_count == 0);
         let original = app.chat.rows[0].message.id.clone();
         assert_eq!(app.chat.snapshot.read_states[0].unread_count, Some(0));
         let chat = app.ui.portal_list(&cx, ids!(chat));

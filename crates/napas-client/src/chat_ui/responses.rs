@@ -121,8 +121,12 @@ impl App {
                 return;
             }
             #[cfg(feature = "telegram")]
-            Response::Reminder(channel, id, text) => {
+            Response::Reminder(due, channel, id, text) => {
                 if !self.vault_locked() && self.chat.enabled(Service::Telegram) {
+                    #[cfg(feature = "telegram")]
+                    self.chat.send(Request::ReminderShown(due, channel.clone(), id.clone()));
+                    #[cfg(not(feature = "telegram"))]
+                    let _ = due;
                     self.show_reminder(cx, channel, id, text);
                 }
                 return;
@@ -218,6 +222,8 @@ impl App {
                     // Possibly another account: its phone and username must not show here.
                     #[cfg(windows)]
                     self.chat.notifications.clear();
+                    self.chat.voting.clear();
+                    self.chat.creating_chat = false;
                     self.chat.own_profile = None;
                     self.chat.own_shown = Default::default();
                     for id in profile::OWN_FIELDS {
@@ -729,12 +735,7 @@ impl App {
                 } else if let Err(error) = result {
                     // The chat is closed: its draft keeps the failed text unless one is waiting.
                     if let Some(pending) = pending.filter(|pending| unsent::typed_text(pending).is_some()) {
-                        let draft = self.chat.drafts.entry(channel.clone()).or_default();
-                        if draft.is_empty() {
-                            *draft = pending.message.body.clone();
-                        } else {
-                            cx.copy_to_clipboard(&pending.message.body);
-                        }
+                        unsent::add_text(self.chat.drafts.entry(channel.clone()).or_default(), &pending.message.body);
                         self.status(cx, &format!("{error}. Неотправленный текст возвращён в черновик чата"));
                     } else {
                         self.status(cx, &error.to_string());
@@ -840,6 +841,16 @@ impl App {
             Response::Gallery(rev, page) => {
                 self.gallery_response(cx, rev, page.ok());
                 return;
+            }
+            #[cfg(feature = "telegram")]
+            Response::AccountFailed(text) => {
+                self.account_status(cx, &text);
+                self.status(cx, &text);
+            }
+            #[cfg(feature = "telegram")]
+            Response::VoteFailed(text) => {
+                self.chat.voting.clear();
+                self.status(cx, &text);
             }
             #[cfg(feature = "telegram")]
             Response::CustomEmoji(pictures) => {

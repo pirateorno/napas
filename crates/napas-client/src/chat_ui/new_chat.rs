@@ -139,30 +139,42 @@ impl App {
             self.new_chat_error(cx, reason);
             return;
         }
+        if self.chat.creating_chat {
+            self.new_chat_error(cx, "Предыдущий чат ещё создаётся");
+            return;
+        }
         if !self.chat.send(Request::CreateChat(new)) {
             self.new_chat_error(cx, "Не удалось поставить создание в очередь");
             return;
         }
         if let Some(Modal::NewChat(form)) = &mut self.chat.modal {
             form.busy = true;
+            self.chat.creating_chat = true;
         }
         self.new_chat_error(cx, "Создаю…");
     }
 
     pub(super) fn chat_created(&mut self, cx: &mut Cx, result: Result<(napas_core::model::UnifiedChannel, usize), String>) {
+        self.chat.creating_chat = false;
+        // The box may have been closed since, and another one opened.
+        let own = matches!(&self.chat.modal, Some(Modal::NewChat(form)) if form.busy);
         match result {
             Ok((channel, missing)) => {
-                if matches!(self.chat.modal, Some(Modal::NewChat(_))) {
+                if own {
                     self.close_modal(cx);
                 }
-                self.open_chat(cx, channel.id, None);
+                if self.chat.modal.is_none() {
+                    self.open_chat(cx, channel.id, None);
+                } else {
+                    self.status(cx, &format!("Создан чат «{}»", channel.name));
+                }
                 if missing > 0 {
                     self.status(cx, &format!("Настройки приватности не дали добавить людей: {missing}"));
                 }
             }
             Err(error) => {
                 let text = format!("Не удалось создать: {error}");
-                if let Some(Modal::NewChat(form)) = &mut self.chat.modal {
+                if let Some(Modal::NewChat(form)) = self.chat.modal.as_mut().filter(|_| own) {
                     form.busy = false;
                     self.new_chat_error(cx, &text);
                 } else {
@@ -195,6 +207,11 @@ mod tests {
         app.create_new_chat(&mut cx);
         assert_eq!(app.ui.label(&cx, ids!(new_chat_error)).text(), "Введите название");
 
+        app.chat_created(&mut cx, Err("чужой ответ".into()));
+        assert_eq!(app.ui.label(&cx, ids!(new_chat_error)).text(), "Введите название", "another box's answer");
+
+        let Some(Modal::NewChat(form)) = &mut app.chat.modal else { panic!("no box") };
+        form.busy = true;
         app.chat_created(&mut cx, Err("нет сети".into()));
         assert_eq!(app.ui.label(&cx, ids!(new_chat_error)).text(), "Не удалось создать: нет сети");
     }

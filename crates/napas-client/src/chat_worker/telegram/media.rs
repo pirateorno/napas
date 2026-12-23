@@ -443,7 +443,7 @@ impl Actor {
                 }
             }
             MediaResult::Refreshed(Err(error)) => {
-                self.emit(Response::Status(format!("Не удалось проголосовать: {error}")));
+                self.emit(Response::VoteFailed(format!("Не удалось проголосовать: {error}")));
             }
             MediaResult::Scheduled(id, channel, result) => {
                 self.uploads.remove(&id);

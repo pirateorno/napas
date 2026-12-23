@@ -106,35 +106,13 @@ impl StorageEngine {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Deliver one at a time so simultaneous reminders get separate turns on the island.
-    pub fn take_due_reminder(
-        &self,
-        now_ms: i64,
-    ) -> Result<Option<(EntityId, EntityId, String)>, StorageError> {
-        Ok(self
-            .messages
-            .query_row(
-                "DELETE FROM reminders WHERE (due_ms, service, channel_id, message_id) = (
-                SELECT due_ms, service, channel_id, message_id FROM reminders
-                WHERE due_ms <= ?1 ORDER BY due_ms LIMIT 1
-             ) RETURNING service, channel_id, message_id, preview",
-                [now_ms],
-                |row| {
-                    let service = ServiceId(row.get(0)?);
-                    Ok((
-                        EntityId {
-                            service: service.clone(),
-                            remote: row.get(1)?,
-                        },
-                        EntityId {
-                            service,
-                            remote: row.get(2)?,
-                        },
-                        row.get(3)?,
-                    ))
-                },
-            )
-            .optional()?)
+    /// Forgets a reminder once it was shown.
+    pub fn remove_reminder(&self, due_ms: i64, channel: &EntityId, message: &EntityId) -> Result<(), StorageError> {
+        self.messages.execute(
+            "DELETE FROM reminders WHERE due_ms = ?1 AND service = ?2 AND channel_id = ?3 AND message_id = ?4",
+            params![due_ms, channel.service.0, channel.remote, message.remote],
+        )?;
+        Ok(())
     }
 
     /// Replaces a service's cached client projection and clears its incremental read overrides.
@@ -228,7 +206,7 @@ fn aligned_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<AlignedVec> {
 }
 
 #[test]
-fn reminders_survive_reopen_and_fire_once_in_order() {
+fn reminders_survive_reopen_until_removed() {
     let dir = tempfile::tempdir().unwrap();
     let store = StorageEngine::open(dir.path(), 64).unwrap();
     let id = |s: &str| EntityId {
@@ -244,18 +222,11 @@ fn reminders_survive_reopen_and_fire_once_in_order() {
         .unwrap();
     drop(store);
     let store = StorageEngine::open(dir.path(), 64).unwrap();
-    assert_eq!(store.take_due_reminder(99).unwrap(), None);
     let waiting = store.reminders().unwrap();
     assert_eq!(waiting.iter().map(|row| (row.0, row.3.as_str())).collect::<Vec<_>>(), [(100, "first"), (200, "later")]);
-    assert_eq!(
-        store.take_due_reminder(100).unwrap(),
-        Some((channel.clone(), id("message:2"), "first".into()))
-    );
-    assert_eq!(
-        store.take_due_reminder(300).unwrap(),
-        Some((channel, id("message:1"), "later".into()))
-    );
-    assert_eq!(store.take_due_reminder(300).unwrap(), None);
+    store.remove_reminder(100, &channel, &id("message:2")).unwrap();
+    let waiting = store.reminders().unwrap();
+    assert_eq!(waiting.iter().map(|row| row.0).collect::<Vec<_>>(), [200]);
 }
 
 #[test]

@@ -45,6 +45,11 @@ pub(super) struct AccountUi {
     notify_requested: bool,
     autoload: Option<napas_core::storage::Autoload>,
     auto_scope: usize,
+    /// Requests without an answer yet. Until the last one is answered the page shows the
+    /// user's own choice, and quick clicks build on it.
+    in_flight: usize,
+    /// What the server confirmed last: the page returns to it after a refusal.
+    confirmed: (Option<[NotifyDefault; 3]>, Option<napas_core::storage::Autoload>),
 }
 
 impl ChatUi {
@@ -73,6 +78,7 @@ impl ChatUi {
     pub(super) fn load_notify_defaults(&mut self) {
         if self.account.notify.is_none() && !self.account.notify_requested {
             self.account.notify_requested = self.send(Request::AccountSettings(Edit::LoadNotify));
+            self.account.in_flight += usize::from(self.account.notify_requested);
         }
     }
 }
@@ -180,10 +186,24 @@ impl App {
     }
 
     fn account_request(&mut self, cx: &mut Cx, edit: Edit, text: &str) {
+        let chosen = match &edit {
+            Edit::SetAutoload(rules) => (None, Some(*rules)),
+            Edit::SetNotify(scope, value) => (Some((*scope, *value)), None),
+            _ => (None, None),
+        };
         if !self.chat.is_telegram() {
             self.settings_status(cx, "Доступно только в Telegram");
         } else if self.queue_telegram_action(cx, Request::AccountSettings(edit)) {
+            let account = &mut self.chat.account;
+            account.in_flight += 1;
+            if let (_, Some(rules)) = chosen {
+                account.autoload = Some(rules);
+            }
+            if let ((Some((scope, value)), _), Some(all)) = (chosen, &mut account.notify) {
+                all[scope as usize] = value;
+            }
             self.settings_status(cx, text);
+            self.render_overlays(cx);
         }
     }
 
@@ -259,9 +279,26 @@ impl App {
         result: Result<AccountSettings, String>,
     ) {
         let account = &mut self.chat.account;
+        account.in_flight = account.in_flight.saturating_sub(1);
+        match &result {
+            Ok(AccountSettings::Autoload(rules)) => account.confirmed.1 = Some(*rules),
+            Ok(AccountSettings::Notify(values)) => {
+                let all = account.confirmed.0.get_or_insert_default();
+                for (scope, value) in values {
+                    all[*scope as usize] = *value;
+                }
+            }
+            _ => {}
+        }
+        let idle = account.in_flight == 0;
+        if idle || account.notify.is_none() {
+            account.notify = account.confirmed.0;
+        }
+        if idle || account.autoload.is_none() {
+            account.autoload = account.confirmed.1;
+        }
         match result {
-            Ok(AccountSettings::Autoload(rules)) => {
-                account.autoload = Some(rules);
+            Ok(AccountSettings::Autoload(_)) => {
                 self.settings_status(cx, "");
                 self.chat
                     .post_previews
@@ -280,11 +317,7 @@ impl App {
                 }
                 self.settings_status(cx, "");
             }
-            Ok(AccountSettings::Notify(values)) => {
-                let all = account.notify.get_or_insert_default();
-                for (scope, value) in values {
-                    all[scope as usize] = value;
-                }
+            Ok(AccountSettings::Notify(_)) => {
                 self.settings_status(cx, "");
                 // Badges and mute marks of chats that follow the defaults.
                 self.refresh_chat(cx);
@@ -308,4 +341,26 @@ fn exceptions(rule: PrivacyRule) -> String {
         parts.push(format!("−{}", rule.denied));
     }
     parts.join(" ")
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview"))]
+#[test]
+fn quick_changes_add_up_and_a_refusal_returns_the_confirmed_value() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    let (send, _receive) = std::sync::mpsc::sync_channel(8);
+    app.chat.outgoing = Some(send);
+    app.chat.service = Service::Telegram;
+    let both = |value| Ok(AccountSettings::Notify(vec![(NotifyScope::ALL[0], value)]));
+    let start = NotifyDefault::default();
+    app.account_settings_response(&mut cx, both(start));
+    let quiet = NotifyDefault { muted: true, ..start };
+    let hidden = NotifyDefault { previews: false, ..quiet };
+    let shown = |app: &App| app.chat.account.notify.unwrap()[NotifyScope::ALL[0] as usize];
+    app.account_request(&mut cx, Edit::SetNotify(NotifyScope::ALL[0], quiet), "");
+    app.account_request(&mut cx, Edit::SetNotify(NotifyScope::ALL[0], hidden), "");
+    app.account_settings_response(&mut cx, both(quiet));
+    assert_eq!(shown(&app), hidden, "the first answer must not undo the second click");
+    app.account_settings_response(&mut cx, Err("нет сети".into()));
+    assert_eq!(shown(&app), quiet);
 }

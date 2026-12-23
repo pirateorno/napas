@@ -626,23 +626,28 @@ impl App {
                     continue;
                 }
                 // Clicking your own answer again takes the vote back; quizzes are final.
-                let options: Vec<Vec<u8>> = if !poll.answered() {
-                    vec![answer.option.clone()]
-                } else if poll.multiple && !poll.quiz {
-                    let mut chosen: Vec<_> =
-                        poll.answers.iter().filter(|a| a.chosen).map(|a| a.option.clone()).collect();
+                let server: Vec<_> = poll.answers.iter().filter(|a| a.chosen).map(|a| a.option.clone()).collect();
+                let options: Vec<Vec<u8>> = if poll.multiple && !poll.quiz {
+                    // A click before the last vote is confirmed adds to that vote.
+                    let mut chosen = match self.chat.voting.get(&message.id) {
+                        Some((before, chosen)) if *before == server => chosen.clone(),
+                        _ => server.clone(),
+                    };
                     match chosen.iter().position(|o| o == &answer.option) {
                         Some(at) => drop(chosen.remove(at)),
                         None => chosen.push(answer.option.clone()),
                     }
                     chosen
+                } else if !poll.answered() {
+                    vec![answer.option.clone()]
                 } else if answer.chosen && !poll.quiz {
                     Vec::new()
                 } else {
                     return true;
                 };
-                let request = Request::Vote(message.channel.clone(), message.id.clone(), options);
+                let request = Request::Vote(message.channel.clone(), message.id.clone(), options.clone());
                 if self.queue_telegram_action(cx, request) {
+                    self.chat.voting.insert(message.id.clone(), (server, options));
                     self.status(cx, "Голосую…");
                 }
                 return true;

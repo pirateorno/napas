@@ -647,6 +647,12 @@ pub struct ChatUi {
     own_shown: [String; 4],
     #[cfg(feature = "telegram")]
     polls: polls::Polls,
+    /// Votes on their way in multiple-choice polls: `(chosen on the server, chosen here)`.
+    #[cfg(feature = "telegram")]
+    voting: HashMap<EntityId, (Vec<Vec<u8>>, Vec<Vec<u8>>)>,
+    /// A chat is being created, perhaps by a box that was closed since.
+    #[cfg(feature = "telegram")]
+    creating_chat: bool,
     #[cfg(feature = "telegram")]
     account: account_settings::AccountUi,
     #[cfg(feature = "telegram")]

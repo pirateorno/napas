@@ -2,7 +2,8 @@
 //! Shows the fallback emoji until the picture arrives, then the picture for the rest of the session.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use makepad_widgets::makepad_html::HtmlDoc;
 use makepad_widgets::*;
@@ -10,8 +11,20 @@ use makepad_widgets::*;
 thread_local! {
     /// Loaded pictures; `None` once a picture is known to be missing or undecodable.
     static PICTURES: RefCell<HashMap<i64, Option<Texture>>> = RefCell::default();
-    static ASKED: RefCell<HashSet<i64>> = RefCell::default();
+    static ASKED: RefCell<HashMap<i64, Instant>> = RefCell::default();
     static WANTED: RefCell<Vec<i64>> = RefCell::default();
+}
+
+/// Pictures kept in memory; past this the visible ones are simply loaded again.
+const MAX_PICTURES: usize = 1024;
+/// A request may be lost with the connection: a picture still missing is asked for again.
+const ASK_AGAIN: Duration = Duration::from_secs(30);
+
+/// The session ended: another account loads its own pictures.
+pub(crate) fn clear() {
+    PICTURES.with_borrow_mut(HashMap::clear);
+    ASKED.with_borrow_mut(HashMap::clear);
+    WANTED.with_borrow_mut(Vec::clear);
 }
 
 /// Ids that were drawn without a picture and not asked for yet.
@@ -22,6 +35,9 @@ pub(crate) fn take_wanted() -> Vec<i64> {
 
 #[cfg(feature = "telegram")]
 pub(crate) fn store(cx: &mut Cx, pictures: Vec<(i64, Option<image_cache::ImageBuffer>)>) {
+    if PICTURES.with_borrow(HashMap::len) + pictures.len() > MAX_PICTURES {
+        clear();
+    }
     PICTURES.with_borrow_mut(|known| {
         for (id, image) in pictures {
             known.insert(id, image.map(|image| image.into_new_texture(cx)));
@@ -33,7 +49,15 @@ fn wanted(id: i64) -> Option<Texture> {
     if let Some(picture) = PICTURES.with_borrow(|known| known.get(&id).cloned()) {
         return picture;
     }
-    if ASKED.with_borrow_mut(|asked| asked.insert(id)) {
+    let now = Instant::now();
+    let due = |asked: &mut HashMap<i64, Instant>| {
+        let due = asked.get(&id).is_none_or(|at| now.duration_since(*at) >= ASK_AGAIN);
+        if due {
+            asked.insert(id, now);
+        }
+        due
+    };
+    if ASKED.with_borrow_mut(due) {
         WANTED.with_borrow_mut(|wanted| wanted.push(id));
     }
     None

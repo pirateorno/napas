@@ -831,6 +831,7 @@ impl App {
             self.cancel_recording(cx);
             self.chat.voice.shutdown(cx);
         }
+        super::custom_emoji::clear();
         // So does the text typed into the forms: it must not wait there for the next Persona.
         for field in [
             ids!(login_name), ids!(login_password), ids!(mfa_code), ids!(token_input),

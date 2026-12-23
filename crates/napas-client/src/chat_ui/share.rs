@@ -65,8 +65,12 @@ impl App {
         };
         match media {
             Ok(media) => {
-                self.close_share(cx);
+                // The form stays until the message is really on its way.
+                let before = self.chat.pending.len();
                 self.submit_message(cx, &media.preview(), Some(compose::Special::Shared(media)));
+                if self.chat.pending.len() > before {
+                    self.close_share(cx);
+                }
             }
             Err(reason) => self.status(cx, reason),
         }

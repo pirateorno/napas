@@ -18,7 +18,9 @@ impl Live {
             Ok((thread, read)) => {
                 let id = thread.id.clone();
                 self.comments.insert(id.clone(), (thread, read));
-                self.list_comments(true);
+                // Only this thread's count is fresh; the others may have been read since they were opened.
+                self.snapshot.read_states.retain(|known| known.channel != id);
+                self.list_comments();
                 if let Err(error) = self.store.replace_client_state(&service(), &self.snapshot) {
                     publish(output, Response::Status(format!("Ошибка кэша: {error}")));
                 }
@@ -31,7 +33,7 @@ impl Live {
 
     /// Puts the opened comment threads into the snapshot, after a dialog
     /// refresh replaced it. Threads of channels that left the list go too.
-    pub(super) fn list_comments(&mut self, fresh_reads: bool) {
+    pub(super) fn list_comments(&mut self) {
         let listed: HashSet<EntityId> = self
             .snapshot
             .channels
@@ -54,14 +56,8 @@ impl Live {
                 Some(channel) => *channel = thread.clone(),
                 None => snapshot.channels.push(thread.clone()),
             }
-            match snapshot
-                .read_states
-                .iter_mut()
-                .find(|known| known.channel == thread.id)
-            {
-                Some(known) if fresh_reads => *known = read.clone(),
-                Some(_) => {}
-                None => snapshot.read_states.push(read.clone()),
+            if !snapshot.read_states.iter().any(|known| known.channel == thread.id) {
+                snapshot.read_states.push(read.clone());
             }
         }
     }

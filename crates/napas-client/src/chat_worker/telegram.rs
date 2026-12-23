@@ -335,6 +335,8 @@ struct Actor {
     uploads: HashMap<EntityId, EntityId>,
     /// Encoded recordings being uploaded. They exist only here: any failure hands them back.
     recordings: HashMap<EntityId, MediaDraft>,
+    /// Reminders sent to the UI and not confirmed by it yet.
+    reminding: HashSet<(i64, EntityId, EntityId)>,
     full_photo: Option<(u64, AbortHandle)>,
     #[cfg(not(target_os = "android"))]
     downloads: HashMap<PathBuf, EntityId>,
@@ -375,6 +377,7 @@ impl Actor {
             actions: JoinSet::new(),
             uploads: HashMap::new(),
             recordings: HashMap::new(),
+            reminding: HashSet::new(),
             full_photo: None,
             #[cfg(not(target_os = "android"))]
             downloads: HashMap::new(),
@@ -457,13 +460,19 @@ impl Actor {
                         live.observe_cards();
                     }
                     if let Some(live) = &self.live {
-                        match live.store.take_due_reminder(napas_discord::local::unix_millis()) {
-                            Ok(Some((channel, id, text))) => {
-                                // Reminders also fire while Discord is selected.
-                                let _ = self.output.send(Response::Reminder(channel, id, text));
-                                self.send_reminders();
+                        // One at a time, so simultaneous reminders get separate turns on the island.
+                        let now = napas_discord::local::unix_millis();
+                        match live.store.reminders() {
+                            Ok(waiting) => {
+                                let due = waiting.into_iter().find(|(due, channel, id, _)| {
+                                    *due <= now && !self.reminding.contains(&(*due, channel.clone(), id.clone()))
+                                });
+                                if let Some((due, channel, id, text)) = due {
+                                    self.reminding.insert((due, channel.clone(), id.clone()));
+                                    // Reminders also fire while Discord is selected.
+                                    let _ = self.output.send(Response::Reminder(due, channel, id, text));
+                                }
                             }
-                            Ok(None) => {}
                             Err(error) => self.emit(Response::Status(format!("Ошибка напоминаний: {error}"))),
                         }
                     }
@@ -513,6 +522,17 @@ impl Actor {
                     }
                     Some(Command::Login(command)) => self.login(command).await,
                     Some(Command::Chat(request, _slot)) => match *request {
+                        Request::ReminderShown(due, channel, id) => {
+                            if let Some(live) = &self.live {
+                                match live.store.remove_reminder(due, &channel, &id) {
+                                    Ok(()) => {
+                                        self.reminding.remove(&(due, channel, id));
+                                    }
+                                    Err(error) => self.emit(Response::Status(format!("Ошибка напоминаний: {error}"))),
+                                }
+                            }
+                            self.send_reminders();
+                        }
                         Request::Remind(channel, id, due, text) => {
                             let status = match &self.live {
                                 Some(live) => match live.store.save_reminder(&channel, &id, due, &text) {

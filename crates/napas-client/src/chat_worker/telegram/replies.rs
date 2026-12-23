@@ -71,7 +71,8 @@ pub(super) fn reply_unavailable(
             Response::PackStickers(rev, Err(reason.into()))
         }
         Request::PackPreview(rev, sticker) => Response::PackPreview(rev, sticker.id(), None),
-        Request::CustomEmoji(ids) => Response::CustomEmoji(ids.into_iter().map(|id| (id, None)).collect()),
+        // Not marked missing: the UI asks again later. A reminder nobody confirmed is shown again.
+        Request::CustomEmoji(_) | Request::ReminderShown(..) => return,
         Request::Schedule(row, ..)
         | Request::Send(row)
         | Request::SendSticker(row, _)
@@ -137,9 +138,13 @@ pub(super) fn reply_unavailable(
         Request::OwnProfile(_) => Response::OwnProfile(Err(reason.into())),
         Request::Account(crate::chat_worker::AccountRequest::Contacts) => Response::Contacts(Err(reason.into())),
         Request::Account(crate::chat_worker::AccountRequest::Sessions) => Response::Sessions(Err(reason.into())),
+        Request::Account(
+            crate::chat_worker::AccountRequest::SetContact(..) | crate::chat_worker::AccountRequest::EndSession(_),
+        ) => Response::AccountFailed(reason.into()),
         Request::Account(_) => Response::Status(reason.into()),
         Request::AccountSettings(_) => Response::AccountSettings(Err(reason.into())),
-        Request::Vote(..) | Request::BotButton(..) => Response::Status(reason.into()),
+        Request::Vote(..) => Response::VoteFailed(reason.into()),
+        Request::BotButton(..) => Response::Status(reason.into()),
         Request::InlineQuery(revision, ..) => Response::InlineResults(revision, Err(reason.into())),
         Request::SendInline(channel, ..) => Response::InlineSent(channel, Err(reason.into())),
         Request::SearchGlobal(revision, _) => Response::GlobalSearch(revision, Err(reason.into())),

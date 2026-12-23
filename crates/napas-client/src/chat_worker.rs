@@ -193,6 +193,8 @@ pub enum Request {
     #[cfg(feature = "telegram")]
     CreateChat(napas_telegram::NewChat),
     #[cfg(feature = "telegram")]
+    ReminderShown(i64, EntityId, EntityId),
+    #[cfg(feature = "telegram")]
     Schedule(ChatMessage, Option<MediaDraft>, i64),
     #[cfg(feature = "telegram")]
     Quiet(ChatMessage, Option<MediaDraft>),
@@ -347,7 +349,8 @@ pub enum Response {
     Cache(ChatResult<u64>),
     ModuleStatus(String),
     #[cfg(feature = "telegram")]
-    Reminder(EntityId, EntityId, String),
+    /// `(due, chat, message, text)`; it stays stored until `Request::ReminderShown`.
+    Reminder(i64, EntityId, EntityId, String),
     /// Every stored reminder as (due in ms, chat, message, text), soonest first.
     #[cfg(feature = "telegram")]
     Reminders(Vec<(i64, EntityId, EntityId, String)>),
@@ -485,6 +488,11 @@ pub enum Response {
     #[cfg(feature = "telegram")]
     PackPreview(u64, i64, Option<makepad_widgets::image_cache::ImageBuffer>),
     /// Asked ids with their decoded picture; `None` keeps the fallback emoji.
+    #[cfg(feature = "telegram")]
+    /// A contact or session change Telegram refused.
+    AccountFailed(String),
+    #[cfg(feature = "telegram")]
+    VoteFailed(String),
     #[cfg(feature = "telegram")]
     CustomEmoji(Vec<(i64, Option<makepad_widgets::image_cache::ImageBuffer>)>),
     #[cfg(feature = "telegram")]
@@ -632,16 +640,16 @@ fn start_worker(
                     });
                     // The live Discord store keeps its connection: it clears itself, the scan skips it.
                     #[cfg(feature = "discord-login")]
-                    let owned = match live.as_mut().filter(|_| clear) {
-                        Some(live) => live.cache.clear_remote_cache().map(|()| Some(live.path.clone())),
+                    let owned: ChatResult<Option<PathBuf>> = match live.as_mut().filter(|_| clear) {
+                        Some(live) => live.cache.clear_remote_cache().map(|()| Some(live.path.clone())).map_err(Into::into),
                         None => Ok(None),
                     };
                     #[cfg(not(feature = "discord-login"))]
-                    let owned: Result<Option<PathBuf>, LocalError> = Ok(None);
+                    let owned: ChatResult<Option<PathBuf>> = Ok(None);
                     // A failure here must not skip the Telegram restart below.
                     let _ = output.send(Response::Cache(match owned {
                         Ok(owned) => disk_cache(&profile, clear, owned.as_deref()),
-                        Err(error) => Err(error.to_string().into()),
+                        Err(error) => Err(error),
                     }));
                     #[cfg(feature = "telegram")]
                     if restart {
@@ -740,6 +748,13 @@ fn start_worker(
                     continue;
                 }
                 Request::Select(_) => continue,
+                // Whichever service is open: reminders belong to the Telegram store.
+                request @ Request::ReminderShown(..) => {
+                    if let Some(worker) = &tg {
+                        worker.send_chat(request);
+                    }
+                    continue;
+                }
                 Request::Telegram(command) if active == Service::Telegram && enabled[1] => {
                     if tg.as_ref().is_some_and(telegram::Worker::is_closed) {
                         tg = Some(telegram::start(profile.join("telegram"), passport.clone(), output.clone()));
@@ -886,6 +901,7 @@ fn start_worker(
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
+                | Request::ReminderShown(..)
                 | Request::CreateChat(..)
                 | Request::Remind(..)
                 | Request::SaveDraft(..)

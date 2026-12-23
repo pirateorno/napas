@@ -156,6 +156,7 @@ impl Live {
             | Request::OpenLink(..)
             | Request::JoinLink(..)
             | Request::CreateChat(..)
+            | Request::ReminderShown(..)
             | Request::Remind(..)
             | Request::SaveDraft(..)
             | Request::ReplyOriginal(..)

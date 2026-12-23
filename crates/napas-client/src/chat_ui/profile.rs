@@ -103,9 +103,10 @@ impl App {
         bind_avatar_photo(cx, &avatar, photo);
         self.ui.label(cx, ids!(profile_name)).set_text(cx, &name);
         let muted = self.chat.chat_muted(&channel, unix_millis() / 1000);
-        self.ui
-            .button(cx, ids!(profile_mute))
-            .set_text(cx, if muted { "Включить звук" } else { "Без звука" });
+        let mute = self.ui.button(cx, ids!(profile_mute));
+        mute.set_text(cx, if muted { "Включить звук" } else { "Без звука" });
+        // Muting works for whole chats, not for a forum topic.
+        mute.set_visible(cx, napas_telegram::split_topic(&channel).is_none());
         self.ui.widget(cx, ids!(profile_panel)).redraw(cx);
     }
 
@@ -179,10 +180,8 @@ impl App {
         }
         if self.ui.button(cx, ids!(profile_mute)).clicked(actions) {
             let muted = self.chat.chat_muted(&channel, unix_millis() / 1000);
+            // The label follows the server's answer.
             self.queue_telegram_action(cx, Request::MuteChat(channel, if muted { 0 } else { i32::MAX }));
-            self.ui
-                .button(cx, ids!(profile_mute))
-                .set_text(cx, if muted { "Без звука" } else { "Включить звук" });
             return true;
         }
         if self.ui.button(cx, ids!(profile_watch)).clicked(actions) {

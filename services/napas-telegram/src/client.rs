@@ -741,6 +741,19 @@ impl TelegramClient {
         }
     }
 
+    /// Telegram's own still picture of a message's sticker, for one that cannot be drawn.
+    pub fn sticker_still(&self, channel: EntityId, id: EntityId) -> impl Future<Output = Result<Vec<u8>>> + use<> {
+        let client = self.client.clone();
+        let session = self.session.clone();
+        async move {
+            let peer = peer_ref(&session, &channel).await?;
+            let Some(Media::Sticker(sticker)) = find_message(&client, peer, &id).await?.media() else {
+                return Err(TelegramError::MediaUnavailable);
+            };
+            media_thumb(&client, sticker.document.thumbs()).await.ok_or(TelegramError::MediaUnavailable)
+        }
+    }
+
     /// Uses Telegram's message media and cached link metadata, without visiting the linked site.
     pub fn post_preview(
         &self,

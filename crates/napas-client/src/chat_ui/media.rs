@@ -271,6 +271,13 @@ impl App {
                 return false;
             }
         }
+        if sticker_id(&row.message).is_some() && widget.button(cx, ids!(reveal_media)).clicked(actions) {
+            // Forgetting the failure makes the next draw ask for the sticker again.
+            self.chat.post_previews.remove(&row.message.id);
+            self.chat.preview_order.retain(|item| *item != row.message.id);
+            self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+            return true;
+        }
         if row.voice_waveform.is_some() && widget.button(cx, ids!(voice_play)).clicked(actions) {
             self.toggle_voice(cx, row);
             return true;

@@ -10,6 +10,8 @@ use makepad_widgets::makepad_platform::permission::{Permission, PermissionStatus
 use crate::voice::{self, Playback, Recording, SharedPlayback, SharedRecording};
 
 /// Progress refresh while a note plays or records.
+/// A press this long records; a shorter one is a click. Telegram uses about the same.
+const HOLD: f64 = 0.25;
 const TICK: f64 = 0.25;
 
 /// What to do once the device list arrives.
@@ -38,6 +40,14 @@ pub(super) struct VoiceUi {
     recording: SharedRecording,
     /// Chat a running recording belongs to.
     record_channel: Option<EntityId>,
+    /// The record button is held down.
+    pub(super) pressed: bool,
+    /// Runs from the press: a shorter one is a click that swaps voice and round.
+    hold: Timer,
+    /// The button records rounds instead of voice notes.
+    round: bool,
+    /// Recorded and waiting for «Отправить» or ×.
+    review: bool,
     /// Microphone permission request in flight.
     permission: Option<i32>,
     timer: Timer,
@@ -56,6 +66,11 @@ pub(super) struct VoiceRow {
 impl VoiceUi {
     pub(super) fn recording(&self) -> bool {
         self.record_channel.is_some()
+    }
+
+    /// A stopped recording that nobody has sent yet.
+    pub(super) fn reviewing(&self) -> bool {
+        self.recording() && self.review
     }
 
     pub(super) fn row(&self, id: &EntityId) -> VoiceRow {
@@ -138,6 +153,13 @@ impl App {
                     None => {}
                 }
                 false
+            }
+            _ if self.chat.voice.hold.is_event(event).is_some() => {
+                self.chat.voice.hold = Timer::default();
+                if self.chat.voice.pressed {
+                    self.begin_recording(cx);
+                }
+                true
             }
             Event::PermissionResult(result)
                 if self.chat.voice.permission == Some(result.request_id) =>
@@ -334,9 +356,9 @@ impl App {
                     .recording
                     .lock()
                     .is_ok_and(|state| !state.active);
-                if full {
+                if full && !self.chat.voice.review {
                     // The recorder stops itself at the length limit.
-                    self.finish_recording(cx);
+                    self.hold_recording(cx);
                 } else {
                     self.show_recording(cx);
                 }
@@ -349,9 +371,23 @@ impl App {
     }
 
     pub(super) fn voice_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if self.ui.button(cx, ids!(record_voice)).clicked(actions) {
-            self.toggle_recording(cx);
-            self.refresh_chat(cx);
+        let record = self.ui.button(cx, ids!(record_voice));
+        if record.pressed(actions) {
+            self.chat.voice.pressed = true;
+            self.chat.voice.hold = cx.start_timeout(HOLD);
+            return true;
+        }
+        if self.chat.voice.pressed && (record.clicked(actions) || record.released(actions)) {
+            self.release_record(cx);
+            return true;
+        }
+        if self.chat.voice.reviewing() && self.ui.button(cx, ids!(send)).clicked(actions) {
+            let channel = self.chat.voice.record_channel.clone();
+            // Checked before the recording is taken, so a refusal keeps it.
+            if channel.is_some_and(|channel| !self.legend_asleep(cx, &channel)) {
+                self.finish_recording(cx);
+                self.refresh_chat(cx);
+            }
             return true;
         }
         if self.ui.button(cx, ids!(record_cancel)).clicked(actions) {
@@ -362,10 +398,43 @@ impl App {
         false
     }
 
-    /// Microphone button: starts a recording, or stops and sends it.
-    pub(super) fn toggle_recording(&mut self, cx: &mut Cx) {
+    /// The button came up: a click swaps voice and round, a hold ends the recording. Nothing
+    /// is sent here.
+    fn release_record(&mut self, cx: &mut Cx) {
+        let voice = &mut self.chat.voice;
+        voice.pressed = false;
+        if !voice.hold.is_empty() {
+            cx.stop_timer(voice.hold);
+            voice.hold = Timer::default();
+            if super::camera::ROUNDS_SUPPORTED {
+                voice.round = !voice.round;
+                let hint = if voice.round { "Удерживайте, чтобы записать кружок" } else { "Удерживайте, чтобы записать голосовое" };
+                self.status(cx, hint);
+            }
+            self.show_recording(cx);
+        } else if self.chat.voice.recording() {
+            self.hold_recording(cx);
+        }
+    }
+
+    /// Stops the microphone and the camera and keeps what they recorded.
+    pub(super) fn hold_recording(&mut self, cx: &mut Cx) {
+        self.chat.voice.review = true;
+        if let Ok(mut state) = self.chat.voice.recording.lock() {
+            state.active = false;
+        }
+        cx.use_audio_inputs(&[]);
+        self.pause_camera(cx);
+        self.refresh_chat(cx);
+    }
+
+    /// The button is held long enough: asks for the microphone and starts recording.
+    fn begin_recording(&mut self, cx: &mut Cx) {
         if self.chat.voice.recording() {
-            self.finish_recording(cx);
+            return;
+        }
+        if self.chat.voice.round {
+            self.begin_round(cx);
             return;
         }
         if self.chat.voice.permission.is_some() {
@@ -386,12 +455,16 @@ impl App {
     }
 
     fn start_recording(&mut self, cx: &mut Cx) {
+        // The device list or a permission can arrive after the button came up.
+        if !self.chat.voice.pressed {
+            return;
+        }
         if !self.devices_ready(cx, Waiting::Record) {
             self.status(cx, "Подключаю микрофон…");
             return;
         }
         if self.start_microphone(cx) {
-            self.show_recording(cx);
+            self.refresh_chat(cx);
         }
     }
 
@@ -435,6 +508,7 @@ impl App {
         }
         cx.use_audio_inputs(&voice.inputs);
         voice.record_channel = Some(channel);
+        voice.review = false;
         self.start_voice_timer(cx);
         true
     }
@@ -540,7 +614,7 @@ impl App {
             .set_visible(cx, !recording);
         self.ui
             .button(cx, ids!(record_cancel))
-            .set_visible(cx, recording);
+            .set_visible(cx, self.chat.voice.reviewing());
         let status = self.ui.label(cx, ids!(record_status));
         status.set_visible(cx, recording);
         if recording {
@@ -556,16 +630,15 @@ impl App {
             } else {
                 ("Запись", seconds)
             };
-            status.set_text(
-                cx,
-                &format!("{what} {} · нажмите, чтобы отправить", voice::clock(seconds)),
-            );
+            let hint = if self.chat.voice.review { "не отправлено" } else { "отпустите, чтобы остановить" };
+            status.set_text(cx, &format!("{what} {} · {hint}", voice::clock(seconds)));
         }
         let mut target = self.ui.widget(cx, ids!(record_voice));
-        if recording {
-            script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/square.svg"), color: #ff7a7a } });
+        let color = if recording { vec4(1.0, 0.48, 0.48, 1.0) } else { crate::skin::color(0xb8c6d8, 0x4a5568, 0xe0e0e0, 0x000000, 0xb9d2f0, 0x2b4f7f) };
+        if self.chat.voice.round {
+            script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/video.svg"), color: #(color) } });
         } else {
-            script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/mic.svg"), color: #dbe5f1 } });
+            script_apply_eval!(cx, target, { draw_icon +: { svg: mod.res.crate_resource("self:resources/icons/mic.svg"), color: #(color) } });
         }
         self.ui.redraw(cx);
     }

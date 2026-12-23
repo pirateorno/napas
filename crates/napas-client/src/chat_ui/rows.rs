@@ -262,8 +262,17 @@ impl App {
                 while let Some(index) = list.next_visible_item(cx) {
                     if let Some(contact) = self.chat.contacts.get(index) {
                         let item = list.item(cx, index, id!(ContactRow));
-                        let w = item.widget(cx, ids!(contact_open));
-                        set_content(cx, w, &super::account::contact_text(contact, now));
+                        let (name, peer, presence) = (contact.channel.name.clone(), contact.channel.id.clone(), contact.presence);
+                        let w = item.widget(cx, ids!(contact_name));
+                        set_content(cx, w, &name);
+                        let w = item.widget(cx, ids!(contact_presence));
+                        set_content(cx, w, presence_label(presence, now).as_deref().unwrap_or("не в сети"));
+                        let avatar = item.widget(cx, ids!(contact_avatar));
+                        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                        let w = avatar.widget(cx, ids!(avatar));
+                        set_content(cx, w, &initial);
+                        let photo = self.chat.avatar_photo(&peer);
+                        bind_avatar_photo(cx, &avatar, photo);
                         item.draw_all(cx, &mut scope);
                     }
                 }
@@ -629,8 +638,7 @@ impl App {
             let retry = telegram
                 && !hidden
                 && !mosaic
-                && sticker.is_none()
-                && previewable
+                && (sticker.is_some() || previewable)
                 && self
                     .chat
                     .post_previews
@@ -1593,14 +1601,20 @@ fn vote_counts_take_russian_plurals() {
     ]);
 }
 
+thread_local! {
+    static APPLIED: std::cell::RefCell<HashMap<WidgetUid, u64>> = Default::default();
+}
+
+/// A style reload puts the script's own values back into every widget.
+pub(super) fn forget_applied() {
+    APPLIED.with_borrow_mut(HashMap::clear);
+}
+
 /// `script_apply_eval!` runs the script VM on each call, and rows draw every frame while a list
 /// scrolls: skip it when this widget already holds these values (PortalList reuses widgets, so
 /// a reused row with new values still gets them).
 fn fresh(widget: WidgetUid, values: &[f32]) -> bool {
     use std::hash::{Hash, Hasher};
-    thread_local! {
-        static APPLIED: std::cell::RefCell<HashMap<WidgetUid, u64>> = Default::default();
-    }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     for value in values {
         value.to_bits().hash(&mut hash);

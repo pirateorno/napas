@@ -179,6 +179,10 @@ enum Compose {
 
 struct RightPress {
     message: EntityId,
+    /// Left button: opens no menu, and inside its own message it leaves the text to be selected.
+    primary: bool,
+    /// Pressed on the message itself, not on the empty space beside it.
+    inside: bool,
     at: DVec2,
     /// The selection before the drag, kept while the dragged range changes.
     base: HashSet<EntityId>,
@@ -1223,7 +1227,8 @@ impl ChatUi {
 
     fn can_translate(&self, row: &ChatMessage) -> bool {
         let text = row.message.body.trim();
-        self.is_telegram()
+        crate::menu_prefs::on(crate::menu_prefs::TRANSLATE)
+            && self.is_telegram()
             && row.deleted_at_ms.is_none()
             && !self.pending.contains_key(&row.message.id)
             && !self.saving.contains(&row.message.id)
@@ -1394,7 +1399,10 @@ impl App {
                 self.refresh_chat(cx);
             }
             // A skin switch re-applies the markup, which resets the panels to `Fill`.
-            Event::LiveEdit => self.fit_page_panels(cx),
+            Event::LiveEdit => {
+                rows::forget_applied();
+                self.fit_page_panels(cx);
+            }
             Event::Signal => self.drain_chat_responses(cx),
             Event::Actions(actions) => self.chat_actions(cx, actions),
             #[cfg(feature = "telegram")]
@@ -1782,9 +1790,12 @@ impl App {
         if let Some(mut columns) = self.ui.view(cx, ids!(home_columns)).borrow_mut() {
             columns.layout.flow = if self.chat.compact { Flow::Down } else { Flow::right() };
         }
-        // The Persona list scrolls by itself, so it takes the height left under the page header.
-        if let Some(mut list) = self.ui.view(cx, ids!(persona_box)).borrow_mut() {
-            list.walk.height = Size::Fixed((self.chat.window_height - 230.0).max(260.0));
+        // These lists scroll by themselves, so each takes the height left under the page header.
+        let height = Size::Fixed((self.chat.window_height - 230.0).max(260.0));
+        for list in [ids!(persona_box), ids!(contact_box), ids!(session_box)] {
+            if let Some(mut list) = self.ui.view(cx, list).borrow_mut() {
+                list.walk.height = height;
+            }
         }
     }
 }

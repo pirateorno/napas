@@ -472,10 +472,14 @@ impl App {
             self.ui
                 .view(cx, ids!(schedule_menu))
                 .set_visible(cx, scheduling);
-            self.ui.button(cx, ids!(send)).set_visible(cx, !chat.voice.recording());
+            self.ui.button(cx, ids!(send)).set_visible(cx, !chat.voice.recording() || chat.voice.reviewing());
             self.ui
                 .button(cx, ids!(send_more))
                 .set_visible(cx, available && !chat.voice.recording());
+            // Rounded on the right only when the arrow is not there.
+            let right = if available && !chat.voice.recording() { 1.0 } else { 10.0 };
+            let mut send = self.ui.widget(cx, ids!(send));
+            script_apply_eval!(cx, send, { draw_bg +: { right: #(right) } });
             self.ui
                 .button(cx, ids!(schedule_submit))
                 .set_enabled(cx, !pending);
@@ -487,7 +491,7 @@ impl App {
             self.ui
                 .button(cx, ids!(choose_sticker))
                 .set_visible(cx, composing && !recording && self.can_pick_sticker());
-            // Voice notes go out immediately: no scheduling, silent mode or attachment.
+            // Voice notes take no scheduling, silent mode or attachment.
             let attachment = self
                 .chat
                 .channel
@@ -496,11 +500,7 @@ impl App {
             let can_record = self.can_pick_sticker() && !attachment && !self.chat.quiet;
             self.ui
                 .button(cx, ids!(record_voice))
-                .set_visible(cx, composing && (recording || can_record));
-            self.ui.button(cx, ids!(record_round)).set_visible(
-                cx,
-                composing && !recording && can_record && camera::ROUNDS_SUPPORTED,
-            );
+                .set_visible(cx, composing && !self.chat.voice.reviewing() && (recording || can_record));
         }
         self.ui
             .view(cx, ids!(compose_context))

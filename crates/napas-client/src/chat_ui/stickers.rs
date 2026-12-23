@@ -482,6 +482,16 @@ impl App {
                     continue;
                 };
                 for (item, key) in picker.items[range.clone()].iter().zip(TILES) {
+                    if row.widget(cx, key).button(cx, ids!(sticker_send)).clicked(actions)
+                        && picker.previews.get(&item.id()).is_some_and(Option::is_none)
+                    {
+                        // × is a failed download: a click asks for it again.
+                        let id = item.id();
+                        self.chat.picker.previews.remove(&id);
+                        self.chat.picker.order.retain(|old| *old != id);
+                        self.ui.portal_list(cx, ids!(sticker_tiles)).redraw(cx);
+                        return true;
+                    }
                     if row
                         .widget(cx, key)
                         .button(cx, ids!(sticker_send))

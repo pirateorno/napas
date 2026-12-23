@@ -1,4 +1,9 @@
+mod gif;
 mod webm;
+
+pub(super) fn gif(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
+    gif::render(bytes, thumbnail)
+}
 
 pub(super) fn webm(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
     webm::render(bytes, thumbnail)
@@ -22,8 +27,8 @@ fn atlas(
     seconds: f64,
     mut render: impl FnMut(usize) -> Option<ImageBuffer>,
 ) -> Option<ImageBuffer> {
-    if !(1..=SIDE).contains(&width)
-        || !(1..=SIDE).contains(&height)
+    if !(1..=gif::MAX_SIDE).contains(&width)
+        || !(1..=gif::MAX_SIDE).contains(&height)
         || !(1..=3 * FPS).contains(&count)
     {
         return None;
@@ -41,8 +46,16 @@ fn atlas(
         num_frames: count,
         frame_delays: vec![seconds / count as f64; count],
     });
+    let mut last = render(0)?;
     for i in 0..count {
-        let frame = render(i)?;
+        // A frame that failed or ran out of time holds the previous one: a sticker
+        // that stops moving beats no sticker.
+        if i > 0
+            && let Some(frame) = render(i)
+        {
+            last = frame;
+        }
+        let frame = &last;
         if (frame.width, frame.height) != (width, height) {
             return None;
         }
@@ -117,19 +130,19 @@ fn render_tgs(
     thumbnail: bool,
 ) -> Option<ImageBuffer> {
     let seconds = animation.duration_seconds();
-    if animation.width != 512
-        || animation.height != 512
+    if animation.width == 0
+        || animation.width != animation.height
         || !(1.0..=60.0).contains(&animation.frame_rate)
         || !seconds.is_finite()
         || seconds <= 0.0
-        || seconds > 3.0
+        || seconds > 10.0
         || animation.layers.is_empty()
     {
         return None;
     }
     let mut count = (seconds * animation.frame_rate.min(FPS as f32))
         .round()
-        .max(1.0) as usize;
+        .clamp(1.0, (3 * FPS) as f32) as usize;
     let mut config = RenderConfig::default();
     let side = if thumbnail { TILE_SIDE } else { SIDE };
     config.scale = side as f32 / animation.width as f32;
@@ -213,9 +226,34 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_later_frame_holds_the_previous_one() {
+        let frame = |i: usize| {
+            (i < 2).then(|| {
+                let mut image = ImageBuffer::default();
+                (image.width, image.height, image.data) = (1, 1, vec![i as u32 + 7]);
+                image
+            })
+        };
+        assert_eq!(super::atlas(1, 1, 4, 1.0, frame).unwrap().data, [7, 8, 8, 8]);
+        assert!(super::atlas(1, 1, 4, 1.0, |_| None).is_none());
+    }
+
+    #[test]
+    #[ignore = "reads sources/, which is not in the repository"]
+    fn telegram_desktop_animations_decode() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../sources/tdesktop-dev/Telegram/Resources/animations");
+        for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "tgs")) {
+            let bytes = std::fs::read(file.path()).unwrap();
+            let started = std::time::Instant::now();
+            let ok = tgs(&bytes, false).is_some();
+            println!("{} {:?} {} {}", if ok { "ok" } else { "FAIL" }, started.elapsed(), bytes.len(), file.file_name().display());
+        }
+    }
+
+    #[test]
     fn tgs_rejects_corrupt_or_excessive_input() {
         assert!(tgs(&[31, 139, 0], false).is_none());
-        assert!(tgs(&gzip(&MOTION.replace("\"op\":30", "\"op\":300")), false).is_none());
+        assert!(tgs(&gzip(&MOTION.replace("\"op\":30", "\"op\":330")), false).is_none());
         assert!(tgs(&gzip(&MOTION.replace("\"w\":512", "\"w\":99999")), false).is_none());
         assert!(tgs(&gzip(&(MOTION.to_owned() + &" ".repeat(JSON_LIMIT))), false).is_none());
     }

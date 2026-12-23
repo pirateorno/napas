@@ -810,6 +810,16 @@ impl Live {
             }
             request @ (Request::PostPreview(_, _, _, Some(_), _, _) | Request::PackPreview(..)) => {
                 let gif = matches!(&request, Request::PackPreview(_,item) if item.is_gif());
+                // What comes after the first picture: the moving GIF, or a still for a sticker
+                // that could not be drawn.
+                let after = match &request {
+                    Request::PackPreview(_, item) if gif => Box::pin(self.client.pack_gif(item.clone())) as StickerDownload,
+                    Request::PackPreview(_, item) => Box::pin(self.client.pack_still(item.clone())) as _,
+                    Request::PostPreview(_, channel, id, ..) => {
+                        Box::pin(self.client.sticker_still(channel.clone(), id.clone())) as _
+                    }
+                    _ => unreachable!(),
+                };
                 let (generation, document_id, message, remote) = match request {
                     Request::PostPreview(rev, channel, id, Some(doc), _, _) => {
                         let remote = self.client.sticker_bytes(channel, id.clone(), doc);
@@ -830,6 +840,8 @@ impl Live {
                 })) << 64)
                     | u128::from(document_id as u64);
                 let cached = self.store.media().get(key).ok().flatten();
+                let movie_key = gif_key(document_id);
+                let movie = gif.then(|| self.store.media().get(movie_key).ok().flatten()).flatten();
                 let slots = if message.is_some() {
                     self.chat_slots.clone()
                 } else {
@@ -837,10 +849,14 @@ impl Live {
                 };
                 let output = output.clone();
                 let handle = previews.spawn(async move {
+                    if let Some(image) = cached_gif(movie, slots.clone(), true).await {
+                        publish(&output, Response::PackPreview(generation, document_id, Some(image)));
+                        return None;
+                    }
                     let load = load_cached_image(
                         cached,
                         remote,
-                        slots,
+                        slots.clone(),
                         napas_telegram::MAX_STICKER_BYTES,
                         if gif {
                             |bytes| crate::telegram_media::image_buffer(bytes, 160)
@@ -852,21 +868,23 @@ impl Live {
                     );
                     let (preview, write) = match tokio::time::timeout(RPC_TIMEOUT, load).await {
                         Ok(Ok((image, bytes))) => (Some(image), bytes.map(|bytes| (key, bytes))),
+                        _ if !gif => {
+                            let still = load_cached_image(None::<std::io::Empty>, after, slots, napas_telegram::MAX_STICKER_BYTES, |bytes| {
+                                crate::telegram_media::image_buffer(bytes, 160)
+                            });
+                            let still = tokio::time::timeout(RPC_TIMEOUT, still).await;
+                            // Not cached: the next look tries the real sticker again.
+                            let image = still.ok().and_then(Result::ok).map(|(image, _)| image);
+                            publish(&output, sticker_reply(generation, document_id, message, image));
+                            return None;
+                        }
                         _ => (None, None),
                     };
-                    let reply = match message {
-                        Some(id) => Response::PostPreview(
-                            generation,
-                            id,
-                            None,
-                            preview.map(|image| DecodedPostPreview {
-                                image: Some(image),
-                                link: None,
-                            }),
-                        ),
-                        None => Response::PackPreview(generation, document_id, preview),
-                    };
-                    publish(&output, reply);
+                    publish(&output, sticker_reply(generation, document_id, message, preview));
+                    if gif && let Some((image, bytes)) = load_gif(after, slots, true).await {
+                        publish(&output, Response::PackPreview(generation, document_id, Some(image)));
+                        return Some((movie_key, bytes));
+                    }
                     write
                 });
                 if picker_revision.is_some() {
@@ -939,8 +957,25 @@ impl Live {
                 let cached = key.and_then(|key| self.store.media().get(key).ok().flatten());
                 let slots = self.chat_slots.clone();
                 let output = output.clone();
+                let gif = self.store.chat_message(&id).ok().flatten().and_then(|row| gif_document(&row.message)).map(|document| {
+                    let key = gif_key(document);
+                    let cached = self.store.media().get(key).ok().flatten();
+                    (key, cached, self.client.gif_bytes(&channel, &id, revealed))
+                });
                 let preview = self.client.post_preview(channel, id.clone(), revealed);
                 previews.spawn(async move {
+                    let moving = |image| {
+                        let preview = DecodedPostPreview { image: Some(image), link: None };
+                        Response::PostPreview(generation, id.clone(), revealed, Some(preview))
+                    };
+                    let mut movie = None;
+                    if let Some((key, cached, remote)) = gif {
+                        if let Some(image) = cached_gif(cached, slots.clone(), false).await {
+                            publish(&output, moving(image));
+                            return None;
+                        }
+                        movie = allowed.then_some((key, remote, slots.clone()));
+                    }
                     let result = tokio::time::timeout(RPC_TIMEOUT, async {
                         let slot = slots.acquire_owned().await.ok()?;
                         let hit = match cached {
@@ -979,8 +1014,15 @@ impl Live {
                     let (result, write) = result.map_or((None, None), |(preview, write)| (Some(preview), write));
                     publish(
                         &output,
-                        Response::PostPreview(generation, id, revealed, result),
+                        Response::PostPreview(generation, id.clone(), revealed, result),
                     );
+                    if let Some((key, remote, slots)) = movie
+                        && let Some((image, bytes)) = load_gif(remote, slots, false).await
+                    {
+                        publish(&output, moving(image));
+                        // Opened spoilers stay out of the cache.
+                        return revealed.is_none().then_some((key, bytes));
+                    }
                     write
                 });
                 return;
@@ -1696,6 +1738,80 @@ pub(super) fn merge_users(snapshot: &mut StateSnapshot, users: &mut Vec<UnifiedU
 const MAX_USERS: usize = 5000;
 
 /// Biggest post preview kept on disk: a 2 MiB image document plus the link text.
+/// A GIF is far larger than a preview, and a slow one keeps its still picture meanwhile.
+const GIF_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn gif_key(document: i64) -> u128 {
+    (u128::from(u64::from_be_bytes(*b"tggifmp4")) << 64) | u128::from(document as u64)
+}
+
+/// The document id of a message's GIF: `gif:<id>`, or `spoiler:<id>:gif`.
+fn gif_document(message: &napas_core::model::UnifiedMessage) -> Option<i64> {
+    message.attachments.iter().find_map(|file| {
+        let remote = file.id.remote.as_str();
+        let id = remote.strip_prefix("gif:").or_else(|| remote.strip_prefix("spoiler:")?.strip_suffix(":gif"))?;
+        id.parse().ok()
+    })
+}
+
+fn gif_decoder(tile: bool) -> fn(&[u8]) -> Option<ImageBuffer> {
+    if tile { crate::telegram_media::gif_thumbnail } else { crate::telegram_media::gif_buffer }
+}
+
+async fn cached_gif(file: Option<impl Read + Send + 'static>, slots: Arc<Semaphore>, tile: bool) -> Option<ImageBuffer> {
+    let file = file?;
+    let missing = std::future::ready(Err(napas_telegram::TelegramError::MediaUnavailable));
+    let load = load_cached_image(Some(file), missing, slots, napas_telegram::MAX_GIF_BYTES, gif_decoder(tile));
+    load.await.ok().map(|(image, _)| image)
+}
+
+async fn load_gif(
+    remote: impl Future<Output = napas_telegram::Result<Vec<u8>>>,
+    slots: Arc<Semaphore>,
+    tile: bool,
+) -> Option<(ImageBuffer, Vec<u8>)> {
+    // `load_cached_image` gives an RPC 20 seconds, so the file is fetched here.
+    let bytes = {
+        let _slot = slots.clone().acquire_owned().await.ok()?;
+        tokio::time::timeout(GIF_TIMEOUT, remote).await.ok()?.ok()?
+    };
+    let _slot = slots.acquire_owned().await.ok()?;
+    tokio::task::spawn_blocking(move || Some((gif_decoder(tile)(&bytes)?, bytes))).await.ok().flatten()
+}
+
+fn sticker_reply(generation: u64, document: i64, message: Option<EntityId>, image: Option<ImageBuffer>) -> Response {
+    match message {
+        Some(id) => {
+            let preview = image.map(|image| DecodedPostPreview { image: Some(image), link: None });
+            Response::PostPreview(generation, id, None, preview)
+        }
+        None => Response::PackPreview(generation, document, image),
+    }
+}
+
+#[test]
+fn gif_ids_come_from_plain_and_spoiler_attachments() {
+    let service = napas_core::model::ServiceId("telegram".into());
+    let id = |remote: &str| EntityId { service: service.clone(), remote: remote.into() };
+    let message = |remote: &str| napas_core::model::UnifiedMessage {
+        id: id("message:1"),
+        channel: id("user:1"),
+        author: id("user:1"),
+        sent_at_unix_ms: 0,
+        body: String::new(),
+        attachments: vec![napas_core::model::UnifiedAttachment {
+            id: id(remote),
+            filename: String::new(),
+            url: String::new(),
+            content_type: None,
+            size_bytes: 1,
+        }],
+    };
+    assert_eq!(gif_document(&message("gif:-7")), Some(-7));
+    assert_eq!(gif_document(&message("spoiler:42:gif")), Some(42));
+    assert_eq!(gif_document(&message("spoiler:42:photo")), None);
+}
+
 const MAX_CACHED_POST_PREVIEW: usize = 2 * 1024 * 1024 + 64 * 1024;
 
 /// A post preview as one `MediaCache` entry: a flags byte (1 = link, 2 = image), the link's four

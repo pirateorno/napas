@@ -24,6 +24,14 @@ pub(super) fn sticker_thumbnail(bytes: &[u8]) -> Option<ImageBuffer> {
     decode_sticker(bytes, true)
 }
 
+pub(super) fn gif_buffer(bytes: &[u8]) -> Option<ImageBuffer> {
+    animation::gif(bytes, false)
+}
+
+pub(super) fn gif_thumbnail(bytes: &[u8]) -> Option<ImageBuffer> {
+    animation::gif(bytes, true)
+}
+
 fn decode_sticker(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
     if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         return animation::webm(bytes, thumbnail);

@@ -23,6 +23,8 @@ pub(crate) enum Modal {
     Poll(super::polls::PollForm),
     NewChat(super::new_chat::NewChatForm),
     Forward(super::forward::ForwardPicker),
+    /// The account's own card.
+    Me,
     /// Link inspector for this web link.
     #[cfg(all(windows, feature = "link-inspector"))]
     Link(String),
@@ -396,6 +398,7 @@ impl App {
         self.ui.view(cx, ids!(moderation_page)).set_visible(cx, matches!(modal, Some(Modal::Moderation { .. })));
         self.ui.view(cx, ids!(poll_page)).set_visible(cx, matches!(modal, Some(Modal::Poll(_))));
         self.ui.view(cx, ids!(new_chat_page)).set_visible(cx, matches!(modal, Some(Modal::NewChat(_))));
+        self.ui.view(cx, ids!(me_page)).set_visible(cx, matches!(modal, Some(Modal::Me)));
         self.ui.view(cx, ids!(forward_page)).set_visible(cx, matches!(modal, Some(Modal::Forward(_))));
         #[cfg(all(windows, feature = "link-inspector"))]
         self.ui.view(cx, ids!(link_page)).set_visible(cx, matches!(modal, Some(Modal::Link(_))));
@@ -426,6 +429,10 @@ impl App {
                 self.render_new_chat(cx);
                 "Новый чат".to_owned()
             }
+            Some(Modal::Me) => {
+                self.render_my_profile(cx);
+                "Мой профиль".to_owned()
+            }
             Some(Modal::Forward(picker)) => {
                 self.render_forward(cx, picker);
                 "Переслать".to_owned()
@@ -438,6 +445,9 @@ impl App {
     }
 
     pub(crate) fn modal_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        if self.my_profile_actions(cx, actions) {
+            return true;
+        }
         #[cfg(all(windows, feature = "link-inspector"))]
         if self.inspector_actions(cx, actions) {
             return true;

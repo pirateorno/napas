@@ -37,6 +37,8 @@ pub use session::{LoginState, QrLogin, TelegramSession, qr_refresh_in};
 pub const MAX_WEBM_STICKER_BYTES: usize = 256 * 1024;
 pub const MAX_TGS_BYTES: usize = 64 * 1024;
 pub const MAX_STICKER_BYTES: usize = 512 * 1024;
+/// GIFs play from memory; a larger one keeps its still picture.
+pub const MAX_GIF_BYTES: usize = 8 * 1024 * 1024;
 
 pub type Result<T> = std::result::Result<T, TelegramError>;
 

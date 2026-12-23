@@ -316,6 +316,7 @@ impl App {
                 about: field(ids!(own_about)),
                 username: field(ids!(own_username)).trim_start_matches('@').to_owned(),
                 phone: old.phone.clone(),
+                birthday: old.birthday.clone(),
             };
             if profile.first_name.is_empty() {
                 self.own_status(cx, "Имя не может быть пустым");
@@ -372,6 +373,60 @@ impl App {
             .set_text(cx, own.map_or("", |own| own.phone.as_str()));
     }
 
+    /// The profile button of the rail: the account's card over the chats.
+    pub(super) fn open_my_profile(&mut self, cx: &mut Cx) {
+        self.chat.modal = Some(super::overlays::Modal::Me);
+        self.ui.label(cx, ids!(me_status)).set_visible(cx, false);
+        self.edit_own_profile(cx, crate::chat_worker::OwnProfileEdit::Load, "Загружаю профиль…");
+        self.render_overlays(cx);
+    }
+
+    pub(super) fn render_my_profile(&self, cx: &mut Cx) {
+        let user = self.chat.snapshot.users.first();
+        let name = user.map_or("", |user| user.display_name.as_str());
+        let avatar = self.ui.widget(cx, ids!(me_avatar));
+        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        avatar.label(cx, ids!(avatar)).set_text(cx, &initial);
+        bind_avatar_photo(cx, &avatar, user.and_then(|user| self.chat.photos.get(&user.id).cloned().flatten()));
+        self.ui.label(cx, ids!(me_name)).set_text(cx, name);
+        let own = self.chat.own_profile.clone().unwrap_or_default();
+        let username = if own.username.is_empty() { String::new() } else { format!("@{}", own.username) };
+        let id = user.map_or(String::new(), |user| user.id.remote.rsplit(':').next().unwrap_or_default().to_owned());
+        for (label, text) in [
+            (ids!(me_phone), own.phone),
+            (ids!(me_username), username),
+            (ids!(me_birthday), own.birthday),
+            (ids!(me_about), own.about),
+            (ids!(me_id), id),
+        ] {
+            let label = self.ui.label(cx, label);
+            label.set_text(cx, if text.is_empty() { "—" } else { &text });
+        }
+        self.ui.widget(cx, ids!(message_overlay)).redraw(cx);
+    }
+
+    pub(super) fn my_profile_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        if !matches!(self.chat.modal, Some(super::overlays::Modal::Me)) {
+            return false;
+        }
+        for (button, page) in [
+            (ids!(me_edit), super::settings::SettingsPage::Profile),
+            (ids!(me_settings), super::settings::SettingsPage::Look),
+        ] {
+            if self.ui.button(cx, button).clicked(actions) {
+                self.close_modal(cx);
+                self.open_settings(cx, page);
+                return true;
+            }
+        }
+        if self.ui.button(cx, ids!(me_saved)).clicked(actions) {
+            self.close_modal(cx);
+            self.open_saved_messages(cx);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn edit_own_profile(
         &mut self,
         cx: &mut Cx,
@@ -406,12 +461,19 @@ impl App {
                 self.chat.own_profile = Some(profile);
                 self.own_status(cx, "");
                 self.render_settings_header(cx);
+                self.render_my_profile(cx);
             }
             Ok(None) => {
                 self.own_status(cx, "Сохранено");
                 self.render_settings_header(cx);
             }
-            Err(error) => self.own_status(cx, &format!("Не удалось: {error}")),
+            Err(error) => {
+                let text = format!("Не удалось: {error}");
+                let status = self.ui.label(cx, ids!(me_status));
+                status.set_text(cx, &text);
+                status.set_visible(cx, true);
+                self.own_status(cx, &text);
+            }
         }
     }
 }

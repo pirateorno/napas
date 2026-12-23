@@ -206,9 +206,13 @@ impl App {
             return;
         }
         if self.ui.button(cx, ids!(home_service)).clicked(actions)
-            || self.ui.button(cx, ids!(telegram_profile)).clicked(actions)
         {
             self.show_home(cx, true);
+            return;
+        }
+        #[cfg(feature = "telegram")]
+        if self.ui.button(cx, ids!(telegram_profile)).clicked(actions) {
+            self.open_my_profile(cx);
             return;
         }
         if self.chat.home {
@@ -239,7 +243,6 @@ impl App {
             || self.schedule_actions(cx, actions)
             || self.share_actions(cx, actions)
             || self.voice_actions(cx, actions)
-            || self.camera_actions(cx, actions)
             || self.link_actions(cx, actions)
             || self.sticker_actions(cx, actions)
             || self.telegram_attachment_actions(cx, actions)

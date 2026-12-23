@@ -179,6 +179,14 @@ pub struct OwnProfile {
     pub username: String,
     /// Read-only here; shown with a leading +.
     pub phone: String,
+    /// Read-only here: `02.11` or `02.11.2000`, empty when not set.
+    pub birthday: String,
+}
+
+fn birthday_text(birthday: Option<tl::enums::Birthday>) -> String {
+    let Some(tl::enums::Birthday::Birthday(date)) = birthday else { return String::new() };
+    let year = date.year.map(|year| format!(".{year}")).unwrap_or_default();
+    format!("{:02}.{:02}{year}", date.day, date.month)
 }
 
 impl TelegramClient {
@@ -200,6 +208,7 @@ impl TelegramClient {
             Ok(OwnProfile {
                 first_name: me.first_name().unwrap_or_default().to_owned(),
                 last_name: me.last_name().unwrap_or_default().to_owned(),
+                birthday: birthday_text(about.birthday),
                 about: about.about.unwrap_or_default(),
                 username: me.username().unwrap_or_default().to_owned(),
                 phone: me.phone().map(|p| format!("+{p}")).unwrap_or_default(),

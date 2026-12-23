@@ -257,6 +257,20 @@ impl TelegramClient {
         }
     }
 
+    /// The whole GIF of the picker.
+    pub fn pack_gif(&self, gif: PackSticker) -> impl Future<Output = Result<Vec<u8>>> + use<> {
+        let client = self.client.clone();
+        async move { download_photo_bytes(&client, gif.document(), crate::MAX_GIF_BYTES).await }
+    }
+
+    /// Telegram's own still picture of a sticker, for one that cannot be drawn.
+    pub fn pack_still(&self, sticker: PackSticker) -> impl Future<Output = Result<Vec<u8>>> + use<> {
+        let client = self.client.clone();
+        async move {
+            media_thumb(&client, sticker.document().thumbs()).await.ok_or(TelegramError::MediaUnavailable)
+        }
+    }
+
     pub fn send_sticker(
         &self,
         row: &ChatMessage,

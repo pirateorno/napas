@@ -4,6 +4,12 @@
 use super::*;
 use crate::skin::{self, Skin};
 
+const MENU_PREFS: [(&[LiveId], u8); 3] = [
+    (ids!(menu_translate_on), crate::menu_prefs::TRANSLATE),
+    (ids!(menu_remind_on), crate::menu_prefs::REMIND),
+    (ids!(menu_debug_on), crate::menu_prefs::DEBUG),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsPage {
     Look,
@@ -112,6 +118,13 @@ impl App {
             open_link(cx, &folder.display().to_string());
             return true;
         }
+        for (id, pref) in MENU_PREFS {
+            if let Some(on) = self.ui.check_box(cx, id).changed(actions) {
+                crate::menu_prefs::set(pref, on);
+                self.mark_skin(cx);
+                return true;
+            }
+        }
         for (page, tab, ..) in APP_PAGES.into_iter().chain(TELEGRAM_PAGES) {
             if self.ui.button(cx, tab).clicked(actions) {
                 self.open_settings(cx, page);
@@ -170,6 +183,11 @@ impl App {
             (ids!(weather_rain), weather == 2.0),
         ] {
             set_selected(cx, self.ui.button(cx, id), on, Animate::No);
+        }
+        for (id, pref) in MENU_PREFS {
+            let (toggle, on) = (self.ui.check_box(cx, id), crate::menu_prefs::on(pref));
+            toggle.set_active(cx, on, Animate::No);
+            toggle.set_text(if on { "Вкл" } else { "Выкл" });
         }
     }
 }

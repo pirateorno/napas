@@ -135,25 +135,28 @@ impl App {
         }
     }
 
-    pub(super) fn camera_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
-        if !self.ui.button(cx, ids!(record_round)).clicked(actions) {
-            return false;
-        }
-        if self.chat.voice.recording() {
-            return true;
-        }
+    /// The held record button in round mode: asks for the camera and starts.
+    pub(super) fn begin_round(&mut self, cx: &mut Cx) {
         if self.chat.camera.permission.is_none() {
             if cfg!(target_os = "macos") {
                 let request = cx.request_permission(Permission::Camera);
                 if request != 0 {
                     self.chat.camera.permission = Some(request);
-                    return true;
+                    return;
                 }
             }
             self.start_round(cx);
         }
         self.refresh_chat(cx);
-        true
+    }
+
+    /// Turns the camera off and keeps the recorded round for «Отправить».
+    pub(super) fn pause_camera(&mut self, cx: &mut Cx) {
+        if self.chat.camera.active {
+            cx.use_video_input(&[]);
+            cx.stop_timer(self.chat.camera.timer);
+            self.chat.camera.timer = Timer::default();
+        }
     }
 
     /// Lists the cameras once: Makepad lists them for the first camera consumer.
@@ -176,7 +179,7 @@ impl App {
     }
 
     pub(super) fn start_round(&mut self, cx: &mut Cx) {
-        if self.chat.voice.recording() || !self.can_compose_telegram() {
+        if self.chat.voice.recording() || !self.chat.voice.pressed || !self.can_compose_telegram() {
             return;
         }
         if !self.devices_ready(cx, voice::Waiting::Round) {
@@ -267,7 +270,7 @@ impl App {
                 "Камера не присылает кадры: проверьте, что она не занята и доступ к ней разрешён",
             );
         } else if seconds >= round::MAX_SECONDS as f64 {
-            self.finish_recording(cx);
+            self.hold_recording(cx);
         }
     }
 

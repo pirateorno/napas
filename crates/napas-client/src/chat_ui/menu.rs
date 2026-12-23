@@ -1,6 +1,7 @@
 //! Message context menu, quick reactions, forwarding and the detail overlay.
 
 use super::*;
+use crate::menu_prefs;
 
 impl ChatUi {
     pub(super) fn can_delete_message(&self, row: &ChatMessage) -> bool {
@@ -106,10 +107,19 @@ impl App {
                         area_contains(cx, *area, mouse.abs).then(|| id.clone())
                     })
                 {
-                    self.toggle_selected(cx, message);
+                    self.toggle_selected(cx, message.clone());
+                    self.chat.right_press = Some(RightPress {
+                        message,
+                        primary: true,
+                        inside: false,
+                        at: mouse.abs,
+                        base: self.chat.selected.clone(),
+                        dragging: false,
+                    });
                     return true;
                 }
-                if !mouse.button.is_secondary()
+                let primary = mouse.button.is_primary();
+                if !(mouse.button.is_secondary() || primary)
                     || !self.ui.view(cx, ids!(chat_root)).visible()
                     || !self.chat.query.is_empty()
                     || !area_contains(cx, self.ui.portal_list(cx, ids!(chat)).area(), mouse.abs)
@@ -118,30 +128,49 @@ impl App {
                 {
                     return false;
                 }
-                let Some(message) =
-                    self.chat.message_areas.iter().find_map(|(id, area)| {
-                        area_contains(cx, *area, mouse.abs).then(|| id.clone())
-                    })
+                let hit = self.chat.message_areas.iter().find_map(|(id, area)| {
+                    area_contains(cx, *area, mouse.abs).then(|| id.clone())
+                });
+                let inside = hit.is_some();
+                let list = self.ui.portal_list(cx, ids!(chat)).area().clipped_rect(cx);
+                // The right edge is the scroll bar.
+                let beside = primary && mouse.abs.x < list.pos.x + list.size.x - 14.0;
+                let Some(message) = hit.or_else(|| beside.then(|| self.message_beside(cx, mouse.abs.y)).flatten())
                 else {
                     return false;
                 };
                 self.chat.right_press = Some(RightPress {
                     message,
+                    primary,
+                    inside,
                     at: mouse.abs,
                     base: self.chat.selected.clone(),
                     dragging: false,
                 });
-                true
+                // A left press still reaches links, buttons and text.
+                !primary
             }
             Event::MouseMove(mouse) if self.chat.right_press.is_some() => {
-                let press = self.chat.right_press.as_mut().unwrap();
-                if !press.dragging && (mouse.abs - press.at).length() < 6.0 {
-                    return true;
-                }
-                press.dragging = true;
-                let under = self.chat.message_areas.iter().find_map(|(id, area)| {
+                let mut under = self.chat.message_areas.iter().find_map(|(id, area)| {
                     area_contains(cx, *area, mouse.abs).then(|| id.clone())
                 });
+                let press = self.chat.right_press.as_ref().unwrap();
+                let primary = press.primary;
+                if primary {
+                    under = under.or_else(|| self.message_beside(cx, mouse.abs.y));
+                }
+                if !press.dragging {
+                    let near = (mouse.abs - press.at).length() < 6.0;
+                    let own_text = press.inside && under.as_ref().is_none_or(|id| *id == press.message);
+                    if near || (primary && own_text) {
+                        return !primary;
+                    }
+                    if primary {
+                        // Drops the text selection the drag began with.
+                        cx.set_key_focus(Area::Empty);
+                    }
+                }
+                self.chat.right_press.as_mut().unwrap().dragging = true;
                 if let Some(under) = under {
                     let press = self.chat.right_press.as_ref().unwrap();
                     let selected = drag_range(&self.chat.rows, &press.message, &under, &press.base);
@@ -152,6 +181,13 @@ impl App {
                     }
                 }
                 true
+            }
+            Event::MouseUp(mouse)
+                if mouse.button.is_primary() && self.chat.right_press.as_ref().is_some_and(|press| press.primary) =>
+            {
+                self.chat.right_press = None;
+                // The widget under the press still has to see the button come up.
+                false
             }
             Event::MouseUp(mouse) if mouse.button.is_secondary() && self.chat.right_press.is_some() => {
                 let press = self.chat.right_press.take().unwrap();
@@ -212,6 +248,16 @@ impl App {
         }
     }
 
+    /// The message level with `y`, for a pointer in the empty space beside the bubbles.
+    fn message_beside(&self, cx: &Cx, y: f64) -> Option<EntityId> {
+        let gap = |area: &Area| {
+            let rect = area.is_valid(cx).then(|| area.clipped_rect(cx)).filter(|rect| rect.size.y > 0.0)?;
+            Some((rect.pos.y - y).max(y - rect.pos.y - rect.size.y).max(0.0))
+        };
+        let areas = self.chat.message_areas.iter();
+        areas.filter_map(|(id, area)| Some((gap(area)?, id))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id.clone())
+    }
+
     pub(crate) fn show_message_menu(
         &mut self,
         cx: &mut Cx,
@@ -239,6 +285,17 @@ impl App {
         else {
             return;
         };
+        // TextFlow clears the selection when the menu takes keyboard focus.
+        let selected = self
+            .ui
+            .portal_list(cx, ids!(chat))
+            .get_item(index)
+            .and_then(|(_, item)| {
+                item.html(cx, ids!(message))
+                    .borrow()
+                    .map(|html| html.text_flow.selected_text())
+            })
+            .unwrap_or_default();
         let own = self.chat.owned(&row.message.author);
         let busy = self.chat.pending.contains_key(message) || self.chat.saving.contains(message);
         let deleted = row.deleted_at_ms.is_some();
@@ -258,19 +315,13 @@ impl App {
                     && !busy
                     && !deleted
                     && !self.chat.read_only()
-                    && !row
-                        .extras
-                        .original_text
-                        .as_deref()
-                        .unwrap_or(&row.message.body)
-                        .trim()
-                        .is_empty(),
+                    && !selected.trim().is_empty(),
             ),
             (ids!(menu_copy), main),
-            (ids!(menu_debug), main),
+            (ids!(menu_debug), main && menu_prefs::on(menu_prefs::DEBUG)),
             (ids!(menu_forward), main && telegram),
             (ids!(menu_select), main && !deleted),
-            (ids!(menu_remind), main && telegram && !busy && !deleted),
+            (ids!(menu_remind), main && telegram && !busy && !deleted && menu_prefs::on(menu_prefs::REMIND)),
             (ids!(remind_20), !main),
             (ids!(remind_60), !main),
             (ids!(remind_180), !main),
@@ -354,17 +405,6 @@ impl App {
             .button(cx, ids!(menu_edit))
             .set_enabled(cx, !busy && !deleted && !self.chat.read_only());
         self.ui.button(cx, ids!(menu_delete)).set_enabled(cx, !busy);
-        // TextFlow clears the selection when the menu takes keyboard focus.
-        let selected = self
-            .ui
-            .portal_list(cx, ids!(chat))
-            .get_item(index)
-            .and_then(|(_, item)| {
-                item.html(cx, ids!(message))
-                    .borrow()
-                    .map(|html| html.text_flow.selected_text())
-            })
-            .unwrap_or_default();
         self.chat.message_menu = Some(MessageMenu {
             selected,
             message: message.clone(),

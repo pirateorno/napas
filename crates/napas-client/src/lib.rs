@@ -9,6 +9,7 @@ mod link_worker;
 mod skin;
 mod login_ui;
 mod login_worker;
+mod menu_prefs;
 #[cfg(feature = "telegram")]
 mod round;
 #[cfg(feature = "telegram")]
@@ -182,15 +183,15 @@ script_mod! {
         // glass) softens the ribbon edges and dims the crest.
         backdrop: fn(p, frost, dark) {
             let soft = 0.18 + frost * 0.002;
-            let sky = mix(mix(#eaf1fb, #x1a2947, dark), mix(#c3d8f2, #x121d38, dark), smoothstep(0.0, 1100.0, p.y + p.x * 0.3));
+            let sky = mix(mix(#eaf1fb, #x101c30, dark), mix(#c3d8f2, #x0a1322, dark), smoothstep(0.0, 1100.0, p.y + p.x * 0.3));
             let r1 = 0.5 + 0.5 * sin(p.x * 0.0026 + p.y * 0.0041 + 1.3 * sin(p.x * 0.0019 - 0.6));
             let ribbon = smoothstep(0.5 - soft, 0.72 + soft, r1);
             let r2 = 0.5 + 0.5 * sin(p.x * 0.0044 - p.y * 0.0021 + 2.1 + 1.1 * cos(p.y * 0.0025));
             let ribbon_2 = smoothstep(0.55 - soft, 0.85 + soft, r2);
             let crest = exp(-pow((r1 - 0.66) / (0.06 + frost * 0.002), 2.0)) / (1.0 + frost * 0.04);
-            let blue = mix(sky, mix(#x7fb2f2, #x2f5596, dark), ribbon * 0.75);
-            let teal = mix(blue, mix(#a6e3dc, #x1f6076, dark), ribbon_2 * 0.6);
-            return mix(teal, mix(#ffffff, #x9cc0ff, dark), crest * mix(0.45, 0.12, dark));
+            let blue = mix(sky, mix(#x7fb2f2, #x1f4a80, dark), ribbon * 0.75);
+            let teal = mix(blue, mix(#a6e3dc, #x17525c, dark), ribbon_2 * 0.6);
+            return mix(teal, mix(#ffffff, #x6f9fd8, dark), crest * mix(0.45, 0.22, dark));
         }
     }
 
@@ -1065,13 +1066,16 @@ script_mod! {
     }
 
     let SendButton = Button{
-        width: 36, height: 36, margin: 0, padding: 0
+        width: 44, height: 36, margin: 0, padding: 0
         text: ""
         align: Align{ x: 0.5, y: 0.5 }
         icon_walk: Walk{ width: 18, height: 18 }
         draw_icon +: { color: #(skin::color(0xffffff, 0xffffff, 0xe0e0e0, 0x000000, 0xe6eef8, 0x1e395b)), svg: crate_resource("self:resources/icons/send-horizontal.svg") }
         draw_bg +: {
             color: (C_PRIMARY), color_hover: (C_PRIMARY_HOVER), color_down: (C_PRIMARY_DOWN), color_focus: (C_PRIMARY_HOVER)
+            // Corner radii; 1 on the side where the arrow joins.
+            left: uniform(10.0)
+            right: uniform(10.0)
             retro: uniform(RETRO)
             aero: uniform(AERO)
             dark: uniform(DARK)
@@ -1086,8 +1090,7 @@ script_mod! {
                     return sdf.result;
                 }
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                let center = self.rect_size * 0.5;
-                sdf.circle(center.x, center.y, min(center.x, center.y) - 0.75 - self.down * 0.75);
+                sdf.box_x(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, self.left, self.right);
                 let color = mix(mix(self.color, self.color_focus, self.focus), self.color_hover, self.hover);
                 sdf.fill_keep(mix(mix(color, self.color_down, self.down), #42464d, self.disabled));
                 sdf.stroke(mix(#ffffff00, #ffffff, self.focus * (1.0 - self.disabled)), 0.8);
@@ -1233,7 +1236,7 @@ script_mod! {
         music_pause := RoundAction{ width: 32, height: 32, text: "Пауза", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pause.svg") } }
         music_next := RoundAction{ width: 32, height: 32, text: "Следующий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-forward.svg") } }
     }
-    // Dynamic Island, black like the iPhone's: a pill that grows into a card.
+    // Dynamic Island in the colours of the chosen style: a pill that grows into a card.
     // Four equalizer bars; `phase` moves them while `playing` is 1.
     let IslandBars = View{
         width: 22, height: 16, show_bg: true
@@ -1265,6 +1268,7 @@ script_mod! {
         width: Fill, height: Fill, flow: Overlay, show_bg: true
         draw_bg +: {
             radius: uniform(19.0)
+            face: uniform(C_PANEL)
             retro: uniform(RETRO)
             aero: uniform(AERO)
             dark: uniform(DARK)
@@ -1281,7 +1285,7 @@ script_mod! {
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 let radius = min(self.radius, min(self.rect_size.x, self.rect_size.y) * 0.5);
                 sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, radius);
-                sdf.fill(#000000);
+                sdf.fill(self.face);
                 return sdf.result;
             }
         }
@@ -1322,7 +1326,7 @@ script_mod! {
                 island_controls := MusicControls{}
                 island_volume_row := View{
                     width: Fill, height: Fit, flow: Right, spacing: 6, align: Align{ x: 1.0, y: 0.5 }
-                    Icon{ icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: #ffffffb0, svg: crate_resource("self:resources/icons/volume-2.svg") } }
+                    Icon{ icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/volume-2.svg") } }
                     island_volume := IslandProgress{ width: 80 }
                 }
             }
@@ -1500,9 +1504,9 @@ script_mod! {
                                             width: Fill, height: 44, padding: Inset{ right: 4, top: 2 }
                                             align: Align{ x: 1.0, y: 0.0 }
                                             folder_badge := RoundedView{
-                                                width: Fit, height: 17, padding: Inset{ left: 4, right: 4 }
+                                                width: Fit, height: 19, padding: Inset{ left: 7, right: 7 }
                                                 align: Align{ x: 0.5, y: 0.5 }
-                                                draw_bg +: { color: (C_PRIMARY), border_radius: 99.0, border_size: 1.0, border_color: (C_PANEL) }
+                                                draw_bg +: { color: (C_PRIMARY), border_radius: 99.0, border_size: 0.0 }
                                                 folder_count := StrongLabel{ draw_text +: { color: #ffffff, text_style +: { font_size: 10.5 } } }
                                             }
                                         }
@@ -1686,6 +1690,8 @@ script_mod! {
                                 clip_x: true, clip_y: true
                                 reuse_items: true
                                 capture_overload: false
+                                // A mouse drag picks messages (`message_menu_event`); a finger still scrolls.
+                                drag_scrolling: #(cfg!(target_os = "android"))
                                 auto_tail: true
                                 align_top_when_empty: false
                                 SearchRow := View{
@@ -2107,10 +2113,16 @@ script_mod! {
                                             }
                                             record_cancel := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
                                             choose_sticker := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/sticker.svg") } }
-                                            record_round := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/video.svg") } }
                                             record_voice := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/mic.svg") } }
-                                            send := SendButton{}
-                                            send_more := RoundAction{ visible: false, width: 22, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-down.svg") } }
+                                            send_split := View{
+                                                width: Fit, height: Fit, flow: Right, spacing: 1
+                                                send := SendButton{}
+                                                send_more := SendButton{
+                                                    visible: false, width: 30, icon_walk: Walk{ width: 14, height: 14 }
+                                                    draw_icon +: { svg: crate_resource("self:resources/icons/chevron-down.svg") }
+                                                    draw_bg +: { left: 1.0 }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2448,6 +2460,30 @@ script_mod! {
                                             weather_rain := SelectorButton{ width: Fill, height: 34, text: "Дождь" }
                                         }
                                     }
+                                    ModuleCard{
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Перевод сообщений" }
+                                            SmallLabel{ width: Fill, text: "Пункт «Перевести» в меню сообщения." }
+                                        }
+                                        menu_translate_on := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
+                                    ModuleCard{
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Напоминания" }
+                                            SmallLabel{ width: Fill, text: "Пункт «Напомнить через…» в меню сообщения: Napas сам напомнит о нём. В официальном Telegram такого нет." }
+                                        }
+                                        menu_remind_on := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
+                                    ModuleCard{
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Режим отладки" }
+                                            SmallLabel{ width: Fill, text: "Пункт «Скопировать отладку» в меню сообщения. Нужен, чтобы разбирать ошибки." }
+                                        }
+                                        menu_debug_on := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
                                 }
                                 page_start := View{
                                     visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
@@ -2697,27 +2733,45 @@ script_mod! {
                                 settings_contacts_page := View{
                                     visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
                                     contacts_status := SmallLabel{ width: Fill, text: "" }
-                                    contact_list := PortalList{
+                                    contact_box := View{
                                         width: Fill, height: 360
-                                        clip_x: true, clip_y: true, reuse_items: true
-                                        ContactRow := View{
-                                            width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
-                                            contact_open := MessageMenuItem{ height: 40 }
-                                            contact_delete := IconAction{ text: "Удалить из контактов", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") } }
+                                        contact_list := PortalList{
+                                            width: Fill, height: Fill
+                                            clip_x: true, clip_y: true, reuse_items: true
+                                            ContactRow := View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                                View{
+                                                    width: Fill, height: 54, flow: Overlay
+                                                    contact_open := MessageMenuItem{ height: Fill }
+                                                    View{
+                                                        width: Fill, height: Fill, flow: Right, spacing: 12, align: Align{ y: 0.5 }, padding: Inset{ left: 8, right: 8 }
+                                                        contact_avatar := Avatar{ width: 40, height: 40 }
+                                                        View{
+                                                            width: Fill, height: Fit, flow: Down, spacing: 3
+                                                            contact_name := StrongLabel{ width: Fill }
+                                                            contact_presence := SmallLabel{ width: Fill }
+                                                        }
+                                                    }
+                                                }
+                                                contact_delete := IconAction{ text: "Удалить из контактов", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") } }
+                                            }
                                         }
                                     }
                                 }
                                 settings_sessions_page := View{
                                     visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
                                     sessions_status := SmallLabel{ width: Fill, text: "" }
-                                    session_list := PortalList{
+                                    session_box := View{
                                         width: Fill, height: 360
-                                        clip_x: true, clip_y: true, reuse_items: true
-                                        SessionRow := View{
-                                            width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
-                                            padding: Inset{ left: 12, right: 4, top: 6, bottom: 6 }
-                                            session_text := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                            session_end := SegmentButton{ text: "Завершить", width: 110, height: 30 }
+                                        session_list := PortalList{
+                                            width: Fill, height: Fill
+                                            clip_x: true, clip_y: true, reuse_items: true
+                                            SessionRow := View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                padding: Inset{ left: 12, right: 4, top: 6, bottom: 6 }
+                                                session_text := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                                session_end := SegmentButton{ text: "Завершить", width: 110, height: 30 }
+                                            }
                                         }
                                     }
                                 }
@@ -2913,28 +2967,28 @@ script_mod! {
                                 width: 208, height: Fit, visible: false
                                 FrostedSurface{
                                     flow: Down, padding: 8, spacing: 4
-                                    menu_quote := MessageMenuItem{ text: "Ответить с цитатой", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
                                     menu_reply := MessageMenuItem{ text: "Ответить", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
+                                    menu_quote := MessageMenuItem{ text: "Ответить с цитатой", draw_icon +: { svg: crate_resource("self:resources/icons/reply.svg") } }
+                                    menu_edit := MessageMenuItem{ text: "Изменить", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                    menu_pin := MessageMenuItem{ text: "Закрепить", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pin.svg") } }
                                     menu_copy := MessageMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
-                                    menu_debug := MessageMenuItem{ text: "Скопировать отладку", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
+                                    menu_translate := MessageMenuItem{ text: "Перевести", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/languages.svg") } }
                                     menu_forward := MessageMenuItem{ text: "Переслать", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
+                                    menu_delete := MessageMenuItem{
+                                        text: "Удалить"
+                                        draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
+                                        draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") }
+                                    }
                                     menu_select := MessageMenuItem{ text: "Выбрать", draw_icon +: { svg: crate_resource("self:resources/icons/check.svg") } }
                                     menu_remind := MessageMenuItem{ text: "Напомнить через…", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
                                     remind_20 := MessageMenuItem{ text: "20 мин", visible: false }
                                     remind_60 := MessageMenuItem{ text: "1 час", visible: false }
                                     remind_180 := MessageMenuItem{ text: "3 часа", visible: false }
                                     remind_tomorrow := MessageMenuItem{ text: "завтра в 9:00", visible: false }
-                                    menu_pin := MessageMenuItem{ text: "Закрепить", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pin.svg") } }
-                                    menu_edit := MessageMenuItem{ text: "Изменить", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
-                                    menu_translate := MessageMenuItem{ text: "Перевести", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/languages.svg") } }
                                     menu_history := MessageMenuItem{ text: "История правок", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/file-clock.svg") } }
                                     // Admin actions act on the author, not the message: one entry opens them as a page.
                                     menu_members := MessageMenuItem{ text: "Модерация", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/shield-user.svg") } }
-                                    menu_delete := MessageMenuItem{
-                                        text: "Удалить"
-                                        draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
-                                        draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") }
-                                    }
+                                    menu_debug := MessageMenuItem{ text: "Скопировать отладку", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
                                 }
                             }
 
@@ -3014,6 +3068,47 @@ script_mod! {
                                             width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                             modal_title := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
                                             modal_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                        }
+                                        me_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 14, visible: false
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 6, align: Align{ x: 0.5 }
+                                                me_avatar := Avatar{ width: 84, height: 84 }
+                                                me_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 14 } } }
+                                                SmallLabel{ text: "в сети", draw_text +: { color: (C_ACCENT_TEXT) } }
+                                            }
+                                            me_rows := View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 12
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8 }
+                                                    me_phone := StrongLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                    SmallLabel{ text: "Телефон" }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8 }
+                                                    me_username := StrongLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                    SmallLabel{ text: "Имя пользователя" }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8 }
+                                                    me_birthday := StrongLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                    SmallLabel{ text: "День рождения" }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8 }
+                                                    me_about := StrongLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                    SmallLabel{ text: "О себе" }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8 }
+                                                    me_id := StrongLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                    SmallLabel{ text: "ID" }
+                                                }
+                                            }
+                                            me_status := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }
+                                            me_edit := MessageMenuItem{ text: "Изменить профиль", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                            me_saved := MessageMenuItem{ text: "Избранное", draw_icon +: { svg: crate_resource("self:resources/icons/star.svg") } }
+                                            me_settings := MessageMenuItem{ text: "Настройки", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
                                         }
                                         link_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 10, visible: false
@@ -3308,8 +3403,8 @@ script_mod! {
             // Made off screen; `island_window.rs` turns it into a topmost tool window.
             island_window := Window{
                 show_caption_bar: false
-                // Black like the island itself; a window region rounds it (`island_window.rs`).
-                pass +: { clear_color: #000000 }
+                // The island's own colour; a window region rounds it (`island_window.rs`).
+                pass +: { clear_color: (C_PANEL) }
                 window +: { title: "Napas Island", position: vec2(-20000, -20000), inner_size: vec2(210, 38) }
                 body +: { island_notice := IslandFace{} }
             }
@@ -4998,7 +5093,7 @@ mod tests {
                 .unwrap()
                 .walk
                 .abs_pos,
-            Some(dvec2(668.0, 460.0))
+            Some(dvec2(668.0, 496.0))
         );
         assert!(!app.ui.button(&cx, ids!(menu_edit)).visible());
         assert!(!app.ui.button(&cx, ids!(menu_delete)).visible());

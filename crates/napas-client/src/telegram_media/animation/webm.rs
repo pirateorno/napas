@@ -11,6 +11,10 @@ struct Packet {
     alpha: Option<Vec<u8>>,
 }
 
+// Telegram asks for 3 s at 30 fps, but older packs hold 60 fps and slightly longer files.
+const MAX_PACKETS: usize = 600;
+const MAX_MS: u64 = 10_000;
+
 // Telegram video stickers have a single VP9 track. Alpha, when present,
 // is a second VP9 bitstream carried as BlockAdditional with ID 1.
 fn packets(bytes: &[u8]) -> Option<(Vec<Packet>, usize, usize, usize)> {
@@ -26,7 +30,9 @@ fn packets(bytes: &[u8]) -> Option<(Vec<Packet>, usize, usize, usize)> {
     let mut default_ns = 0u64;
     let mut alpha = false;
     for tag in tags {
-        match tag.ok()? {
+        // A file cut short or with a broken tail still shows the frames before it.
+        let Ok(tag) = tag else { break };
+        match tag {
             Tag::TrackNumber(n) => {
                 if track.replace(n).is_some() {
                     return None;
@@ -41,7 +47,7 @@ fn packets(bytes: &[u8]) -> Option<(Vec<Packet>, usize, usize, usize)> {
             Tag::Timestamp(n) => cluster = n,
             Tag::SimpleBlock(data) | Tag::Block(data) => {
                 let track_bytes = data.first()?.leading_zeros() as usize + 1;
-                if track_bytes > 8 || data.len() <= track_bytes + 3 || packets.len() >= 90 {
+                if track_bytes > 8 || data.len() <= track_bytes + 3 || packets.len() >= MAX_PACKETS {
                     return None;
                 }
                 let block = Block::try_from(&data).ok()?;
@@ -52,7 +58,7 @@ fn packets(bytes: &[u8]) -> Option<(Vec<Packet>, usize, usize, usize)> {
                     .checked_add_signed(i64::from(block.timestamp))?
                     .checked_mul(scale)?
                     / 1_000_000;
-                if ms >= 3000 || packets.last().is_some_and(|prev: &Packet| prev.ms > ms) {
+                if ms >= MAX_MS || packets.last().is_some_and(|prev: &Packet| prev.ms > ms) {
                     return None;
                 }
                 packets.push(Packet {
@@ -71,7 +77,7 @@ fn packets(bytes: &[u8]) -> Option<(Vec<Packet>, usize, usize, usize)> {
     if !vp9
         || w.min(h) == 0
         || w.max(h) > 512
-        || (alpha && packets.iter().any(|p| p.alpha.is_none()))
+        || (alpha && packets.first().is_some_and(|p| p.alpha.is_none()))
     {
         return None;
     }
@@ -81,7 +87,7 @@ fn packets(bytes: &[u8]) -> Option<(Vec<Packet>, usize, usize, usize)> {
     } else {
         end / (packets.len().saturating_sub(1).max(1) as u64)
     };
-    let duration = end.checked_add(interval)?.clamp(1, 3000);
+    let duration = end.checked_add(interval)?.clamp(1, MAX_MS);
     Some((packets, w, h, duration as usize))
 }
 
@@ -171,7 +177,7 @@ pub(super) fn render(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
         return None;
     }
     let (packets, w, h, duration) = packets(bytes)?;
-    let count = ((duration * FPS + 500) / 1000).clamp(1, packets.len());
+    let count = ((duration * FPS + 500) / 1000).clamp(1, packets.len().min(3 * FPS));
     let size = (w as u32, h as u32);
     let scale = (if thumbnail { TILE_SIDE } else { SIDE }).min(w.max(h));
     let width = (w * scale / w.max(h)).max(1);

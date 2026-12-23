@@ -58,6 +58,27 @@ impl TelegramClient {
     }
 }
 
+impl TelegramClient {
+    /// The whole GIF of a message: Telegram keeps it as a silent MP4.
+    pub fn gif_bytes(
+        &self,
+        channel: &EntityId,
+        id: &EntityId,
+        revealed: Option<i64>,
+    ) -> impl Future<Output = Result<Vec<u8>>> + use<> {
+        let client = self.client.clone();
+        let media = self.downloadable_media(channel, id, revealed);
+        async move {
+            match media.await? {
+                Media::Document(document) if document.is_animated() => {
+                    download_photo_bytes(&client, &document, crate::MAX_GIF_BYTES).await
+                }
+                _ => Err(TelegramError::MediaUnavailable),
+            }
+        }
+    }
+}
+
 /// A recorded round video message ready for upload.
 pub struct RoundVideo {
     /// H.264 + AAC MP4, square.

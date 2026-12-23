@@ -72,6 +72,8 @@ impl App {
 
     pub(super) fn stop_login(&mut self, cx: &mut Cx) {
         self.login.outgoing = None;
+        // The old worker may still finish a sign-in: its answer belongs to the Persona just left.
+        self.login.incoming = Default::default();
         self.login.generation += 1;
         self.login.awaiting_lookup = false;
         cx.stop_timer(self.login.lookup_timer);

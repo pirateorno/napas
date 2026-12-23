@@ -590,7 +590,7 @@ fn number(bytes: &[u8], at: usize) -> u32 {
 
 #[derive(Default)]
 struct Shared {
-    log: Mutex<Vec<&'static str>>,
+    log: Mutex<Vec<(&'static str, Vec<u8>)>>,
     /// What the client sent, by message ID: it asks for the finished message afterwards.
     sent: Mutex<BTreeMap<i32, T>>,
     instead: Mutex<HashMap<&'static str, T>>,
@@ -651,7 +651,14 @@ impl Fake {
 
     /// How many times `method` was called.
     pub fn calls(&self, method: &str) -> usize {
-        self.shared.log.lock().unwrap().iter().filter(|name| **name == method).count()
+        self.shared.log.lock().unwrap().iter().filter(|(name, _)| *name == method).count()
+    }
+
+    /// What the last call of `method` asked for.
+    pub fn last<R: Deserializable>(&self, method: &str) -> R {
+        let log = self.shared.log.lock().unwrap();
+        let (_, body) = log.iter().rev().find(|(name, _)| *name == method).expect("the method was called");
+        R::from_bytes(body).unwrap()
     }
 
     /// Sends an update nobody asked for, as Telegram does for events in chats.
@@ -724,7 +731,7 @@ fn handle(id: &[u8], body: &[u8], shared: &Shared, peer: &Mutex<Peer>) {
         constructor => {
             // The first call of a connection comes wrapped; only help.getConfig does.
             let name = if constructor == 0xda9b0d0d { "help.getConfig" } else { tl::name_for_id(constructor) };
-            shared.log.lock().unwrap().push(name);
+            shared.log.lock().unwrap().push((name, body[4..].to_vec()));
             let instead = shared.instead.lock().unwrap().get(name).cloned();
             let reply = instead.or_else(|| answer(name, body, shared)).unwrap_or_else(|| {
                 eprintln!("fake Telegram does not know {name}");

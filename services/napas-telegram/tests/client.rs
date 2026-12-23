@@ -4,6 +4,7 @@ mod fake;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use fake::{Fake, T, t};
+use grammers_tl_types as tl;
 use napas_core::model::{ChatMessage, EntityId, ServiceId, UnifiedMessage};
 use napas_telegram::*;
 
@@ -265,6 +266,16 @@ fn chat_settings_reach_the_server() {
     with_client(async |fake, client, _| {
         let friend = id(FRIEND);
         assert_eq!(client.set_muted(&friend, i32::MAX).await.unwrap(), i32::MAX);
+        let muted = || -> (tl::enums::InputNotifyPeer, Option<i32>) {
+            let ask: tl::functions::account::UpdateNotifySettings = fake.last("account.updateNotifySettings");
+            let tl::enums::InputPeerNotifySettings::Settings(settings) = ask.settings;
+            (ask.peer, settings.mute_until)
+        };
+        let (peer, until) = muted();
+        assert!(matches!(peer, tl::enums::InputNotifyPeer::Peer(_)), "one chat, not all of them");
+        assert_eq!(until, Some(i32::MAX));
+        client.set_muted(&friend, 0).await.unwrap();
+        assert_eq!(muted().1, Some(0));
         client.set_dialog_pinned(&friend, true).await.unwrap();
         assert_eq!(client.set_archived(&friend, true).await.unwrap(), 1);
         client.set_typing(&friend, true).await.unwrap();

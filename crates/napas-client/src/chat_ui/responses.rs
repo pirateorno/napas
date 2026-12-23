@@ -83,7 +83,7 @@ impl App {
                     self.chat_response(cx, *response);
                 }
                 #[cfg(feature = "telegram")]
-                Response::Telegram(_) => {}
+                Response::Telegram(response) => self.away_response(cx, *response),
                 #[cfg(feature = "telegram")]
                 response @ (Response::Reminder(..) | Response::Reminders(_)) => self.chat_response(cx, response),
                 response @ (Response::Cache(_) | Response::ModuleStatus(_)) => {
@@ -92,7 +92,9 @@ impl App {
                 response if !self.chat.is_telegram() && self.chat.enabled(Service::Discord) => {
                     self.chat_response(cx, response);
                 }
-                _ => {}
+                response => {
+                    self.settle_unsent(cx, &response);
+                }
             }
             if index + 1 == MAX_CHAT_RESPONSES_PER_SIGNAL || start.elapsed() >= CHAT_SIGNAL_BUDGET {
                 SignalToUI::set_ui_signal();
@@ -203,6 +205,9 @@ impl App {
                     self.chat.pending_read = None;
                 }
                 self.stop_typing(cx);
+                // The open chat's text joins the drafts put aside.
+                self.switch_draft(cx, None);
+                self.chat.stash_unsent();
                 self.cancel_compose(cx);
                 self.clear_search(cx);
                 self.chat.channel = None;
@@ -213,6 +218,8 @@ impl App {
                     #[cfg(windows)]
                     self.chat.notifications.clear();
                     self.chat.own_profile = None;
+                    self.chat.contacts.clear();
+                    self.chat.sessions.clear();
                     self.chat.profile = None;
                     self.chat.account = Default::default();
                     self.chat.inline = Default::default();
@@ -222,27 +229,22 @@ impl App {
                     self.chat.suggestions = Default::default();
                     self.ui.view(cx, ids!(suggestions)).set_visible(cx, false);
                     self.chat.gallery = Default::default();
-                    self.chat.attachment_drafts.clear();
                     self.chat.links = Default::default();
-                    self.chat.stored_drafts.clear();
-                    self.chat.pending_media.clear();
                     self.chat.upload_progress.clear();
-                    self.chat.scheduled.clear();
                 }
                 self.chat.guild = None;
                 self.chat.anchor = None;
                 self.chat.rows.clear();
                 self.clear_message_pointer(cx);
-                self.chat.pending.clear();
                 #[cfg(feature = "telegram")]
                 self.chat.pending_reactions.clear();
                 self.chat.saving.clear();
                 self.chat.formatted.clear();
                 self.chat.revealed.clear();
-                self.chat.drafts.clear();
                 self.chat.page_revision += 1;
                 self.ui.text_input(cx, ids!(draft)).set_text(cx, "");
                 self.chat.snapshot = *state;
+                self.chat.restore_unsent();
                 self.chat.media_reveals.clear();
                 self.chat.post_previews.clear();
                 #[cfg(feature = "telegram")]
@@ -538,6 +540,8 @@ impl App {
                     self.show_upload(cx);
                 }
             }
+            // Sent before the last service switch, and its account is not back yet.
+            response @ Response::Saved(..) if self.settle_unsent(cx, &response) => {}
             Response::Saved(id, channel, result) => {
                 #[cfg(feature = "telegram")]
                 if self.chat.upload_progress.remove(&id).is_some() {
@@ -558,10 +562,7 @@ impl App {
                 if let Some(attachment) = self.chat.pending_media.remove(&id)
                     && result.is_err()
                 {
-                    self.chat
-                        .attachment_drafts
-                        .entry(channel.clone())
-                        .or_insert(attachment);
+                    self.chat.attachment_drafts.give_back(&channel, attachment);
                     if self.chat.channel.as_ref() != Some(&channel)
                         && let Some(row) = self.chat.pending.get(&id)
                     {
@@ -692,7 +693,7 @@ impl App {
                             if let Some(pending) = pending {
                                 self.chat.rows.retain(|row| row.message.id != id);
                                 let draft = self.ui.text_input(cx, ids!(draft));
-                                if sticker_id(&pending.message).is_some() {
+                                if unsent::typed_text(&pending).is_none() {
                                 } else if draft.text().is_empty() {
                                     draft.set_text(cx, &pending.message.body);
                                 } else {
@@ -708,7 +709,7 @@ impl App {
                     }
                 } else if let Err(error) = result {
                     // The chat is closed: its draft keeps the failed text unless one is waiting.
-                    if let Some(pending) = pending.filter(|pending| sticker_id(&pending.message).is_none()) {
+                    if let Some(pending) = pending.filter(|pending| unsent::typed_text(pending).is_some()) {
                         let draft = self.chat.drafts.entry(channel.clone()).or_default();
                         if draft.is_empty() {
                             *draft = pending.message.body.clone();
@@ -930,16 +931,7 @@ impl App {
             }
             #[cfg(feature = "telegram")]
             Response::Unsent(channel, draft) => {
-                match self.chat.attachment_drafts.get_mut(&channel) {
-                    Some(staged) => {
-                        if staged.append(draft).is_err() {
-                            self.status(cx, "Запись не сохранена: в альбоме уже максимум файлов");
-                        }
-                    }
-                    None => {
-                        self.chat.attachment_drafts.insert(channel, draft);
-                    }
-                }
+                self.chat.attachment_drafts.give_back(&channel, draft);
                 self.refresh_chat(cx);
             }
             #[cfg(feature = "telegram")]

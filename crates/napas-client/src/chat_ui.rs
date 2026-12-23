@@ -96,6 +96,7 @@ mod screen;
 #[cfg(feature = "telegram")]
 mod video;
 #[cfg(feature = "telegram")]
+mod unsent;
 mod voice;
 
 use rows::*;
@@ -610,7 +611,9 @@ pub struct ChatUi {
     #[cfg(feature = "telegram")]
     stored_drafts: HashMap<EntityId, String>,
     #[cfg(feature = "telegram")]
-    attachment_drafts: HashMap<EntityId, MediaDraft>,
+    attachment_drafts: unsent::Media,
+    /// Unsent work of the accounts not shown now, by the account's own user.
+    unsent: HashMap<EntityId, unsent::Unsent>,
     #[cfg(feature = "telegram")]
     pending_media: HashMap<EntityId, MediaDraft>,
     /// Percent uploaded of pending rows that carry files.

@@ -324,7 +324,7 @@ impl App {
         if self.legend_asleep(cx, &channel) {
             return;
         }
-        let Some(row) = self.outgoing_row(channel, "[Кружок]") else {
+        let Some(row) = self.outgoing_row(channel, unsent::ROUND_BODY) else {
             return;
         };
         if !self.chat.send(Request::SendRound(

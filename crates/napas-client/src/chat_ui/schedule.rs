@@ -36,9 +36,9 @@ fn clock(index: usize) -> String {
 
 pub(super) struct Pending {
     pub(super) channel: EntityId,
-    text: String,
+    pub(super) text: String,
     reply: Option<EntityId>,
-    attachment: Option<MediaDraft>,
+    pub(super) attachment: Option<MediaDraft>,
     date: String,
 }
 
@@ -307,10 +307,13 @@ impl App {
             if same_reply && draft.text() == pending.text {
                 draft.set_text(cx, "");
                 self.cancel_compose(cx);
+                // The worker's copy goes too, or it comes back with the next draft list.
+                self.save_open_draft(cx);
             }
             self.chat.schedule_open = false;
         } else if self.chat.drafts.get(channel) == Some(&pending.text) {
             self.chat.drafts.remove(channel);
+            self.store_draft(channel, "");
         }
         if self.chat.attachment_drafts.get(channel) == pending.attachment.as_ref() {
             self.chat.attachment_drafts.remove(channel);

@@ -1,0 +1,279 @@
+//! What an account typed or attached but has not delivered yet. Switching between Telegram and
+//! Discord replaces the chat state; this part is put aside and comes back with the same account.
+
+use super::*;
+
+#[derive(Default)]
+pub(crate) struct Unsent {
+    drafts: HashMap<EntityId, String>,
+    pending: HashMap<EntityId, ChatMessage>,
+    #[cfg(feature = "telegram")]
+    stored_drafts: HashMap<EntityId, String>,
+    #[cfg(feature = "telegram")]
+    media: Media,
+    #[cfg(feature = "telegram")]
+    pending_media: HashMap<EntityId, MediaDraft>,
+    #[cfg(feature = "telegram")]
+    scheduled: HashMap<EntityId, schedule::Pending>,
+}
+
+/// Files staged per chat. What does not fit into one album waits for the next message.
+#[cfg(feature = "telegram")]
+#[derive(Default)]
+pub(crate) struct Media {
+    staged: HashMap<EntityId, MediaDraft>,
+    waiting: HashMap<EntityId, Vec<MediaDraft>>,
+}
+
+#[cfg(feature = "telegram")]
+impl Media {
+    pub(super) fn get(&self, channel: &EntityId) -> Option<&MediaDraft> {
+        self.staged.get(channel)
+    }
+
+    pub(super) fn get_mut(&mut self, channel: &EntityId) -> Option<&mut MediaDraft> {
+        self.staged.get_mut(channel)
+    }
+
+    pub(super) fn contains_key(&self, channel: &EntityId) -> bool {
+        self.staged.contains_key(channel)
+    }
+
+    pub(super) fn insert(&mut self, channel: EntityId, draft: MediaDraft) {
+        self.staged.insert(channel, draft);
+    }
+
+    /// The staged files were sent or dropped: the next waiting ones take their place.
+    pub(super) fn remove(&mut self, channel: &EntityId) {
+        self.staged.remove(channel);
+        if let Some(waiting) = self.waiting.get_mut(channel) {
+            if !waiting.is_empty() {
+                self.staged.insert(channel.clone(), waiting.remove(0));
+            }
+            if waiting.is_empty() {
+                self.waiting.remove(channel);
+            }
+        }
+    }
+
+    /// Files that were not delivered come back next to what is staged since.
+    pub(super) fn give_back(&mut self, channel: &EntityId, draft: MediaDraft) {
+        let refused = match self.staged.get_mut(channel) {
+            Some(staged) => staged.append(draft).err(),
+            None => {
+                self.staged.insert(channel.clone(), draft);
+                None
+            }
+        };
+        if let Some(draft) = refused {
+            self.waiting.entry(channel.clone()).or_default().push(draft);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.staged.is_empty() && self.waiting.is_empty()
+    }
+}
+
+/// The text the user typed in a row; a sticker or a recording only has a placeholder.
+pub(super) fn typed_text(row: &ChatMessage) -> Option<&str> {
+    let body = row.message.body.as_str();
+    (sticker_id(&row.message).is_none() && !body.is_empty() && !matches!(body, VOICE_BODY | ROUND_BODY)).then_some(body)
+}
+
+pub(super) const VOICE_BODY: &str = "[Голосовое]";
+pub(super) const ROUND_BODY: &str = "[Кружок]";
+
+impl Unsent {
+    /// The server's answer to one of these messages; returns whether it was one.
+    fn settle(&mut self, id: &EntityId, channel: &EntityId, failed: bool) -> bool {
+        #[cfg(feature = "telegram")]
+        if let Some(pending) = self.scheduled.remove(id) {
+            if !failed {
+                if self.drafts.get(channel) == Some(&pending.text) {
+                    self.drafts.remove(channel);
+                }
+                if self.media.get(channel) == pending.attachment.as_ref() {
+                    self.media.remove(channel);
+                }
+            }
+            return true;
+        }
+        let Some(row) = self.pending.remove(id) else { return false };
+        #[cfg(feature = "telegram")]
+        if let Some(media) = self.pending_media.remove(id)
+            && failed
+        {
+            self.media.give_back(channel, media);
+        }
+        if failed && let Some(text) = typed_text(&row) {
+            let draft = self.drafts.entry(channel.clone()).or_default();
+            if !draft.is_empty() {
+                draft.push('\n');
+            }
+            draft.push_str(text);
+        }
+        true
+    }
+}
+
+impl ChatUi {
+    fn own_id(&self) -> Option<EntityId> {
+        self.snapshot.users.first().map(|user| user.id.clone())
+    }
+
+    /// Puts the account's unsent work aside before the chat state is replaced.
+    pub(super) fn stash_unsent(&mut self) {
+        let unsent = Unsent {
+            drafts: std::mem::take(&mut self.drafts),
+            pending: std::mem::take(&mut self.pending),
+            #[cfg(feature = "telegram")]
+            stored_drafts: std::mem::take(&mut self.stored_drafts),
+            #[cfg(feature = "telegram")]
+            media: std::mem::take(&mut self.attachment_drafts),
+            #[cfg(feature = "telegram")]
+            pending_media: std::mem::take(&mut self.pending_media),
+            #[cfg(feature = "telegram")]
+            scheduled: std::mem::take(&mut self.scheduled),
+        };
+        if let Some(own) = self.own_id() {
+            self.unsent.insert(own, unsent);
+        }
+    }
+
+    /// Brings back the unsent work of the account in the new snapshot, and forgets that of
+    /// another account of the same service.
+    pub(super) fn restore_unsent(&mut self) {
+        let Some(own) = self.own_id() else { return };
+        let unsent = self.unsent.remove(&own);
+        self.unsent.retain(|other, _| other.service != own.service);
+        let Some(unsent) = unsent else { return };
+        self.drafts = unsent.drafts;
+        self.pending = unsent.pending;
+        #[cfg(feature = "telegram")]
+        {
+            self.stored_drafts = unsent.stored_drafts;
+            self.attachment_drafts = unsent.media;
+            self.pending_media = unsent.pending_media;
+            self.scheduled = unsent.scheduled;
+        }
+    }
+}
+
+impl App {
+    /// An answer to a message sent before its service was left.
+    pub(super) fn settle_unsent(&mut self, cx: &mut Cx, response: &Response) -> bool {
+        let Response::Saved(id, channel, result) = response else { return false };
+        let failed = result.is_err();
+        if !self.chat.unsent.values_mut().any(|unsent| unsent.settle(id, channel, failed)) {
+            return false;
+        }
+        if let Err(error) = result {
+            self.status(cx, &format!("{error}. Неотправленное возвращено в черновик чата"));
+        }
+        true
+    }
+
+    /// A Telegram answer that arrived while Discord is open.
+    #[cfg(feature = "telegram")]
+    pub(super) fn away_response(&mut self, cx: &mut Cx, response: Response) {
+        if self.settle_unsent(cx, &response) {
+            return;
+        }
+        if let Response::Unsent(channel, draft) = response
+            && let Some((_, unsent)) = self.chat.unsent.iter_mut().find(|(own, _)| own.service == channel.service)
+        {
+            unsent.media.give_back(&channel, draft);
+        }
+    }
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+mod tests {
+    use super::*;
+    use napas_core::model::{ServiceId, StateSnapshot, UnifiedUser};
+
+    fn id(service: &str, remote: &str) -> EntityId {
+        EntityId { service: ServiceId(service.into()), remote: remote.into() }
+    }
+
+    fn state(service: &str, user: &str) -> Response {
+        let user = UnifiedUser { id: id(service, user), display_name: user.into(), avatar_url: None };
+        Response::Ready(Box::new(StateSnapshot { users: vec![user], ..Default::default() }))
+    }
+
+    fn file(name: &str) -> MediaDraft {
+        MediaDraft {
+            extra: vec![],
+            size_bytes: 1,
+            source: napas_telegram::MediaSource::Path(name.into()),
+            filename: name.into(),
+            as_photo: false,
+            can_send_as_photo: false,
+        }
+    }
+
+    fn row(channel: &EntityId, remote: &str, body: &str) -> ChatMessage {
+        UnifiedMessage {
+            id: id("telegram", remote),
+            channel: channel.clone(),
+            author: id("telegram", "me"),
+            sent_at_unix_ms: 1,
+            body: body.into(),
+            attachments: vec![],
+        }
+        .into()
+    }
+
+    #[test]
+    fn unsent_work_survives_a_visit_to_the_other_service() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let (discord, telegram) = (id("discord", "c"), id("telegram", "c"));
+        app.chat.service = Service::Discord;
+        app.chat_response(&mut cx, state("discord", "me"));
+        app.chat.drafts.insert(discord.clone(), "discord draft".into());
+
+        app.chat.service = Service::Telegram;
+        app.chat_response(&mut cx, Response::Ready(Box::default()));
+        app.chat_response(&mut cx, state("telegram", "me"));
+        assert!(app.chat.drafts.is_empty());
+        let failed = row(&telegram, "m", "text");
+        app.chat.pending.insert(failed.message.id.clone(), failed.clone());
+        app.chat.pending_media.insert(failed.message.id.clone(), file("a"));
+        app.chat.attachment_drafts.insert(telegram.clone(), file("b"));
+
+        app.chat.service = Service::Discord;
+        app.chat_response(&mut cx, Response::Ready(Box::default()));
+        app.chat_response(&mut cx, state("discord", "me"));
+        assert_eq!(app.chat.drafts.get(&discord).map(String::as_str), Some("discord draft"));
+        app.away_response(&mut cx, Response::Saved(failed.message.id, telegram.clone(), Err("нет сети".into())));
+        app.away_response(&mut cx, Response::Unsent(telegram.clone(), file("voice")));
+
+        app.chat.service = Service::Telegram;
+        app.chat_response(&mut cx, Response::Ready(Box::default()));
+        app.chat_response(&mut cx, state("telegram", "me"));
+        assert_eq!(app.chat.drafts.get(&telegram).map(String::as_str), Some("text"));
+        assert_eq!(app.chat.attachment_drafts.get(&telegram).unwrap().len(), 3);
+
+        // Another account of the same service never sees them.
+        app.chat_response(&mut cx, state("telegram", "other"));
+        assert!(app.chat.drafts.is_empty() && app.chat.attachment_drafts.is_empty());
+        assert!(app.chat.unsent.keys().all(|own| own.service != telegram.service));
+    }
+
+    #[test]
+    fn files_over_one_album_wait_for_the_next_message() {
+        let channel = id("telegram", "c");
+        let mut media = Media::default();
+        for n in 0..11 {
+            media.give_back(&channel, file(&n.to_string()));
+        }
+        assert_eq!(media.get(&channel).unwrap().len(), 10);
+        media.remove(&channel);
+        assert_eq!(media.get(&channel).unwrap().filename, "10");
+        media.remove(&channel);
+        assert!(media.is_empty());
+    }
+}

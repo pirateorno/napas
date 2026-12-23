@@ -197,7 +197,7 @@ impl App {
 
     /// Hands a changed Telegram draft to the worker, which keeps and shares it.
     #[cfg(feature = "telegram")]
-    fn store_draft(&mut self, channel: &EntityId, text: &str) {
+    pub(super) fn store_draft(&mut self, channel: &EntityId, text: &str) {
         let stored = self
             .chat
             .stored_drafts

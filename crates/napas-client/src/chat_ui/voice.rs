@@ -551,7 +551,7 @@ impl App {
         if self.legend_asleep(cx, &channel) {
             return;
         }
-        let Some(mut row) = self.outgoing_row(channel, "[Голосовое]") else {
+        let Some(mut row) = self.outgoing_row(channel, unsent::VOICE_BODY) else {
             return;
         };
         row.voice_waveform = Some(voice::waveform(&samples));

@@ -641,8 +641,9 @@ impl Actor {
         }
     }
 
+    /// While Discord is open only the fate of messages already sent still matters.
     fn emit(&self, response: Response) {
-        if self.active {
+        if self.active || matches!(response, Response::Saved(..) | Response::Unsent(..)) {
             publish(&self.output, response);
         }
     }

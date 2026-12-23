@@ -6,7 +6,7 @@
 //! them, which Telegram refuses for most channels.
 
 use grammers_client::{
-    Client,
+    Client, InvocationError,
     peer::{Peer, Role, User},
     tl,
 };
@@ -185,11 +185,16 @@ impl TelegramClient {
     pub fn own_profile(&self) -> impl Future<Output = Result<OwnProfile>> + use<> {
         let client = self.client.clone();
         async move {
-            let tl::enums::users::UserFull::Full(full) = client
-                .invoke(&tl::functions::users::GetFullUser {
-                    id: tl::enums::InputUser::UserSelf,
-                })
-                .await?;
+            let request = tl::functions::users::GetFullUser { id: tl::enums::InputUser::UserSelf };
+            let full = match client.invoke(&request).await {
+                // Telegram's own passing failure; repeating a read is harmless.
+                Err(error) if server_failure(&error) => {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    client.invoke(&request).await
+                }
+                result => result,
+            };
+            let tl::enums::users::UserFull::Full(full) = full?;
             let tl::enums::UserFull::Full(about) = full.full_user;
             let me = client.get_me().await?;
             Ok(OwnProfile {
@@ -454,4 +459,22 @@ async fn members(client: &Client, session: &FileSession, peer: PeerRef) -> Vec<P
         });
     }
     list
+}
+
+/// An error inside Telegram (code 5xx), not something wrong with the request.
+pub fn server_failure(error: &InvocationError) -> bool {
+    matches!(error, InvocationError::Rpc(rpc) if rpc.code.abs() / 100 == 5)
+}
+
+#[cfg(test)]
+#[test]
+fn only_5xx_is_a_server_failure() {
+    let error = |error_code, text: &str| {
+        InvocationError::Rpc(
+            tl::types::RpcError { error_code, error_message: text.into() }.into(),
+        )
+    };
+    assert!(server_failure(&error(500, "RPC_CALL_FAIL")));
+    assert!(!server_failure(&error(420, "FLOOD_WAIT_5")));
+    assert!(!server_failure(&error(400, "USERNAME_INVALID")));
 }

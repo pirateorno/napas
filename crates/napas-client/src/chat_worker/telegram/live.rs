@@ -597,7 +597,16 @@ impl Live {
                     crate::chat_worker::OwnProfileEdit::Load => {
                         let job = self.client.own_profile();
                         previews.spawn(async move {
-                            send(rpc(job).await.map(Some).map_err(|e| e.to_string()));
+                            send(rpc(job).await.map(Some).map_err(|error| {
+                                match error.downcast_ref::<napas_telegram::TelegramError>() {
+                                    Some(napas_telegram::TelegramError::Request(rpc))
+                                        if napas_telegram::server_failure(rpc) =>
+                                    {
+                                        "сбой на стороне Telegram, откройте раздел позже".into()
+                                    }
+                                    _ => error.to_string(),
+                                }
+                            }));
                             None
                         });
                     }

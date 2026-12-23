@@ -23,7 +23,7 @@ use grammers_client::{InvocationError, SignInError};
 pub use client::{
     AccountSession, Contact, DialogFolder, FolderEdit, ForumTopic, GlobalPeer, LinkPreview, LinkTarget, MAX_PHOTO_BYTES,
     MAX_VIDEO_BYTES, MAX_VOICE_BYTES, GalleryPage, GalleryTab, MediaSource, Moderation, PackSticker, PollDraft, PostPreview,
-    InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, SharedMedia, StickerPack, TelegramClient,
+    InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, SharedMedia, StickerPack, TelegramClient, server_failure,
     TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, UploadProgress, VoiceNote,
 };
 pub use client::{NotifyDefault, NotifyScope, PrivacyKey, PrivacyOption, PrivacyRule};

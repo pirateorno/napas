@@ -58,7 +58,7 @@ mod global_search;
 mod account;
 pub use account::{AccountSession, Contact};
 pub use global_search::GlobalPeer;
-pub use profile::{OwnProfile, ProfileCard, ProfileKind, ProfileMember};
+pub use profile::{OwnProfile, ProfileCard, ProfileKind, ProfileMember, server_failure};
 mod links;
 mod inline;
 pub use inline::{InlineItem, InlineResults, parse_inline};

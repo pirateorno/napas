@@ -133,8 +133,11 @@ pub(super) fn reply_unavailable(
         Request::InlineQuery(revision, ..) => Response::InlineResults(revision, Err(reason.into())),
         Request::SendInline(channel, ..) => Response::InlineSent(channel, Err(reason.into())),
         Request::SearchGlobal(revision, _) => Response::GlobalSearch(revision, Err(reason.into())),
-        Request::SendVoice(row, ..) | Request::SendRound(row, ..) => {
-            Response::Saved(row.message.id, row.message.channel, Err(reason.into()))
+        request @ (Request::SendVoice(..) | Request::SendRound(..)) => {
+            let (Request::SendVoice(row, ..) | Request::SendRound(row, ..)) = &request else { return };
+            let (id, channel) = (row.message.id.clone(), row.message.channel.clone());
+            hand_back(request, output.clone());
+            Response::Saved(id, channel, Err(format!("{reason}. Запись вернётся во вложения").into()))
         }
         #[cfg(not(target_os = "android"))]
         Request::DownloadFile(_, id, ..) => Response::FileSaved(id, Err(reason.into())),

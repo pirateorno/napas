@@ -558,9 +558,9 @@ impl App {
         row.voice_duration = Some((samples.len() as f64 / rate).round() as u32);
         if !self
             .chat
-            .send(Request::SendVoice(row.clone(), samples, rate))
+            .send_recording(Request::SendVoice(row.clone(), samples, rate))
         {
-            self.status(cx, "Не удалось поставить голосовое в очередь");
+            self.status(cx, "Очередь занята. Голосовое вернётся во вложения");
             return;
         }
         self.push_outgoing(cx, row);

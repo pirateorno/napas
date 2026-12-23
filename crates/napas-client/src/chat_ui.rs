@@ -1319,6 +1319,20 @@ impl ChatUi {
             .as_ref()
             .is_some_and(|queue| queue.try_send(request).is_ok())
     }
+
+    /// Sends a recording; one the queue refuses comes back as an attachment.
+    #[cfg(feature = "telegram")]
+    fn send_recording(&self, request: Request) -> bool {
+        use std::sync::mpsc::TrySendError;
+        let Some(queue) = &self.outgoing else { return false };
+        match queue.try_send(request) {
+            Ok(()) => true,
+            Err(TrySendError::Full(request) | TrySendError::Disconnected(request)) => {
+                chat_worker::hand_back(request, self.incoming.sender());
+                false
+            }
+        }
+    }
 }
 
 impl App {

@@ -327,13 +327,13 @@ impl App {
         let Some(row) = self.outgoing_row(channel, unsent::ROUND_BODY) else {
             return;
         };
-        if !self.chat.send(Request::SendRound(
+        if !self.chat.send_recording(Request::SendRound(
             row.clone(),
             Box::new(encoder),
             samples,
             rate,
         )) {
-            self.status(cx, "Не удалось поставить кружок в очередь");
+            self.status(cx, "Очередь занята. Кружок вернётся во вложения");
             return;
         }
         self.push_outgoing(cx, row);

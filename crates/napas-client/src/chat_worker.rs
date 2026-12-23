@@ -525,6 +525,19 @@ pub fn start(
     send
 }
 
+#[cfg(feature = "telegram")]
+pub(crate) use telegram::hand_back;
+
+/// Gives the worker whose queue was just dropped a moment to store what it was sent.
+#[cfg(windows)]
+pub(super) fn wait_stopped(limit: std::time::Duration) {
+    let Some(thread) = PREVIOUS.lock().unwrap_or_else(|poison| poison.into_inner()).take() else { return };
+    let start = std::time::Instant::now();
+    while !thread.is_finished() && start.elapsed() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// The last started worker. A restart drops its queue and the next worker joins it before
 /// opening anything, so the old Telegram connection has released the profile lock.
 static PREVIOUS: std::sync::Mutex<Option<JoinHandle<()>>> = std::sync::Mutex::new(None);

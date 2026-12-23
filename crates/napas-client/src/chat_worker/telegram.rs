@@ -42,6 +42,7 @@ mod topics;
 use media::*;
 use replies::*;
 use topics::same_dialog;
+pub(crate) use media::hand_back;
 
 const PAGE: usize = 50;
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(8);
@@ -153,8 +154,7 @@ enum MediaResult {
     Prepared(Box<(Upload, Result<(), String>)>),
     Album(Box<(ChatMessage, ChatResult<Vec<ChatMessage>>)>),
     Scheduled(EntityId, EntityId, ChatResult<()>),
-    /// The sent row, or the error and, for a recording, what to hand back to the composer.
-    Sent(Box<(ChatMessage, ChatResult<ChatMessage>, Option<MediaDraft>)>),
+    Sent(Box<(ChatMessage, ChatResult<ChatMessage>)>),
     Photo(u64, u128, ChatResult<LoadedPhoto>),
     /// A Lightbox video and whether its file should enter the media cache.
     Video(u64, u128, ChatResult<(Vec<u8>, bool)>),
@@ -333,6 +333,8 @@ struct Actor {
     /// tab must not cancel them the way it cancels previews.
     actions: JoinSet<Option<(u128, Vec<u8>)>>,
     uploads: HashMap<EntityId, EntityId>,
+    /// Encoded recordings being uploaded. They exist only here: any failure hands them back.
+    recordings: HashMap<EntityId, MediaDraft>,
     full_photo: Option<(u64, AbortHandle)>,
     #[cfg(not(target_os = "android"))]
     downloads: HashMap<PathBuf, EntityId>,
@@ -372,6 +374,7 @@ impl Actor {
             previews: JoinSet::new(),
             actions: JoinSet::new(),
             uploads: HashMap::new(),
+            recordings: HashMap::new(),
             full_photo: None,
             #[cfg(not(target_os = "android"))]
             downloads: HashMap::new(),
@@ -855,6 +858,9 @@ impl Actor {
         self.media = JoinSet::new();
         self.media_owners.clear();
         for (id, channel) in std::mem::take(&mut self.uploads) {
+            if let Some(recording) = self.recordings.remove(&id) {
+                self.emit(Response::Unsent(channel.clone(), recording));
+            }
             self.emit(Response::Saved(
                 id,
                 channel,

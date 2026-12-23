@@ -16,7 +16,7 @@ const FILE: &str = "personas.json";
 /// The original Persona: its data lives at the profile root.
 pub const MAIN: &str = "main";
 const MAX_NAME: usize = 40;
-/// Marker colors, one per group in creation order (DESIGN.md accents).
+/// Written to `Group::color`, see there.
 pub const GROUP_COLORS: [u32; 6] = [0x5b8cff, 0x3ecf8e, 0xf5a524, 0xf06292, 0xa78bfa, 0x22d3ee];
 /// Zones offered for the legend, west to east: the city and its IANA name.
 pub const CITIES: [(&str, &str); 36] = [
@@ -93,6 +93,7 @@ pub struct Passport {
 pub struct Group {
     pub id: String,
     pub name: String,
+    /// Shown nowhere; kept because Napas 0.3.1 and older cannot read a list without it.
     pub color: u32,
     pub personas: Vec<Persona>,
 }

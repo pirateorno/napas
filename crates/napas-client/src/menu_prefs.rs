@@ -1,12 +1,14 @@
-//! Optional entries of the message menu, kept as words in a plain file next to `skin`.
+//! Optional entries of the message menu and the side own messages are on, kept as words in a plain file next to `skin`.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub(crate) const TRANSLATE: u8 = 1;
 pub(crate) const REMIND: u8 = 2;
 pub(crate) const DEBUG: u8 = 4;
+/// Own Telegram messages on the right, not on the left with the rest.
+pub(crate) const OWN_RIGHT: u8 = 8;
 const LOADED: u8 = 0x80;
-const WORDS: [(&str, u8); 3] = [("translate", TRANSLATE), ("remind", REMIND), ("debug", DEBUG)];
+const WORDS: [(&str, u8); 4] = [("translate", TRANSLATE), ("remind", REMIND), ("debug", DEBUG), ("own-right", OWN_RIGHT)];
 
 static PREFS: AtomicU8 = AtomicU8::new(0);
 
@@ -48,7 +50,7 @@ pub(crate) fn set(pref: u8, on: bool) {
 #[cfg(test)]
 #[test]
 fn prefs_survive_the_file_and_ignore_unknown_words() {
-    for prefs in 0..8 {
+    for prefs in 0..16 {
         assert_eq!(parse(&words(prefs)), prefs);
     }
     assert_eq!(parse("debug future"), DEBUG);

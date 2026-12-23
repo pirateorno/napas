@@ -120,11 +120,6 @@ struct MenuRow {
     pick: Pick,
 }
 
-fn group_color(rgb: u32) -> Vec4 {
-    let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
-    vec4(channel(16), channel(8), channel(0), 1.0)
-}
-
 fn clock(minutes: i64) -> String {
     let minutes = minutes.rem_euclid(24 * 60);
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
@@ -340,9 +335,6 @@ impl App {
                     let count = item.widget(cx, ids!(group_count));
                     let text = if group.personas.is_empty() { "пусто".into() } else { group.personas.len().to_string() };
                     set_content(cx, count, &text);
-                    let mut dot = item.view(cx, ids!(group_dot));
-                    let color = group_color(group.color);
-                    script_apply_eval!(cx, dot, { draw_bg +: { color: #(color) } });
                 }
                 Row::Person(g, p) => {
                     let persona = &self.personas.groups[g].personas[p];
@@ -450,11 +442,6 @@ impl App {
             .map(|(group, persona)| format!("{} / {}", group.name, persona.name))
             .unwrap_or_default();
         self.ui.button(cx, ids!(persona_pick)).set_text(cx, &title);
-        if let Some((group, _)) = self.personas.persona(&self.personas.active) {
-            let color = group_color(group.color);
-            let mut dot = self.ui.view(cx, ids!(persona_dot));
-            script_apply_eval!(cx, dot, { draw_bg +: { color: #(color) } });
-        }
         if let Some(error) = self.persona_error.take() {
             self.ui.label(cx, ids!(persona_status)).set_text(cx, &error);
         }

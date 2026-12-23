@@ -4,10 +4,11 @@
 use super::*;
 use crate::skin::{self, Skin};
 
-const MENU_PREFS: [(&[LiveId], u8); 3] = [
+const MENU_PREFS: [(&[LiveId], u8); 4] = [
     (ids!(menu_translate_on), crate::menu_prefs::TRANSLATE),
     (ids!(menu_remind_on), crate::menu_prefs::REMIND),
     (ids!(menu_debug_on), crate::menu_prefs::DEBUG),
+    (ids!(own_right_on), crate::menu_prefs::OWN_RIGHT),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,12 +99,6 @@ impl App {
     pub(crate) fn settings_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
         if self.ui.button(cx, ids!(settings_open)).clicked(actions) {
             self.open_settings(cx, SettingsPage::Look);
-            return true;
-        }
-        #[cfg(feature = "telegram")]
-        if self.ui.button(cx, ids!(rail_settings)).clicked(actions) {
-            let page = if self.chat.is_telegram() { SettingsPage::Profile } else { SettingsPage::Look };
-            self.open_settings(cx, page);
             return true;
         }
         if self.chat.settings.is_none() {

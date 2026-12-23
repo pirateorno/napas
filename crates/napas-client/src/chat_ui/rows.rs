@@ -44,8 +44,13 @@ impl App {
                 .first()
                 .filter(|_| self.chat.is_telegram())
                 .map(|u| u.id.clone());
-            let photo = account.and_then(|id| self.chat.avatar_photo(&id));
-            set_visibility(cx, profile.clone(), photo.is_some());
+            let photo = account.as_ref().and_then(|id| self.chat.avatar_photo(id));
+            set_visibility(cx, profile.clone(), account.is_some());
+            if let Some(id) = &account {
+                let initial = self.chat.user_name(id).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                let target = profile.widget(cx, ids!(avatar));
+                set_content(cx, target, &initial);
+            }
             bind_avatar_photo(cx, &profile, photo);
             let header = self.ui.widget(cx, ids!(channel_icon));
             let peer = self.chat.channel.clone();
@@ -116,10 +121,16 @@ impl App {
                     set_selected(cx, target, self.chat.folder == folder, Animate::No);
 
                     let accent = if self.chat.folder == folder {
-                        vec4(0.36, 0.73, 1.0, 1.0)
+                        crate::skin::color(0x8fd0ff, 0x1f5fc4, 0x40e0ff, 0x000080, 0x8cc4ff, 0x0066cc)
                     } else {
-                        vec4(0.50, 0.59, 0.68, 1.0)
+                        crate::skin::color(0x8096ad, 0x4a5568, 0xb0b0b0, 0x404040, 0xa6b6cc, 0x5a6779)
                     };
+                    {
+                        let mut target = pick.clone();
+                        if fresh(target.widget_uid(), &[accent.x, accent.y, accent.z]) {
+                            script_apply_eval!(cx, target, { draw_text +: { color: #(accent) } });
+                        }
+                    }
                     {
                         let mut target = item.widget(cx, ids!(folder_symbol));
                         let kind = match folder {
@@ -501,6 +512,7 @@ impl App {
                         .map(|time| time.date());
             let grouped = !new_day && index > 0 && grouped_rows(&self.chat.rows[index - 1], row);
             let local = mine && !broadcast;
+            let right = local && (!telegram || crate::menu_prefs::on(crate::menu_prefs::OWN_RIGHT));
             let show_author = !direct && !local && (broadcast || !grouped);
             let group_end = mosaic
                 || !self.chat.rows.get(index + 1).is_some_and(|next| {
@@ -557,7 +569,7 @@ impl App {
                 }
             }
             if let Some(mut view) = item.view(cx, ids!(message_lane)).borrow_mut() {
-                view.layout.align.x = if local && !telegram { 1.0 } else { 0.0 };
+                view.layout.align.x = if right { 1.0 } else { 0.0 };
                 view.layout.align.y = 1.0;
                 view.layout.padding.left = side_inset;
                 view.layout.padding.right = side_inset;
@@ -810,8 +822,8 @@ impl App {
                 .min(available);
             let show_avatar = if local {
                 let target = item.widget(cx, ids!(own_slot));
-                set_visibility(cx, target, telegram);
-                let visible = telegram && group_end;
+                set_visibility(cx, target, !right);
+                let visible = !right && group_end;
                 let target = item.widget(cx, ids!(own_avatar));
                 set_visibility(cx, target, visible);
                 visible

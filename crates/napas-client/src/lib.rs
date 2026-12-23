@@ -1113,9 +1113,9 @@ script_mod! {
             pixel: fn() {
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size);
                 sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 6.0);
-                let base = mix(#a6cfff29, mix(self.selected_top, self.selected_bottom, self.pos.y), self.selected);
+                let base = mix(mix(#33476a24, #a6cfff29, self.dark), mix(self.selected_top, self.selected_bottom, self.pos.y), self.selected);
                 sdf.fill_keep(mix(base, #d1e6ff, self.hover * 0.11));
-                sdf.stroke(mix(#aecfff35, #a5d1ff, self.selected), 0.65);
+                sdf.stroke(mix(mix(#33476a30, #aecfff35, self.dark), mix(#2f6fd0, #a5d1ff, self.dark), self.selected), mix(0.65, 1.0, self.selected));
                 return sdf.result;
             }
         }
@@ -1430,18 +1430,6 @@ script_mod! {
                         spacing: 4, align: Align{ y: 0.5 }
                         NapasMark{ width: 30, height: 30 }
                         StrongLabel{ text: "Napas", margin: Inset{ left: 8, right: 16 }, draw_text +: { text_style +: { font_size: 13 } } }
-                        persona_dot := View{
-                            width: 10, height: 10, margin: Inset{ right: 6 }, show_bg: true
-                            draw_bg +: {
-                                color: #5b8cff
-                                pixel: fn() {
-                                    let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                                    sdf.circle(5.0, 5.0, 5.0);
-                                    sdf.fill(self.color);
-                                    return sdf.result;
-                                }
-                            }
-                        }
                         persona_pick := MessageMenuItem{
                             width: 190, height: 30, margin: Inset{ right: 16 }
                             icon_walk: Walk{ width: 14, height: 14 }
@@ -1472,15 +1460,6 @@ script_mod! {
                             telegram_rail := SolidView{
                                 visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: (C_PANEL_BG) }
                                 padding: Inset{ top: 16, bottom: 16 }, spacing: 8
-                                View{
-                                    width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
-                                    View{
-                                        width: 34, height: 34, flow: Overlay
-                                        telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_icon +: { svg: crate_resource("self:resources/icons/menu.svg") } }
-                                        profile_avatar := Avatar{ width: Fill, height: Fill, visible: false }
-                                    }
-                                    account_badge := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
-                                }
                                 saved_messages := RailButton{
                                     visible: false, height: 36, text: "", spacing: 0
                                     icon_walk: Walk{ width: 16, height: 16 }, label_walk: Walk{ width: 0, height: 0 }
@@ -1494,7 +1473,11 @@ script_mod! {
                                         width: Fill, height: 62, flow: Overlay
                                         folder_pick := RailButton{
                                             height: 62, align: Align{ x: 0.5, y: 0.82 }
-                                            draw_bg +: { corner: 21.0, selected_top: (C_SELECTED_TOP), selected_bottom: (C_SELECTED_BOTTOM) }
+                                            draw_bg +: {
+                                                corner: 21.0
+                                                selected_top: #(skin::color(0x3a6596, 0xffffff, 0x505050, 0xd4d4d4, 0x2a4d7d, 0xdcebfc))
+                                                selected_bottom: #(skin::color(0x2f5480, 0xf1f6ff, 0x505050, 0xd4d4d4, 0x244576, 0xc1dbfc))
+                                            }
                                             draw_text +: { text_style +: { font_size: 9.5 } }
                                         }
                                         folder_glyph := View{
@@ -1515,7 +1498,12 @@ script_mod! {
                                 }
                                 View{
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
-                                    rail_settings := RoundAction{ text: "Настройки", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
+                                    View{
+                                        width: 40, height: 40, flow: Overlay
+                                        telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
+                                        profile_avatar := Avatar{ width: Fill, height: Fill, visible: false }
+                                    }
+                                    account_badge := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                 }
                             }
 
@@ -1585,8 +1573,8 @@ script_mod! {
                                                 nav_preview := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: (C_TEXT_2), text_style +: { font_size: 10.5 } } }
                                             }
                                             View{
-                                                width: Fit, height: 40, flow: Down, align: Align{ x: 1.0 }, spacing: 4
-                                                padding: Inset{ top: 2 }
+                                                width: Fit, height: 44, flow: Down, align: Align{ x: 1.0 }, spacing: 4
+                                                padding: Inset{ top: 4 }
                                                 View{
                                                     width: Fit, height: 16, flow: Right, spacing: 2, align: Align{ y: 0.5 }
                                                     nav_pin := View{
@@ -2465,6 +2453,14 @@ script_mod! {
                                     ModuleCard{
                                         View{
                                             width: Fill, height: Fit, flow: Down, spacing: 4
+                                            StrongLabel{ text: "Свои сообщения справа" }
+                                            SmallLabel{ width: Fill, text: "В чатах Telegram. Выключено — все сообщения слева, как в Telegram Desktop на широком экране." }
+                                        }
+                                        own_right_on := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
+                                    }
+                                    ModuleCard{
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 4
                                             StrongLabel{ text: "Перевод сообщений" }
                                             SmallLabel{ width: Fill, text: "Пункт «Перевести» в меню сообщения." }
                                         }
@@ -2583,18 +2579,6 @@ script_mod! {
                                                 RoundedView{
                                                     width: Fill, height: 46, flow: Right, spacing: 8, align: Align{ y: 0.5 }, padding: Inset{ left: 14, right: 8 }
                                                     show_bg: true, draw_bg +: { color: (C_CONTROL), border_radius: #(skin::pick4(10.0, 10.0, 10.0, 1.0)) }
-                                                    group_dot := View{
-                                                        width: 10, height: 10, show_bg: true
-                                                        draw_bg +: {
-                                                            color: #5b8cff
-                                                            pixel: fn() {
-                                                                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
-                                                                sdf.circle(5.0, 5.0, 5.0);
-                                                                sdf.fill(self.color);
-                                                                return sdf.result;
-                                                            }
-                                                        }
-                                                    }
                                                     group_name := StrongLabel{ draw_text +: { text_style +: { font_size: 12 } } }
                                                     group_count := SmallLabel{ width: Fill }
                                                     group_edit := IconAction{ text: "Изменить группу", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
@@ -3416,7 +3400,7 @@ script_mod! {
     }
 }
 
-#[derive(Script, ScriptHook, Widget)]
+#[derive(Script, Widget)]
 struct ReactionStrip {
     #[uid]
     uid: WidgetUid,
@@ -3441,6 +3425,14 @@ struct ReactionStrip {
     reactions: Vec<MessageReaction>,
     #[rust]
     interactive: bool,
+}
+
+impl ScriptHook for ReactionStrip {
+    /// A style reload changes `chip`, not the buttons made from it: the next `update` makes new ones.
+    fn on_after_apply(&mut self, _vm: &mut ScriptVm, _apply: &Apply, _scope: &mut Scope, _value: ScriptValue) {
+        self.buttons.clear();
+        self.reactions.clear();
+    }
 }
 
 impl ReactionStrip {
@@ -4128,11 +4120,13 @@ mod tests {
         assert!(!app.ui.widget(&cx, ids!(chat_search)).visible());
         change_input(&mut app, &mut cx, ids!(search), "");
         // Folders are created in the settings box, from the open chat.
-        let settings = app.ui.widget(&cx, ids!(rail_settings));
+        let settings = app.ui.widget(&cx, ids!(settings_open));
         click(&mut app, &mut cx, settings, None);
         assert!(app.ui.view(&cx, ids!(settings_screen)).visible());
         // The storage page shows the cache size.
         assert!(matches!(requests.try_recv(), Ok(Request::Cache(false))));
+        let account = app.ui.widget(&cx, ids!(settings_profile));
+        click(&mut app, &mut cx, account, None);
         assert!(matches!(
             requests.try_recv(),
             Ok(Request::OwnProfile(crate::chat_worker::OwnProfileEdit::Load))

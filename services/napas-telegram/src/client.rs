@@ -599,6 +599,17 @@ impl TelegramClient {
         limit: usize,
     ) -> Result<Vec<TelegramMessage>> {
         let peer = peer_ref(&self.session, channel).await?;
+        if let Some(topic) = topic_of(channel) {
+            let found = forum::search_topic(&self.client, peer, topic, query, limit).await?;
+            return Ok(found
+                .iter()
+                .filter_map(|message| {
+                    let mut row = describe(message, self.account.id())?;
+                    row.chat = in_topic(row.chat, channel);
+                    Some(row)
+                })
+                .collect());
+        }
         let mut search = self.client.search_messages(peer).query(query).limit(limit);
         let mut messages = Vec::new();
         while let Some(message) = search.next().await? {

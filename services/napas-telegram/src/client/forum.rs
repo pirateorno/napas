@@ -272,6 +272,34 @@ pub(super) async fn topic_page(
         .collect())
 }
 
+/// Messages of one topic that match `query`, newest first.
+pub(super) async fn search_topic(client: &Client, peer: PeerRef, topic: i32, query: &str, limit: usize) -> Result<Vec<Message>> {
+    let found = client
+        .invoke(&tl::functions::messages::Search {
+            peer: peer.into(),
+            q: query.to_owned(),
+            from_id: None,
+            saved_peer_id: None,
+            saved_reaction: None,
+            top_msg_id: Some(topic),
+            filter: tl::enums::MessagesFilter::InputMessagesFilterEmpty,
+            min_date: 0,
+            max_date: 0,
+            offset_id: 0,
+            add_offset: 0,
+            limit: i32::try_from(limit).unwrap_or(i32::MAX).clamp(1, 100),
+            max_id: 0,
+            min_id: 0,
+            hash: 0,
+        })
+        .await?;
+    let ids = page_ids(found);
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(client.get_messages_by_id(peer, &ids).await?.into_iter().flatten().collect())
+}
+
 /// Marks a topic read up to its latest message.
 pub(super) async fn read_topic(client: &Client, peer: PeerRef, topic: i32) -> Result<()> {
     let Some(&latest) = topic_ids(client, peer, topic, None, 1).await?.first() else {
@@ -294,10 +322,8 @@ async fn topic_ids(
     before: Option<i32>,
     limit: usize,
 ) -> Result<Vec<i32>> {
-    use tl::enums::messages::Messages;
-
     let limit = i32::try_from(limit).unwrap_or(i32::MAX).clamp(1, 100);
-    let messages = match client
+    let page = client
         .invoke(&tl::functions::messages::GetReplies {
             peer: peer.into(),
             msg_id: topic,
@@ -309,14 +335,19 @@ async fn topic_ids(
             min_id: 0,
             hash: 0,
         })
-        .await?
-    {
+        .await?;
+    Ok(page_ids(page))
+}
+
+fn page_ids(page: tl::enums::messages::Messages) -> Vec<i32> {
+    use tl::enums::messages::Messages;
+    let messages = match page {
         Messages::Messages(page) => page.messages,
         Messages::Slice(page) => page.messages,
         Messages::ChannelMessages(page) => page.messages,
         Messages::NotModified(_) => Vec::new(),
     };
-    Ok(messages.iter().filter_map(raw_message_id).collect())
+    messages.iter().filter_map(raw_message_id).collect()
 }
 
 fn raw_message_id(message: &tl::enums::Message) -> Option<i32> {

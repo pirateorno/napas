@@ -569,10 +569,8 @@ Spotify (уже сделано):
 - [ ] [Telegram] при частичной загрузке миниатюр inline-бота варианты без картинки недоступны для выбора, `crates/napas-client/src/chat_ui/inline_bots.rs:136` (AUDIT_REPORT.md, M12). Не проверено в приложении.
 - [ ] [Telegram] в часы сна Персоны первая попытка отправить контакт или координаты очищает форму до подтверждения, `crates/napas-client/src/chat_ui/share.rs:66` (AUDIT_REPORT.md, M15). Не проверено в приложении.
 - [ ] [Хранилище] при сбое чтения SQLite интерфейс принимает пустой список за удаление сохранённых черновиков Telegram, `crates/napas-client/src/chat_worker/telegram/drafts.rs:20` (AUDIT_REPORT.md, M17). Не проверено в приложении.
-- [ ] [Telegram] поиск внутри темы форума включает результаты из других загруженных тем того же форума, `services/napas-telegram/src/client.rs:601` (AUDIT_REPORT.md, M19). Не проверено в приложении.
 - [ ] [Telegram] при открытии комментариев второго поста ранее прочитанная ветка снова получает счётчик первого открытия, `crates/napas-client/src/chat_worker/telegram/comments.rs:57` (AUDIT_REPORT.md, M20). Не проверено в приложении.
 - [ ] [Telegram] кнопка звука в профиле темы передаёт ID темы в операцию целого диалога и меняет подпись до подтверждения, `crates/napas-client/src/chat_ui/profile.rs:180` (AUDIT_REPORT.md, M21). Не проверено в приложении.
-- [ ] [Telegram] изменение превью при временно выключенном звуке категории заменяет срок отключения на i32::MAX, `services/napas-telegram/src/client/privacy.rs:267` (AUDIT_REPORT.md, M24). Не проверено в приложении.
 - [ ] [Telegram] при отказе удаления контакта или завершения сеанса настройки продолжают показывать ожидание, ошибка выводится в скрытом чате, `crates/napas-client/src/chat_worker/telegram/live.rs:648` (AUDIT_REPORT.md, M28). Не проверено в приложении.
 
 ## LOW — косметика, редкие случаи, техдолг

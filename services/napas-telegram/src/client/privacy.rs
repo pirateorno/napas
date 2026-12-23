@@ -266,7 +266,7 @@ impl TelegramClient {
                         tl::types::InputPeerNotifySettings {
                             show_previews: Some(value.previews),
                             silent: previous.silent,
-                            mute_until: Some(if value.muted { i32::MAX } else { 0 }),
+                            mute_until: mute_until(previous.mute_until, value.muted, unix_now()),
                             sound: previous.other_sound,
                             stories_muted: previous.stories_muted,
                             stories_hide_sender: previous.stories_hide_sender,
@@ -283,10 +283,24 @@ impl TelegramClient {
     }
 }
 
+/// The new end of the silence; a temporary one keeps its time when only something else changes.
+fn mute_until(previous: Option<i32>, muted: bool, now: i64) -> Option<i32> {
+    let was_muted = previous.is_some_and(|until| i64::from(until) > now);
+    if was_muted == muted { previous } else { Some(if muted { i32::MAX } else { 0 }) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tl::enums::{InputPrivacyRule as I, PrivacyRule as R};
+
+    #[test]
+    fn a_temporary_silence_keeps_its_end() {
+        assert_eq!(mute_until(Some(200), true, 100), Some(200));
+        assert_eq!(mute_until(Some(200), false, 100), Some(0));
+        assert_eq!(mute_until(Some(50), true, 100), Some(i32::MAX));
+        assert_eq!(mute_until(None, false, 100), None);
+    }
 
     #[test]
     fn first_option_wins_and_exceptions_are_counted() {

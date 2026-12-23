@@ -565,19 +565,14 @@ Spotify (уже сделано):
 
 ## MEDIUM — функция работает неправильно, но есть обходной путь; заметные тормоза
 
-- [ ] [Discord] автоматическое открытие канала и запоздалая история обнуляют локальные непрочитанные, `crates/napas-client/src/chat_worker/network.rs:84` (AUDIT_REPORT.md, M01). Не проверено в приложении.
-- [ ] [Discord] при позднем ответе REST старый текст заменяет более свежую правку из Gateway, `crates/napas-client/src/chat_worker/network.rs:245` (AUDIT_REPORT.md, M02). Не проверено в приложении.
 - [ ] [Telegram] постоянная ошибка SaveDraft одного чата прерывает повторную синхронизацию остальных черновиков, `crates/napas-client/src/chat_worker/telegram/drafts.rs:67` (AUDIT_REPORT.md, M10). Не проверено в приложении.
 - [ ] [Telegram] при частичной загрузке миниатюр inline-бота варианты без картинки недоступны для выбора, `crates/napas-client/src/chat_ui/inline_bots.rs:136` (AUDIT_REPORT.md, M12). Не проверено в приложении.
-- [ ] [Хранилище] при включённых telegram и discord-login сбой очистки активного кэша Discord останавливает Telegram до повторного выбора сервиса, `crates/napas-client/src/chat_worker.rs:605` (AUDIT_REPORT.md, M14). Не проверено в приложении.
 - [ ] [Telegram] в часы сна Персоны первая попытка отправить контакт или координаты очищает форму до подтверждения, `crates/napas-client/src/chat_ui/share.rs:66` (AUDIT_REPORT.md, M15). Не проверено в приложении.
 - [ ] [Хранилище] при сбое чтения SQLite интерфейс принимает пустой список за удаление сохранённых черновиков Telegram, `crates/napas-client/src/chat_worker/telegram/drafts.rs:20` (AUDIT_REPORT.md, M17). Не проверено в приложении.
 - [ ] [Telegram] поиск внутри темы форума включает результаты из других загруженных тем того же форума, `services/napas-telegram/src/client.rs:601` (AUDIT_REPORT.md, M19). Не проверено в приложении.
 - [ ] [Telegram] при открытии комментариев второго поста ранее прочитанная ветка снова получает счётчик первого открытия, `crates/napas-client/src/chat_worker/telegram/comments.rs:57` (AUDIT_REPORT.md, M20). Не проверено в приложении.
 - [ ] [Telegram] кнопка звука в профиле темы передаёт ID темы в операцию целого диалога и меняет подпись до подтверждения, `crates/napas-client/src/chat_ui/profile.rs:180` (AUDIT_REPORT.md, M21). Не проверено в приложении.
 - [ ] [Telegram] изменение превью при временно выключенном звуке категории заменяет срок отключения на i32::MAX, `services/napas-telegram/src/client/privacy.rs:267` (AUDIT_REPORT.md, M24). Не проверено в приложении.
-- [ ] [Discord] при получении чужого сообщения через Gateway в закрытом прочитанном чате счётчик Discord остаётся нулевым, `crates/napas-client/src/chat_worker/network.rs:330` (AUDIT_REPORT.md, M25). Не проверено в приложении.
-- [ ] [Discord] после повторной идентификации Gateway новый READY не обновляет список каналов до пересоздания подключения Discord, `crates/napas-client/src/chat_worker/network.rs:357` (AUDIT_REPORT.md, M27). Не проверено в приложении.
 - [ ] [Telegram] при отказе удаления контакта или завершения сеанса настройки продолжают показывать ожидание, ошибка выводится в скрытом чате, `crates/napas-client/src/chat_worker/telegram/live.rs:648` (AUDIT_REPORT.md, M28). Не проверено в приложении.
 
 ## LOW — косметика, редкие случаи, техдолг
@@ -589,8 +584,6 @@ Spotify (уже сделано):
 - [ ] [Telegram] два быстрых выбора в опросе до первого ответа формируют два одиночных голоса вместо общего набора, `crates/napas-client/src/chat_ui/actions.rs:629` (AUDIT_REPORT.md, M13). Не проверено в приложении.
 - [ ] [Telegram] после закрытия окна создания чата поздний ответ первой операции может снять блокировку повторной отправки во второй форме, `crates/napas-client/src/chat_ui/new_chat.rs:163` (AUDIT_REPORT.md, M22). Не проверено в приложении.
 - [ ] [Telegram] два изменения до ответа воркера перезаписывают друг друга в автозагрузке медиа и настройках звука и превью, `crates/napas-client/src/chat_ui/account_settings.rs:93` (AUDIT_REPORT.md, M23). Не проверено в приложении.
-- [ ] [Discord] если удаление пришло до первой записи строки, поздняя страница REST показывает удалённое сообщение Discord как действующее, `crates/napas-core/src/storage/chat.rs:124` (AUDIT_REPORT.md, M26). Не проверено в приложении.
-- [ ] [Discord] при быстром переключении каналов медленные запросы истории Discord копятся в задачах без отмены устаревших страниц, `crates/napas-client/src/chat_worker/network.rs:108` (AUDIT_REPORT.md, M29). Не проверено в приложении.
 - [ ] [Хранилище] В `napas-core/src/storage/media.rs` открытие кэша сканирует плоский каталог до 4096 записей (в фоновом воркере, один раз при старте). Замерить запуск при заполненном кэше; если дольше ~100 мс — хранить индекс в SQLite.
 - [ ] [Сборка] `cargo audit`: прямой `chrono` заменён на `jiff`, но `chrono` остаётся транзитивно через `grammers-session` → `serde_with`, а `zbus_names`/`zvariant` — через Linux-хранилище keyring (только Linux). Ждать обновлений grammers и keyring. Локальный аудит также отметил `zvariant_derive` 5.15.1, `Cargo.lock:6113` (AUDIT_REPORT.md, L02). Не проверено в приложении.
 - [ ] [UI] при занятом черновике закрытого чата статус обещает восстановление, хотя текст попадает в буфер обмена, `crates/napas-client/src/chat_ui/responses.rs:709` (AUDIT_REPORT.md, L01). Не проверено в приложении.

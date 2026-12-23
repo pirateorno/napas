@@ -25,11 +25,16 @@ pub(super) struct Live {
     /// Discord never holds the shared command dispatcher (Telegram's commands go on meanwhile).
     done: mpsc::UnboundedReceiver<Done>,
     finished: mpsc::UnboundedSender<Done>,
+    /// The running history request.
+    history: Option<tokio::task::JoinHandle<()>>,
+    /// The chat the user has open; its new messages are read at once.
+    open: Option<EntityId>,
 }
 
 /// A finished REST call, applied to the cache and the UI by `drain`.
 enum Done {
-    History(u64, EntityId, Result<Vec<DiscordMessage>, DiscordError>),
+    /// The bool: the user opened the chat, so it becomes read.
+    History(u64, EntityId, bool, Result<Vec<DiscordMessage>, DiscordError>),
     Sent(ChatMessage, Result<DiscordMessage, DiscordError>),
     Edited(EntityId, EntityId, Result<DiscordMessage, DiscordError>),
     Deleted(EntityId, EntityId, Result<(), DiscordError>),
@@ -72,6 +77,8 @@ impl Live {
             gateway: Some(gateway),
             done,
             finished,
+            history: None,
+            open: None,
         })
     }
 
@@ -81,7 +88,12 @@ impl Live {
         output: &ToUISender<Response>,
     ) -> Result<(), ()> {
         let response = match request {
-            Request::Open(revision, channel, anchor, _) => {
+            Request::Open(revision, channel, anchor, mark_read) => {
+                // Only the last chosen chat matters: a slow page of the previous one is dropped.
+                if let Some(history) = self.history.take() {
+                    history.abort();
+                }
+                self.open = mark_read.then(|| channel.clone());
                 if !self
                     .cache
                     .state()
@@ -106,12 +118,12 @@ impl Live {
                         }
                     };
                     let (client, finished) = (self.client.clone(), self.finished.clone());
-                    self.runtime.spawn(async move {
-                        let _ = finished.send(Done::History(revision, channel, client.messages(channel_id, None, 50).await));
-                    });
+                    self.history = Some(self.runtime.spawn(async move {
+                        let _ = finished.send(Done::History(revision, channel, mark_read, client.messages(channel_id, None, 50).await));
+                    }));
                     return Ok(());
                 }
-                Response::Opened(revision, anchor.clone(), self.cache.open_channel(&channel, anchor.as_ref()).map_err(Into::into))
+                Response::Opened(revision, anchor.clone(), self.cache.open_channel(&channel, anchor.as_ref(), mark_read).map_err(Into::into))
             }
             Request::Search(revision, query, _) => {
                 Response::Search(revision, self.cache.search(&query).map_err(Into::into))
@@ -242,13 +254,13 @@ impl Live {
     /// Applies a finished REST call to the cache and tells the UI, as the blocking calls did.
     fn finish(&mut self, done: Done, output: &ToUISender<Response>) {
         let response = match done {
-            Done::History(revision, channel, fetched) => {
+            Done::History(revision, channel, mark_read, fetched) => {
                 let warning = fetched.map_err(LocalError::from).and_then(|messages| {
-                    self.cache.cache_remote(messages.iter().map(|message| message.to_chat()))?;
+                    self.cache.cache_fetched(messages.iter().map(|message| message.to_chat()))?;
                     let _ = output.send(Response::Users(messages.iter().map(|message| message.author.to_unified()).collect()));
                     Ok(())
                 });
-                let result = self.cache.open_channel(&channel, None);
+                let result = self.cache.open_channel(&channel, None, mark_read);
                 match (warning, result) {
                     (Ok(()), result) => Response::Opened(revision, None, result.map_err(Into::into)),
                     // Offline but cached: show what is here and say so.
@@ -276,7 +288,7 @@ impl Live {
                 let result = result.map(|message| {
                     let row = message.to_chat();
                     // Edited on the server already: show the server's row even if caching failed.
-                    match self.cache.cache_remote([row.clone()]) {
+                    match self.cache.cache_fetched([row.clone()]) {
                         Ok(()) => self.cache.remote_message(&id).ok().flatten().unwrap_or(row),
                         Err(error) => {
                             eprintln!("Discord cache: {error}");
@@ -325,8 +337,18 @@ impl Live {
         }
     }
 
+    /// No chat is on screen while Telegram is open: new messages count as unread.
+    pub(super) fn left(&mut self) {
+        self.open = None;
+    }
+
     fn event(&mut self, event: GatewayEvent, output: &ToUISender<Response>) -> Option<Response> {
         match event {
+            // The Gateway had to start over: servers and channels may have changed meanwhile.
+            GatewayEvent::Ready { data, .. } => Some(match self.cache.resync(data.to_snapshot()) {
+                Ok(()) => Response::Dialogs(Box::new(self.cache.state().clone())),
+                Err(error) => Response::Status(format!("Список каналов Discord не обновлён: {error}")),
+            }),
             GatewayEvent::Message { data, .. } => {
                 let row = data.to_chat();
                 let id = row.message.id.clone();
@@ -334,7 +356,12 @@ impl Live {
                 let _ = output.send(Response::Users(vec![data.author.to_unified()]));
                 let result = match self.cache.remote_message(&id) {
                     Ok(Some(_)) => return None,
-                    Ok(None) => self.cache.cache_remote([row.clone()]).map(|()| Some(row)),
+                    Ok(None) => self.cache.receive(row.clone(), self.open.as_ref()).map(|read| {
+                        if let Some(read) = read {
+                            let _ = output.send(Response::Read(read));
+                        }
+                        Some(row)
+                    }),
                     Err(error) => Err(error),
                 };
                 Some(Response::Saved(id, channel, result.map_err(Into::into)))

@@ -388,7 +388,7 @@ pub enum Response {
     EditText(EntityId, EntityId, ChatResult<String>),
     #[cfg(feature = "telegram")]
     DialogRemoved(EntityId),
-    #[cfg(feature = "telegram")]
+    #[cfg(any(feature = "telegram", feature = "discord-login"))]
     Read(ReadState),
     #[cfg(feature = "telegram")]
     DialogPhoto(
@@ -495,7 +495,7 @@ pub enum Response {
     FileSaved(EntityId, ChatResult<PathBuf>),
     #[cfg(feature = "telegram")]
     DialogPreview(EntityId, Option<napas_core::model::UnifiedMessage>),
-    #[cfg(feature = "telegram")]
+    #[cfg(any(feature = "telegram", feature = "discord-login"))]
     Dialogs(Box<StateSnapshot>),
     #[cfg(feature = "telegram")]
     DialogFilters(
@@ -633,18 +633,16 @@ fn start_worker(
                     // The live Discord store keeps its connection: it clears itself, the scan skips it.
                     #[cfg(feature = "discord-login")]
                     let owned = match live.as_mut().filter(|_| clear) {
-                        Some(live) => match live.cache.clear_remote_cache() {
-                            Ok(()) => Some(live.path.clone()),
-                            Err(error) => {
-                                let _ = output.send(Response::Cache(Err(error.to_string().into())));
-                                continue;
-                            }
-                        },
-                        None => None,
+                        Some(live) => live.cache.clear_remote_cache().map(|()| Some(live.path.clone())),
+                        None => Ok(None),
                     };
                     #[cfg(not(feature = "discord-login"))]
-                    let owned: Option<PathBuf> = None;
-                    let _ = output.send(Response::Cache(disk_cache(&profile, clear, owned.as_deref())));
+                    let owned: Result<Option<PathBuf>, LocalError> = Ok(None);
+                    // A failure here must not skip the Telegram restart below.
+                    let _ = output.send(Response::Cache(match owned {
+                        Ok(owned) => disk_cache(&profile, clear, owned.as_deref()),
+                        Err(error) => Err(error.to_string().into()),
+                    }));
                     #[cfg(feature = "telegram")]
                     if restart {
                         let worker = telegram::start(profile.join("telegram"), passport.clone(), output.clone());
@@ -708,6 +706,10 @@ fn start_worker(
             let request = match request {
                 Request::Select(Service::Telegram) if enabled[1] => {
                     active = Service::Telegram;
+                    #[cfg(feature = "discord-login")]
+                    if let Some(live) = &mut live {
+                        live.left();
+                    }
                     if tg.as_ref().is_some_and(telegram::Worker::is_closed) {
                         tg = None;
                     }
@@ -939,9 +941,9 @@ fn start_worker(
                 | Request::EditFolder(..)
                 | Request::Schedule(..)
                 | Request::ArchiveChat(..) => unreachable!(),
-                Request::Open(revision, channel, anchor, _) => {
+                Request::Open(revision, channel, anchor, mark_read) => {
                     let result = local
-                        .open_channel(&channel, anchor.as_ref())
+                        .open_channel(&channel, anchor.as_ref(), mark_read)
                         .map_err(Into::into);
                     Some(Response::Opened(revision, anchor, result))
                 }

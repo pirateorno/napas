@@ -337,14 +337,18 @@ impl App {
                 self.chat.drafts.remove(&id);
                 self.chat.rebuild_navigation();
             }
-            #[cfg(feature = "telegram")]
+            #[cfg(any(feature = "telegram", feature = "discord-login"))]
             Response::Dialogs(state) => {
                 self.chat.snapshot = *state;
-                let channels = &self.chat.snapshot.channels;
-                self.chat.comment_posts.retain(|thread, _| channels.iter().any(|c| &c.id == thread));
-                self.chat.relist_open_forums();
+                #[cfg(feature = "telegram")]
+                {
+                    let channels = &self.chat.snapshot.channels;
+                    self.chat.comment_posts.retain(|thread, _| channels.iter().any(|c| &c.id == thread));
+                    self.chat.relist_open_forums();
+                }
                 self.chat.rebuild_navigation();
-                if !self.chat.snapshot.users.is_empty() {
+                #[cfg(feature = "telegram")]
+                if self.chat.is_telegram() && !self.chat.snapshot.users.is_empty() {
                     self.show_telegram(cx, false);
                 }
                 if self.chat.channel.is_none()
@@ -787,7 +791,7 @@ impl App {
                     }
                 }
             }
-            #[cfg(feature = "telegram")]
+            #[cfg(any(feature = "telegram", feature = "discord-login"))]
             Response::Read(read) => {
                 let entries = &mut self.chat.snapshot.read_states;
                 if let Some(existing) = entries

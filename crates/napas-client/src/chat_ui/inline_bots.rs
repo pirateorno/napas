@@ -61,17 +61,20 @@ impl App {
         // Another chat's draft: its bot results must not stay offered here.
         if inline.channel != self.chat.channel {
             inline.asked = None;
-            inline.thumbs.clear();
             inline.channel = self.chat.channel.clone();
-            if inline.results.take().is_some() {
-                inline.revision += 1;
-                self.render_inline(cx);
-            }
         }
-        let inline = &mut self.chat.inline;
-        if wanted != inline.asked {
-            inline.pending = wanted;
-            inline.timer = cx.start_timeout(0.35);
+        if wanted == inline.asked {
+            inline.pending = None;
+            return;
+        }
+        // Answers to the previous query, shown or still on their way, are not offered for this one.
+        inline.asked = None;
+        inline.revision += 1;
+        inline.thumbs.clear();
+        inline.pending = wanted;
+        inline.timer = cx.start_timeout(0.35);
+        if inline.results.take().is_some() {
+            self.render_inline(cx);
         }
     }
 
@@ -121,7 +124,17 @@ impl App {
         self.render_inline(cx);
     }
 
+    /// Results shown as buttons: all of them, or those without a picture next to the grid.
+    fn inline_listed(&self) -> Vec<usize> {
+        let count = self.chat.inline.results.as_ref().map_or(0, |results| results.items.len());
+        let picture = |index: &usize| {
+            *index < INLINE_TILES.len() && self.chat.inline.thumbs.get(*index).is_some_and(Option::is_some)
+        };
+        (0..count).filter(|index| !picture(index)).take(INLINE_SLOTS.len()).collect()
+    }
+
     fn render_inline(&mut self, cx: &mut Cx) {
+        let listed = self.inline_listed();
         let results = self.chat.inline.results.as_ref();
         let items = results.map_or(&[][..], |r| r.items.as_slice());
         self.ui.view(cx, ids!(inline_panel)).set_visible(cx, results.is_some());
@@ -142,10 +155,12 @@ impl App {
         }
         for (index, slot) in INLINE_SLOTS.into_iter().enumerate() {
             let button = self.ui.button(cx, slot);
-            let item = items.get(index).filter(|_| !grid);
+            let item = listed.get(index).and_then(|&item| Some((item, items.get(item)?)));
             button.set_visible(cx, item.is_some());
-            if let Some(item) = item {
-                let text = if item.description.is_empty() {
+            if let Some((number, item)) = item {
+                let text = if item.title.is_empty() && item.description.is_empty() {
+                    format!("Вариант {}", number + 1)
+                } else if item.description.is_empty() {
                     item.title.clone()
                 } else {
                     format!("{} — {}", item.title, item.description)
@@ -161,6 +176,7 @@ impl App {
         let Some(index) = INLINE_SLOTS
             .into_iter()
             .position(|slot| self.ui.button(cx, slot).clicked(actions))
+            .and_then(|slot| self.inline_listed().get(slot).copied())
             .or_else(|| {
                 INLINE_TILES
                     .into_iter()

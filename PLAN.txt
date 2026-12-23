@@ -566,7 +566,6 @@ Spotify (уже сделано):
 ## MEDIUM — функция работает неправильно, но есть обходной путь; заметные тормоза
 
 - [ ] [Telegram] постоянная ошибка SaveDraft одного чата прерывает повторную синхронизацию остальных черновиков, `crates/napas-client/src/chat_worker/telegram/drafts.rs:67` (AUDIT_REPORT.md, M10). Не проверено в приложении.
-- [ ] [Telegram] при частичной загрузке миниатюр inline-бота варианты без картинки недоступны для выбора, `crates/napas-client/src/chat_ui/inline_bots.rs:136` (AUDIT_REPORT.md, M12). Не проверено в приложении.
 - [ ] [Telegram] в часы сна Персоны первая попытка отправить контакт или координаты очищает форму до подтверждения, `crates/napas-client/src/chat_ui/share.rs:66` (AUDIT_REPORT.md, M15). Не проверено в приложении.
 - [ ] [Хранилище] при сбое чтения SQLite интерфейс принимает пустой список за удаление сохранённых черновиков Telegram, `crates/napas-client/src/chat_worker/telegram/drafts.rs:20` (AUDIT_REPORT.md, M17). Не проверено в приложении.
 - [ ] [Telegram] при открытии комментариев второго поста ранее прочитанная ветка снова получает счётчик первого открытия, `crates/napas-client/src/chat_worker/telegram/comments.rs:57` (AUDIT_REPORT.md, M20). Не проверено в приложении.
@@ -577,7 +576,6 @@ Spotify (уже сделано):
 
 - [ ] [Telegram] при блокировке между выборкой напоминания и обработкой события оно исчезает без показа, `crates/napas-core/src/storage/client_state.rs:117` (AUDIT_REPORT.md, M03). Не проверено в приложении.
 - [ ] [UI] текстуры пользовательских эмодзи и идентификаторы запросов накапливаются без лимита и сброса сессии, `crates/napas-client/src/chat_ui/custom_emoji.rs:10` (AUDIT_REPORT.md, M06). Не проверено в приложении.
-- [ ] [Telegram] после изменения inline-запроса в одном чате остаётся доступным результат предыдущего запроса, `crates/napas-client/src/chat_ui/inline_bots.rs:71` (AUDIT_REPORT.md, M11). Не проверено в приложении.
 - [ ] [Telegram] два быстрых выбора в опросе до первого ответа формируют два одиночных голоса вместо общего набора, `crates/napas-client/src/chat_ui/actions.rs:629` (AUDIT_REPORT.md, M13). Не проверено в приложении.
 - [ ] [Telegram] после закрытия окна создания чата поздний ответ первой операции может снять блокировку повторной отправки во второй форме, `crates/napas-client/src/chat_ui/new_chat.rs:163` (AUDIT_REPORT.md, M22). Не проверено в приложении.
 - [ ] [Telegram] два изменения до ответа воркера перезаписывают друг друга в автозагрузке медиа и настройках звука и превью, `crates/napas-client/src/chat_ui/account_settings.rs:93` (AUDIT_REPORT.md, M23). Не проверено в приложении.

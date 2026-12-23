@@ -3176,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "napas-client"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arboard",
  "flate2",
@@ -3207,7 +3207,7 @@ dependencies = [
 
 [[package]]
 name = "napas-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "argon2",
  "blake2",
@@ -3229,7 +3229,7 @@ dependencies = [
 
 [[package]]
 name = "napas-discord"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "apple-native-keyring-store",
  "brotli",
@@ -3258,7 +3258,7 @@ dependencies = [
 
 [[package]]
 name = "napas-spotify"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "dotenvy",
@@ -3278,7 +3278,7 @@ dependencies = [
 
 [[package]]
 name = "napas-telegram"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "dotenvy",

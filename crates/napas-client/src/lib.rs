@@ -1258,9 +1258,10 @@ script_mod! {
         width: Fill, height: 4, show_bg: true
         draw_bg +: {
             progress: uniform(0.0)
+            ink: uniform(C_ICON)
             pixel: fn() {
                 let lit = step(self.pos.x, self.progress);
-                return mix(vec4(0.2, 0.2, 0.2, 0.2), vec4(0.9, 0.9, 0.9, 0.9), lit);
+                return self.ink * mix(0.3, 1.0, lit);
             }
         }
     }
@@ -1718,7 +1719,7 @@ script_mod! {
                                             date_text := SmallLabel{ draw_text +: { color: (C_TEXT) } }
                                         }
                                     }
-                                    message_lane := View{
+                                    message_lane := SolidView{
                                         width: Fill, height: Fit, flow: Right, spacing: 8
                                         // The selection tint (rows.rs); transparent otherwise.
                                         show_bg: true, draw_bg +: { color: #0000 }
@@ -1817,7 +1818,7 @@ script_mod! {
                                             date_text := SmallLabel{ draw_text +: { color: (C_TEXT) } }
                                         }
                                     }
-                                    message_lane := View{
+                                    message_lane := SolidView{
                                         width: Fill, height: Fit, flow: Right, align: Align{ x: 1.0 }
                                         show_bg: true, draw_bg +: { color: #0000 }
                                         padding: Inset{ left: 20, top: 4, bottom: 4, right: 20 }
@@ -2742,7 +2743,7 @@ script_mod! {
                                                 width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
                                                 View{
                                                     width: Fill, height: 54, flow: Overlay
-                                                    contact_open := MessageMenuItem{ height: Fill }
+                                                    contact_open := MessageMenuItem{ height: Fill, text: "" }
                                                     View{
                                                         width: Fill, height: Fill, flow: Right, spacing: 12, align: Align{ y: 0.5 }, padding: Inset{ left: 8, right: 8 }
                                                         contact_avatar := Avatar{ width: 40, height: 40 }

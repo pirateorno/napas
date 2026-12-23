@@ -110,8 +110,8 @@ twice the radius they are given, so:
 
 Liquid Glass in the iOS 26 style. `NapasMaterial.backdrop` is the wallpaper:
 a sky gradient crossed by two wide soft ribbons (blue, teal) with a lit
-crest. In the dark mode the sky is navy, never near black, and the ribbons
-stay close to it: a black gap between bright ribbons looks dirty.
+crest. The dark mode is the light one with every colour darkened: same
+ribbons, same crest, so change both together.
 It is built from sines, so it covers any window size. `GlassIsland`
 samples that wallpaper with a lens at the edges, mostly letting it through
 (tint about 0.3). The rim is bright white and catches light at the top-left

@@ -531,7 +531,7 @@ impl App {
         self.stop_recording(cx);
         // Dropping the encoder cancels the round.
         self.stop_round(cx);
-        self.show_recording(cx);
+        self.refresh_chat(cx);
     }
 
     pub(super) fn finish_recording(&mut self, cx: &mut Cx) {

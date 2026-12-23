@@ -264,7 +264,7 @@ impl App {
         self.ui.redraw(cx);
     }
 
-    fn apply_island_size(&mut self, cx: &mut Cx) {
+    pub(super) fn apply_island_size(&mut self, cx: &mut Cx) {
         let Some(shape) = self.chat.island.shape else { return };
         let size = self.chat.island.size;
         let radius = shape.radius().min(size.y * 0.5);

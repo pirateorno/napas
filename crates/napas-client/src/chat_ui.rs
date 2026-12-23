@@ -1402,6 +1402,8 @@ impl App {
             Event::LiveEdit => {
                 rows::forget_applied();
                 self.fit_page_panels(cx);
+                // Its size and radius are set by hand too.
+                self.apply_island_size(cx);
             }
             Event::Signal => self.drain_chat_responses(cx),
             Event::Actions(actions) => self.chat_actions(cx, actions),

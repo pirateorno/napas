@@ -135,15 +135,8 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 let watch = async {
                     loop {
                         tokio::time::sleep(Duration::from_millis(200)).await;
-                        match requests.try_recv() {
-                            Ok(SpotifyRequest::Logout) => return Stop::Cancelled,
-                            Ok(SpotifyRequest::Island(on)) => save_flag(ISLAND_OFF, on),
-                            Ok(SpotifyRequest::Lyrics(on)) => {
-                                save_flag(LYRICS_OFF, on);
-                                lyrics.set(on);
-                            }
-                            Ok(_) | Err(TryRecvError::Empty) => {}
-                            Err(TryRecvError::Disconnected) => return Stop::Closed,
+                        if let Some(stop) = while_signing_in(requests, &lyrics, save_flag) {
+                            return stop;
                         }
                     }
                 };
@@ -239,6 +232,49 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
             }
         }
     }
+}
+
+/// One look at the queue while the browser is open; returns why the sign-in must stop.
+fn while_signing_in(
+    requests: &Receiver<SpotifyRequest>,
+    lyrics: &std::cell::Cell<bool>,
+    save: impl Fn(&str, bool),
+) -> Option<Stop> {
+    match requests.try_recv() {
+        Ok(SpotifyRequest::Logout) => return Some(Stop::Cancelled),
+        Ok(SpotifyRequest::Island(on)) => save(ISLAND_OFF, on),
+        Ok(SpotifyRequest::Lyrics(on)) => {
+            save(LYRICS_OFF, on);
+            lyrics.set(on);
+        }
+        Ok(_) | Err(TryRecvError::Empty) => {}
+        Err(TryRecvError::Disconnected) => return Some(Stop::Closed),
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn lyrics_turned_off_during_sign_in_stay_off() {
+    let (send, requests) = sync_channel(4);
+    let (lyrics, saved) = (std::cell::Cell::new(true), std::cell::RefCell::new(Vec::new()));
+    let save = |name: &str, on: bool| saved.borrow_mut().push((name.to_owned(), on));
+    send.send(SpotifyRequest::Lyrics(false)).unwrap();
+    assert!(while_signing_in(&requests, &lyrics, save).is_none());
+    assert!(!lyrics.get());
+    assert_eq!(*saved.borrow(), [(LYRICS_OFF.to_owned(), false)]);
+}
+
+#[cfg(test)]
+#[test]
+fn a_logout_or_a_lock_stops_the_sign_in() {
+    let (send, requests) = sync_channel(4);
+    let lyrics = std::cell::Cell::new(true);
+    assert!(while_signing_in(&requests, &lyrics, |_, _| ()).is_none());
+    send.send(SpotifyRequest::Logout).unwrap();
+    assert!(matches!(while_signing_in(&requests, &lyrics, |_, _| ()), Some(Stop::Cancelled)));
+    drop(send);
+    assert!(matches!(while_signing_in(&requests, &lyrics, |_, _| ()), Some(Stop::Closed)));
 }
 
 /// What is left of a Retry-After pause.

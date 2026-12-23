@@ -599,3 +599,20 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+#[test]
+fn an_answer_does_not_erase_what_was_typed_since() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    let profile = |first: &str, about: &str| {
+        Ok(Some(napas_telegram::OwnProfile { first_name: first.into(), about: about.into(), ..Default::default() }))
+    };
+    let text = |app: &App, cx: &Cx, id| app.ui.text_input(cx, id).text();
+    app.own_profile_response(&mut cx, profile("Аня", "старое"));
+    assert_eq!(text(&app, &cx, ids!(own_first)), "Аня");
+    app.ui.text_input(&cx, ids!(own_about)).set_text(&mut cx, "печатаю");
+    app.own_profile_response(&mut cx, profile("Анна", "старое"));
+    assert_eq!(text(&app, &cx, ids!(own_first)), "Анна", "an untouched field follows the server");
+    assert_eq!(text(&app, &cx, ids!(own_about)), "печатаю");
+}

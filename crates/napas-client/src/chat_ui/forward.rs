@@ -201,3 +201,64 @@ fn search_keeps_the_picked_chats() {
     picker.toggle(1);
     assert_eq!(picker.picked, [id(1)]);
 }
+
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+mod outcome_tests {
+    use super::*;
+    use crate::chat_worker::Forwarded;
+
+    fn id(remote: &str) -> EntityId {
+        EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: remote.into() }
+    }
+
+    fn app(cx: &mut Cx) -> App {
+        let mut app = crate::test_app(cx);
+        app.chat.service = Service::Telegram;
+        for name in ["a", "b"] {
+            app.chat.snapshot.channels.push(napas_core::model::UnifiedChannel {
+                id: id(name),
+                guild: None,
+                parent: None,
+                name: name.into(),
+                kind: ChannelKind::Direct,
+                participants: vec![],
+                position: None,
+                topic: None,
+            });
+        }
+        app
+    }
+
+    fn outcome(failed: &[&str], uncommented: &[&str]) -> Forwarded {
+        Forwarded {
+            from: id("source"),
+            messages: vec![id("m")],
+            comment: "глянь".into(),
+            drop_author: true,
+            failed: failed.iter().map(|name| id(name)).collect(),
+            uncommented: uncommented.iter().map(|name| id(name)).collect(),
+            status: "готово".into(),
+        }
+    }
+
+    #[test]
+    fn a_failed_forward_opens_again_with_the_same_choice() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = app(&mut cx);
+        app.forwarded(&mut cx, outcome(&["b"], &[]));
+        assert_eq!(app.ui.text_input(&cx, ids!(forward_comment)).text(), "глянь");
+        assert!(app.ui.check_box(&cx, ids!(forward_drop_author)).active(&cx));
+        let picker = app.forward_picker().expect("the box is open");
+        assert_eq!(picker.picked, [id("b")], "the chat that got it is not picked again");
+        assert_eq!(picker.messages, [id("m")]);
+    }
+
+    #[test]
+    fn a_comment_that_alone_failed_becomes_a_draft() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = app(&mut cx);
+        app.forwarded(&mut cx, outcome(&[], &["a"]));
+        assert!(app.chat.modal.is_none(), "the messages arrived, nothing to forward again");
+        assert_eq!(app.chat.drafts.get(&id("a")).map(String::as_str), Some("глянь"));
+    }
+}

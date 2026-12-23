@@ -509,6 +509,30 @@ mod tests {
     }
 
     #[test]
+    fn a_late_sign_in_answer_does_not_reach_the_next_persona() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let (sender, _old) = mpsc::sync_channel(8);
+        app.login.outgoing = Some(sender);
+        let late = app.login.incoming.sender();
+        app.stop_login(&mut cx);
+        let (sender, _new) = mpsc::sync_channel(8);
+        app.login.outgoing = Some(sender);
+        app.show_login(&mut cx, true);
+        // Another sign-in waits for exactly this kind of answer.
+        app.login.flow.set_acknowledged(true);
+        app.login.flow.submit_token("synthetic.owner.token", std::time::Instant::now()).unwrap();
+        let _ = late.send(LoginEvent::Validated(Ok(ConnectedAccount {
+            account: Account { name: "Чужой".into(), saved: Some(true) },
+            #[cfg(feature = "discord-login")]
+            session: None,
+        })));
+        app.handle_event(&mut cx, &Event::Signal);
+        assert!(app.login.account.is_none());
+        assert!(app.ui.view(&cx, ids!(login_screen)).visible());
+    }
+
+    #[test]
     fn sms_only_mfa_automatically_requests_sms_code() {
         let mut cx = Cx::new(Box::new(|_, _| {}));
         let mut app = crate::test_app(&mut cx);

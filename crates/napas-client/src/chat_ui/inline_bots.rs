@@ -212,3 +212,55 @@ impl App {
         }
     }
 }
+
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+mod tests {
+    use super::*;
+
+    fn results(count: usize) -> napas_telegram::InlineResults {
+        let item = |n: usize| napas_telegram::InlineItem {
+            id: n.to_string(),
+            title: String::new(),
+            description: String::new(),
+            thumb: None,
+        };
+        napas_telegram::InlineResults { bot: "gif".into(), query_id: 1, items: (0..count).map(item).collect() }
+    }
+
+    fn app(cx: &mut Cx) -> (App, std::sync::mpsc::Receiver<Request>) {
+        let mut app = crate::test_app(cx);
+        let (send, receive) = std::sync::mpsc::sync_channel(8);
+        app.chat.outgoing = Some(send);
+        app.chat.service = Service::Telegram;
+        app.chat.channel =
+            Some(EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: "c".into() });
+        (app, receive)
+    }
+
+    #[test]
+    fn a_new_query_drops_the_answers_to_the_old_one() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, _requests) = app(&mut cx);
+        app.inline_draft_changed(&mut cx, "@gif cat");
+        app.inline_timer(&mut cx);
+        let asked = app.chat.inline.revision;
+        app.inline_results(&mut cx, asked, Ok((results(1), vec![None])));
+        assert!(app.chat.inline.results.is_some());
+        app.inline_draft_changed(&mut cx, "@gif dog");
+        assert!(app.chat.inline.results.is_none(), "cats are not offered for dogs");
+        app.inline_results(&mut cx, asked, Ok((results(1), vec![None])));
+        assert!(app.chat.inline.results.is_none(), "nor when they arrive late");
+    }
+
+    #[test]
+    fn items_without_a_picture_stay_available() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, _requests) = app(&mut cx);
+        let picture = Texture::new(&mut cx);
+        app.chat.inline.results = Some(results(3));
+        app.chat.inline.thumbs = vec![Some(picture), None, None];
+        assert_eq!(app.inline_listed(), [1, 2]);
+        app.render_inline(&mut cx);
+        assert_eq!(app.ui.button(&cx, ids!(inline_0)).text(), "Вариант 2");
+    }
+}

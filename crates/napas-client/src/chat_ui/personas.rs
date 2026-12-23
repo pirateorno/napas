@@ -968,3 +968,38 @@ mod tests {
         assert_eq!(list_rows(&registry, &Form::NewGroup)[0], Row::GroupNew);
     }
 }
+
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn no_form_keeps_its_text_for_the_next_persona() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let fields = [
+            ids!(login_name), ids!(login_password), ids!(mfa_code), ids!(token_input), ids!(telegram_phone),
+            ids!(telegram_code), ids!(telegram_password), ids!(telegram_api_hash), ids!(location_lat), ids!(location_lon),
+            ids!(contact_phone), ids!(contact_first), ids!(contact_last), ids!(own_about), ids!(draft),
+        ];
+        for field in fields {
+            app.ui.text_input(&cx, field).set_text(&mut cx, "secret");
+            assert_eq!(app.ui.text_input(&cx, field).text(), "secret", "{field:?} exists");
+        }
+        app.drop_chat_state(&mut cx, false);
+        for field in fields {
+            assert_eq!(app.ui.text_input(&cx, field).text(), "", "{field:?}");
+        }
+    }
+
+    #[test]
+    fn a_persona_folder_is_erased_with_everything_inside() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("persona");
+        std::fs::create_dir_all(folder.join("telegram")).unwrap();
+        std::fs::write(folder.join("telegram/messages"), "x").unwrap();
+        erase(&folder).unwrap();
+        assert!(!folder.exists() && root.path().exists());
+        erase(&folder).expect("already gone is fine");
+    }
+}

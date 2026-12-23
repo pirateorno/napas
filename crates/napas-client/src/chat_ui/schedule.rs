@@ -346,3 +346,23 @@ fn calendar_weeks_start_on_monday() {
     assert_eq!(cell_day(month, 35).unwrap().day(), 31);
     assert_eq!(cell_day(month, 36), None);
 }
+
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+#[test]
+fn a_scheduled_text_leaves_the_stored_draft_too() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    let (send, receive) = std::sync::mpsc::sync_channel(8);
+    app.chat.outgoing = Some(send);
+    app.chat.service = Service::Telegram;
+    let channel = EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: "topic".into() };
+    app.chat.drafts.insert(channel.clone(), "завтра".into());
+    app.chat.stored_drafts.insert(channel.clone(), "завтра".into());
+    // The chat was left before the server confirmed.
+    let pending =
+        Pending { channel: channel.clone(), text: "завтра".into(), reply: None, attachment: None, date: "24.12".into() };
+    app.schedule_complete(&mut cx, pending);
+    assert!(!app.chat.drafts.contains_key(&channel));
+    let cleared = |request| matches!(request, Request::SaveDraft(at, body) if at == channel && body.is_empty());
+    assert!(receive.try_iter().any(cleared), "the worker's copy is cleared as well");
+}

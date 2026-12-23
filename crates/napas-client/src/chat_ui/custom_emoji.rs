@@ -137,3 +137,16 @@ impl Widget for CustomEmoji {
         self.text.clone()
     }
 }
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
+fn a_picture_is_asked_for_once_until_the_session_ends() {
+    clear();
+    assert!(wanted(7).is_none() && wanted(7).is_none());
+    assert_eq!(take_wanted(), [7]);
+    assert!(wanted(7).is_none());
+    assert!(take_wanted().is_empty(), "already on its way");
+    clear();
+    assert!(wanted(7).is_none());
+    assert_eq!(take_wanted(), [7], "a new session asks for itself");
+}

@@ -349,6 +349,40 @@ mod tests {
     }
 
     #[test]
+    fn undelivered_text_joins_what_was_typed_since() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        app.chat.service = Service::Telegram;
+        app.chat_response(&mut cx, state("telegram", "me"));
+        let channel = id("telegram", "c");
+        let sent = row(&channel, "m", "первое");
+        app.chat.pending.insert(sent.message.id.clone(), sent.clone());
+        app.chat.drafts.insert(channel.clone(), "второе".into());
+        app.chat_response(&mut cx, Response::Saved(sent.message.id, channel.clone(), Err("нет сети".into())));
+        assert_eq!(app.chat.drafts.get(&channel).map(String::as_str), Some("второе\nпервое"));
+    }
+
+    #[test]
+    fn a_refused_vote_is_forgotten() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        app.chat.service = Service::Telegram;
+        app.chat.voting.insert(id("telegram", "m"), (vec![], vec![vec![1]]));
+        app.chat_response(&mut cx, Response::VoteFailed("опрос закрыт".into()));
+        assert!(app.chat.voting.is_empty(), "the next click starts from the server's answer");
+        assert_eq!(app.ui.label(&cx, ids!(status)).text(), "опрос закрыт");
+    }
+
+    #[test]
+    fn a_refused_account_change_is_shown_on_its_page() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        app.chat.service = Service::Telegram;
+        app.chat_response(&mut cx, Response::AccountFailed("Не удалось завершить сеанс".into()));
+        assert_eq!(app.ui.label(&cx, ids!(sessions_status)).text(), "Не удалось завершить сеанс");
+    }
+
+    #[test]
     fn files_over_one_album_wait_for_the_next_message() {
         let channel = id("telegram", "c");
         let mut media = Media::default();

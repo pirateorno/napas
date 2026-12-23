@@ -644,3 +644,82 @@ mod tests {
         assert!(text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'));
     }
 }
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    /// A real answer from a loopback server that says `head` and `body`.
+    fn with_reply<T>(head: &str, body: Vec<u8>, use_it: impl AsyncFnOnce(wreq::Response) -> T) -> T {
+        let head = format!("HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let serve = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let _ = stream.read(&mut [0; 4096]).await;
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+                let _ = stream.shutdown().await;
+            };
+            let ask = async {
+                let client = wreq::Client::builder().no_proxy().build().unwrap();
+                use_it(client.get(url).send().await.unwrap()).await
+            };
+            tokio::join!(serve, ask).1
+        })
+    }
+
+    fn refusal(head: &str) -> SpotifyError {
+        with_reply(head, Vec::new(), async |reply| check(reply).await.err().expect("a refusal"))
+    }
+
+    #[test]
+    fn refusals_say_what_the_user_can_do() {
+        assert!(matches!(refusal("401 Unauthorized"), SpotifyError::NotSignedIn));
+        assert!(matches!(refusal("403 Forbidden"), SpotifyError::Premium));
+        assert!(matches!(refusal("404 Not Found"), SpotifyError::NoDevice));
+        assert!(matches!(refusal("502 Bad Gateway"), SpotifyError::Status(502)));
+    }
+
+    #[test]
+    fn retry_after_is_kept_within_an_hour() {
+        let wait = |head: &str| match refusal(head) {
+            SpotifyError::RateLimited(wait) => wait.as_secs(),
+            other => panic!("{other}"),
+        };
+        assert_eq!(wait("429 Slow\r\nRetry-After: 30"), 30);
+        assert_eq!(wait("429 Slow\r\nRetry-After: 0"), 1);
+        assert_eq!(wait("429 Slow\r\nRetry-After: 999999"), 3600);
+        assert_eq!(wait("429 Slow\r\nRetry-After: soon"), 5);
+        assert_eq!(wait("429 Slow"), 5);
+    }
+
+    #[test]
+    fn a_body_over_the_limit_is_refused() {
+        let read = |limit| with_reply("200 OK", vec![7; 100], async move |reply| read_body(reply, limit).await);
+        assert_eq!(read(100).unwrap().len(), 100);
+        assert!(matches!(read(99), Err(SpotifyError::Parse)));
+    }
+
+    #[test]
+    fn covers_come_only_from_spotify() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let spotify = Spotify {
+            http: wreq::Client::new(),
+            client_id: "test".into(),
+            access: None,
+            refresh: None,
+        };
+        for url in ["http://i.scdn.co/a", "https://i.scdn.co.evil.test/a", "https://127.0.0.1/a", "file:///c:/a"] {
+            assert!(matches!(runtime.block_on(spotify.cover(url)), Err(SpotifyError::Parse)), "{url}");
+        }
+    }
+
+    #[test]
+    fn form_values_cannot_add_fields() {
+        let body = form(&[("code", "a&grant_type=x"), ("name", "+ =")]);
+        let pairs: Vec<_> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
+        assert_eq!(pairs, [("code".into(), "a&grant_type=x".into()), ("name".into(), "+ =".into())]);
+    }
+}

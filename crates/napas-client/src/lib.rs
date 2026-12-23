@@ -1908,7 +1908,8 @@ script_mod! {
                                         down_count := StrongLabel{ draw_text +: { color: (C_ON_PRIMARY), text_style +: { font_size: 10.5 } } }
                                     }
                                     scroll_down := SendButton{
-                                        text: "К новым сообщениям", label_walk: Walk{ width: 0, height: 0 }, spacing: 0
+                                        width: 36, text: "К новым сообщениям", label_walk: Walk{ width: 0, height: 0 }, spacing: 0
+                                        draw_text +: { get_color: fn() { return #00000000; } }
                                         draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") }
                                     }
                                 }

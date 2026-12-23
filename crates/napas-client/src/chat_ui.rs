@@ -95,8 +95,8 @@ mod home;
 mod screen;
 #[cfg(feature = "telegram")]
 mod video;
-#[cfg(feature = "telegram")]
 mod unsent;
+#[cfg(feature = "telegram")]
 mod voice;
 
 use rows::*;

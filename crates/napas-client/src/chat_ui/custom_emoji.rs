@@ -16,6 +16,7 @@ thread_local! {
 }
 
 /// Pictures kept in memory; past this the visible ones are simply loaded again.
+#[cfg(feature = "telegram")]
 const MAX_PICTURES: usize = 1024;
 /// A request may be lost with the connection: a picture still missing is asked for again.
 const ASK_AGAIN: Duration = Duration::from_secs(30);

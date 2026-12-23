@@ -435,10 +435,15 @@ impl App {
         self.personas.persona(&self.personas.active).map(|(_, persona)| persona.passport.clone()).unwrap_or_default()
     }
 
-    pub(crate) fn show_personas(&mut self, cx: &mut Cx) {
-        if let Some(error) = SAVE_ERROR.lock().ok().and_then(|mut error| error.take()) {
-            self.ui.label(cx, ids!(persona_status)).set_text(cx, &error);
+    /// What the background thread has to say about the last write or deletion.
+    pub(crate) fn show_persona_report(&mut self, cx: &mut Cx) {
+        if let Some(text) = REPORT.lock().ok().and_then(|mut text| text.take()) {
+            self.ui.label(cx, ids!(persona_status)).set_text(cx, &text);
         }
+    }
+
+    pub(crate) fn show_personas(&mut self, cx: &mut Cx) {
+        self.show_persona_report(cx);
         let title = self
             .personas
             .persona(&self.personas.active)
@@ -723,7 +728,10 @@ impl App {
         }
         // Synchronous: the folder goes only after the list without it is on disk. Queued writes
         // land first, so an older one cannot overwrite this.
-        flush_registry();
+        if !flush_registry() {
+            self.ui.label(cx, ids!(persona_status)).set_text(cx, "Диск не отвечает, персона не удалена. Повторите позже");
+            return;
+        }
         let root = chat_worker::profile();
         let mut next = self.personas.clone();
         let status = match next.remove(&id).map_err(str::to_owned).and_then(|()| {
@@ -733,14 +741,17 @@ impl App {
                 self.personas = next;
                 // Gigabytes of media: erased off the UI thread. The folder is no longer listed.
                 let directory = Registry::directory(&root, &id);
-                std::thread::spawn(move || match std::fs::remove_dir_all(&directory) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                        eprintln!("persona folder {}: {error}", directory.display());
-                    }
-                    _ => {}
+                std::thread::spawn(move || {
+                    report(match erase(&directory) {
+                        Ok(()) => "Персона удалена".to_owned(),
+                        Err(error) => format!(
+                            "Персона убрана из списка, но её файлы остались на диске: {error}. Удалите папку вручную: {}",
+                            directory.display()
+                        ),
+                    });
                 });
                 self.persona_ui.close();
-                "Персона удалена".to_owned()
+                "Стираю файлы персоны…".to_owned()
             }
             Err(error) => error,
         };
@@ -783,7 +794,9 @@ impl App {
     /// goes; `start_session` brings them back after the unlock.
     pub(crate) fn end_session(&mut self, cx: &mut Cx) {
         // Queued list writes land before the keys go: sealing fails once locked.
-        flush_registry();
+        if !flush_registry() {
+            report("Диск не ответил вовремя: последние изменения списка персон могли не сохраниться".into());
+        }
         self.drop_chat_state(cx, false);
         // The rows keep their text while the vault is locked: empty them.
         self.render_home(cx);
@@ -818,6 +831,18 @@ impl App {
             self.cancel_recording(cx);
             self.chat.voice.shutdown(cx);
         }
+        // So does the text typed into the forms: it must not wait there for the next Persona.
+        for field in [
+            ids!(login_name), ids!(login_password), ids!(mfa_code), ids!(token_input),
+            ids!(telegram_api_id), ids!(telegram_api_hash), ids!(telegram_phone), ids!(telegram_code), ids!(telegram_password),
+            ids!(location_lat), ids!(location_lon), ids!(contact_phone), ids!(contact_first), ids!(contact_last),
+            ids!(own_first), ids!(own_last), ids!(own_username), ids!(own_about),
+            ids!(new_chat_title), ids!(new_chat_username), ids!(new_chat_about), ids!(topic_new_name),
+            ids!(poll_question), ids!(forward_search), ids!(forward_comment), ids!(quote_source),
+            ids!(draft), ids!(search), ids!(chat_search), ids!(emoji_search),
+        ] {
+            self.ui.text_input(cx, field).set_text(cx, "");
+        }
         #[cfg_attr(not(all(windows, feature = "spotify")), allow(unused_mut))]
         let mut old = std::mem::take(&mut self.chat);
         #[cfg(not(all(windows, feature = "spotify")))]
@@ -843,8 +868,29 @@ enum Save {
     Flush(std::sync::mpsc::SyncSender<()>),
 }
 
-/// The last failed background write, shown in the Persona settings.
-static SAVE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// The last word of a background write or deletion, shown in the Persona settings.
+static REPORT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn report(text: String) {
+    *REPORT.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(text);
+    SignalToUI::set_ui_signal();
+}
+
+/// Removes a Persona's folder. A file still held by a closing worker or an antivirus gets a
+/// few more tries.
+fn erase(directory: &std::path::Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_dir_all(directory) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if tries < 5 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            result => return result,
+        }
+    }
+}
 
 fn saver() -> &'static std::sync::mpsc::Sender<Save> {
     static SAVER: std::sync::OnceLock<std::sync::mpsc::Sender<Save>> = std::sync::OnceLock::new();
@@ -858,8 +904,7 @@ fn saver() -> &'static std::sync::mpsc::Sender<Save> {
                     match save {
                         Save::Write(root, registry) => {
                             if let Err(error) = registry.save(&root) {
-                                *SAVE_ERROR.lock().unwrap_or_else(|poison| poison.into_inner()) =
-                                    Some(format!("Не удалось сохранить список персон: {error}"));
+                                report(format!("Не удалось сохранить список персон: {error}"));
                             }
                         }
                         Save::Flush(done) => {
@@ -881,11 +926,10 @@ fn save_registry(next: &Registry) -> Result<(), String> {
 }
 
 /// Waits (up to 5 s) for queued list writes: before the vault locks and before exit.
-pub(crate) fn flush_registry() {
+/// Whether every queued write has finished. A stuck disk may hold the UI for two seconds at most.
+pub(crate) fn flush_registry() -> bool {
     let (done, wait) = std::sync::mpsc::sync_channel(1);
-    if saver().send(Save::Flush(done)).is_ok() {
-        let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
-    }
+    saver().send(Save::Flush(done)).is_ok() && wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok()
 }
 
 #[cfg(test)]

@@ -126,6 +126,8 @@ impl App {
             LoginEvent::Lookup(generation, lookup) if generation == self.login.generation => {
                 match lookup {
                     Lookup::Found => {
+                        // The timer is for the store only; the network check has its own limits.
+                        self.login.awaiting_lookup = false;
                         self.set_login_status("Сохранённый вход найден, подключаюсь к Discord…")
                     }
                     Lookup::Absent => {

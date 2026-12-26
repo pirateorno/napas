@@ -123,6 +123,7 @@ impl App {
             return;
         }
         self.chat.reopen_service = false;
+        self.chat.leave_service();
         self.chat.service = service;
         self.show_home(cx, false);
         self.chat_response(cx, crate::chat_worker::Response::Ready(Box::default()));

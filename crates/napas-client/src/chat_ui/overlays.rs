@@ -22,6 +22,10 @@ pub(crate) enum Modal {
     Moderation { group: EntityId, author: EntityId, name: String },
     Poll(super::polls::PollForm),
     NewChat(super::new_chat::NewChatForm),
+    /// A place to send to the open chat.
+    Location,
+    /// A contact to send to the open chat.
+    Contact,
     Forward(super::forward::ForwardPicker),
     /// The account's own card.
     Me,
@@ -65,6 +69,28 @@ impl App {
                 _ => false,
             };
         }
+        if self.chat.profile.is_some() && self.chat.dialog_menu.is_none() {
+            return match event {
+                Event::KeyDown(key) if key.key_code == KeyCode::Escape => {
+                    if self.chat.gallery.tab.is_some() {
+                        self.select_gallery(cx, None);
+                    } else {
+                        self.close_profile(cx);
+                    }
+                    true
+                }
+                Event::MouseDown(mouse) if !area_contains(cx, self.ui.view(cx, ids!(profile_panel)).area(), mouse.abs) => {
+                    self.close_profile(cx);
+                    true
+                }
+                Event::MouseDown(_) | Event::MouseUp(_) | Event::MouseMove(_) | Event::Scroll(_)
+                | Event::KeyDown(_) | Event::KeyUp(_) | Event::TextInput(_) | Event::TextCopy(_) | Event::TextCut(_) => {
+                    self.ui.widget(cx, ids!(message_overlay)).handle_event(cx, event, &mut Scope::empty());
+                    true
+                }
+                _ => false,
+            };
+        }
         match event {
             Event::MouseDown(mouse) if self.chat.dialog_menu.is_some() => {
                 if self.chat.dialog_menu.as_ref().is_some_and(|menu| menu.bounds.contains(mouse.abs)) {
@@ -75,7 +101,9 @@ impl App {
                 }
                 self.close_dialog_menu(cx);
                 // A click on ⋯ closes its own menu instead of reopening it.
-                area_contains(cx, self.ui.widget(cx, ids!(dialog_options_toggle)).area(), mouse.abs)
+                // Behind the profile box nothing is clickable.
+                self.chat.profile.is_some()
+                    || area_contains(cx, self.ui.widget(cx, ids!(dialog_options_toggle)).area(), mouse.abs)
             }
             Event::MouseDown(mouse)
                 if mouse.button.is_secondary()
@@ -163,6 +191,7 @@ impl App {
             (ids!(mark_unread), main && !topic && chat.is_telegram() && !chat.has_unread(id)),
             (ids!(clear_mentions), main && !topic && chat.has_mentions(id)),
             (ids!(unpin_all), main && !topic && open && chat.pinned.is_some()),
+            (ids!(dialog_board), main && !topic),
             (ids!(dialog_folders), main && !topic && !menu.header && !folders.is_empty()),
             (ids!(dialog_back), !main),
             (ids!(mute_hour), menu.mute),
@@ -270,6 +299,11 @@ impl App {
         let Some(menu) = self.chat.dialog_menu.as_ref() else { return false };
         let (channel, header) = (menu.channel.clone(), menu.header);
         let clicked = |app: &Self, cx: &mut Cx, id| app.ui.button(cx, id).clicked(actions);
+        if clicked(self, cx, ids!(dialog_board)) {
+            self.close_dialog_menu(cx);
+            self.pin_dialog(cx, &channel);
+            return true;
+        }
         for (button, folders) in [(ids!(dialog_folders), true), (ids!(dialog_back), false)] {
             if clicked(self, cx, button) {
                 if let Some(menu) = self.chat.dialog_menu.as_mut() {
@@ -379,13 +413,16 @@ impl App {
         self.chat.settings_folder = None;
         self.chat.confirm_folder_delete = false;
         self.chat.confirm_kick = None;
+        self.close_modal(cx);
         self.chat.modal = Some(modal);
         self.render_overlays(cx);
     }
 
     pub(crate) fn close_modal(&mut self, cx: &mut Cx) -> bool {
-        if self.chat.modal.take().is_none() {
-            return false;
+        match self.chat.modal.take() {
+            None => return false,
+            Some(Modal::Location | Modal::Contact) => self.clear_share(cx),
+            Some(_) => {}
         }
         self.render_overlays(cx);
         true
@@ -398,6 +435,19 @@ impl App {
         self.ui.view(cx, ids!(moderation_page)).set_visible(cx, matches!(modal, Some(Modal::Moderation { .. })));
         self.ui.view(cx, ids!(poll_page)).set_visible(cx, matches!(modal, Some(Modal::Poll(_))));
         self.ui.view(cx, ids!(new_chat_page)).set_visible(cx, matches!(modal, Some(Modal::NewChat(_))));
+        self.ui.view(cx, ids!(contact_page)).set_visible(cx, matches!(modal, Some(Modal::Contact)));
+        let location = matches!(modal, Some(Modal::Location));
+        self.ui.view(cx, ids!(location_page)).set_visible(cx, location);
+        if let Some(mut card) = self.ui.view(cx, ids!(modal_card)).borrow_mut() {
+            // A map needs room; without one the box is as wide as the others.
+            card.walk.width = if location && cfg!(all(windows, feature = "link-inspector")) {
+                Size::Rel { base: Base::Vw, factor: 0.8 }
+            } else {
+                Size::Fixed(480.0)
+            };
+        }
+        #[cfg(all(windows, feature = "link-inspector"))]
+        self.ui.view(cx, ids!(location_map_box)).set_visible(cx, true);
         self.ui.view(cx, ids!(me_page)).set_visible(cx, matches!(modal, Some(Modal::Me)));
         self.ui.view(cx, ids!(forward_page)).set_visible(cx, matches!(modal, Some(Modal::Forward(_))));
         #[cfg(all(windows, feature = "link-inspector"))]
@@ -429,6 +479,8 @@ impl App {
                 self.render_new_chat(cx);
                 "Новый чат".to_owned()
             }
+            Some(Modal::Location) => "Геопозиция".to_owned(),
+            Some(Modal::Contact) => "Контакт".to_owned(),
             Some(Modal::Me) => {
                 self.render_my_profile(cx);
                 "Мой профиль".to_owned()
@@ -459,12 +511,7 @@ impl App {
             && let Some(channel) = self.chat.channel.clone()
             && self.chat.is_telegram()
         {
-            // The header toggles the panel of its own chat.
-            if self.profile_channel().as_ref() == Some(&channel) {
-                self.close_profile(cx);
-            } else {
-                self.open_profile(cx, channel);
-            }
+            self.open_profile(cx, channel);
             return true;
         }
         if self.profile_actions(cx, actions) {
@@ -480,6 +527,8 @@ impl App {
         match self.chat.modal {
             Some(Modal::Moderation { .. }) => self.moderation_actions(cx, actions),
             Some(Modal::NewChat(_)) => self.new_chat_actions(cx, actions),
+            Some(Modal::Location) => self.location_actions(cx, actions),
+            Some(Modal::Contact) => self.contact_actions(cx, actions),
             _ => false,
         }
     }

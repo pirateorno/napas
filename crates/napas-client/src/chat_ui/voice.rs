@@ -40,6 +40,10 @@ pub(super) struct VoiceUi {
     recording: SharedRecording,
     /// Chat a running recording belongs to.
     record_channel: Option<EntityId>,
+    /// Account the recording was made with.
+    record_owner: Option<EntityId>,
+    /// The unsent recording waits while its chat cannot take it (another chat, a search).
+    away: bool,
     /// The record button is held down.
     pub(super) pressed: bool,
     /// Runs from the press: a shorter one is a click that swaps voice and round.
@@ -64,7 +68,13 @@ pub(super) struct VoiceRow {
 }
 
 impl VoiceUi {
+    /// A recording that belongs to what is on screen.
     pub(super) fn recording(&self) -> bool {
+        self.holds_recording() && !self.away
+    }
+
+    /// Any recording, also one waiting in another chat.
+    pub(super) fn holds_recording(&self) -> bool {
         self.record_channel.is_some()
     }
 
@@ -131,6 +141,9 @@ impl VoiceUi {
 
 impl App {
     pub(super) fn voice_event(&mut self, cx: &mut Cx, event: &Event) -> bool {
+        if !matches!(event, Event::Draw(_)) {
+            self.sync_recording(cx);
+        }
         match event {
             Event::AudioDevices(devices) => {
                 for desc in &devices.descs {
@@ -143,7 +156,8 @@ impl App {
                 if voice.output_open {
                     cx.use_audio_outputs(&voice.outputs);
                 }
-                if voice.recording() {
+                // Not in review: the microphone is closed there and must stay closed.
+                if voice.recording() && !voice.review {
                     cx.use_audio_inputs(&voice.inputs);
                 }
                 match voice.waiting.take() {
@@ -185,6 +199,25 @@ impl App {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Puts an unsent recording aside while its chat cannot take it and brings it back after.
+    /// Another account erases it.
+    fn sync_recording(&mut self, cx: &mut Cx) {
+        let voice = &self.chat.voice;
+        if !voice.review || !voice.holds_recording() {
+            return;
+        }
+        let own = self.chat.snapshot.users.first().map(|user| &user.id);
+        if self.chat.is_telegram() && own.is_some() && own != voice.record_owner.as_ref() {
+            self.cancel_recording(cx);
+            return;
+        }
+        let away = voice.record_channel != self.chat.channel || !self.can_compose_telegram();
+        if away != voice.away {
+            self.chat.voice.away = away;
+            self.refresh_chat(cx);
         }
     }
 
@@ -346,7 +379,7 @@ impl App {
             cx.use_audio_outputs(&[]);
             self.chat.voice.output_open = false;
         }
-        if let Some(channel) = &self.chat.voice.record_channel {
+        if let Some(channel) = self.chat.voice.record_channel.as_ref().filter(|_| !self.chat.voice.review) {
             if self.chat.channel.as_ref() != Some(channel) || !self.can_compose_telegram() {
                 self.cancel_recording(cx);
             } else {
@@ -356,7 +389,7 @@ impl App {
                     .recording
                     .lock()
                     .is_ok_and(|state| !state.active);
-                if full && !self.chat.voice.review {
+                if full {
                     // The recorder stops itself at the length limit.
                     self.hold_recording(cx);
                 } else {
@@ -371,6 +404,7 @@ impl App {
     }
 
     pub(super) fn voice_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        self.sync_recording(cx);
         let record = self.ui.button(cx, ids!(record_voice));
         if record.pressed(actions) {
             self.chat.voice.pressed = true;
@@ -430,8 +464,15 @@ impl App {
 
     /// The button is held long enough: asks for the microphone and starts recording.
     fn begin_recording(&mut self, cx: &mut Cx) {
-        if self.chat.voice.recording() {
-            return;
+        if let Some(channel) = &self.chat.voice.record_channel {
+            let chat = self.chat.snapshot.channels.iter().find(|chat| &chat.id == channel);
+            if let Some(chat) = chat.filter(|chat| self.chat.can_write(chat)) {
+                let hint = format!("В чате «{}» есть неотправленная запись: отправьте или удалите её", chat.name);
+                self.status(cx, &hint);
+                return;
+            }
+            // Its chat is gone or closed for writing: it could never be sent.
+            self.cancel_recording(cx);
         }
         if self.chat.voice.round {
             self.begin_round(cx);
@@ -508,13 +549,16 @@ impl App {
         }
         cx.use_audio_inputs(&voice.inputs);
         voice.record_channel = Some(channel);
+        voice.record_owner = self.chat.snapshot.users.first().map(|user| user.id.clone());
         voice.review = false;
+        voice.away = false;
         self.start_voice_timer(cx);
         true
     }
 
     fn stop_recording(&mut self, cx: &mut Cx) -> Option<(EntityId, Vec<f32>, f64)> {
         let channel = self.chat.voice.record_channel.take()?;
+        self.chat.voice.away = false;
         cx.use_audio_inputs(&[]);
         let (samples, rate) = self.chat.voice.recording.lock().map_or_else(
             |_| (Vec::new(), 0.0),
@@ -604,6 +648,7 @@ impl App {
         list.set_tail_range(true);
         list.set_first_id_and_scroll(self.chat.rows.len() - 1, 0.0);
         self.ui.redraw(cx);
+        self.leave_anchor(cx);
     }
 
     /// Swaps the text field for the recording indicator and back.
@@ -615,6 +660,7 @@ impl App {
         self.ui
             .button(cx, ids!(record_cancel))
             .set_visible(cx, self.chat.voice.reviewing());
+        self.ui.view(cx, ids!(round_preview)).set_visible(cx, recording && self.chat.camera.active());
         let status = self.ui.label(cx, ids!(record_status));
         status.set_visible(cx, recording);
         if recording {
@@ -697,7 +743,7 @@ fn session_end_silences_the_old_callback_and_hides_private_overlays() {
         playing: true,
         ..Playback::default()
     };
-    let panels = [ids!(persona_menu), ids!(sleep_menu), ids!(modal), ids!(send_options), ids!(attach_options), ids!(schedule_menu), ids!(profile_panel)];
+    let panels = [ids!(persona_menu), ids!(sleep_menu), ids!(modal), ids!(send_options), ids!(attach_options), ids!(schedule_menu), ids!(profile_layer)];
     let peer = EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: "1".into() };
     app.chat.modal = Some(super::overlays::Modal::Moderation { group: peer.clone(), author: peer.clone(), name: String::new() });
     app.chat.profile = Some(peer);
@@ -715,6 +761,44 @@ fn session_end_silences_the_old_callback_and_hides_private_overlays() {
     for panel in panels {
         assert!(!app.ui.view(&cx, panel).visible());
     }
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview"))]
+#[test]
+fn an_unsent_recording_waits_for_its_own_chat_and_account() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    let id = |remote: &str| EntityId { service: napas_core::model::ServiceId("telegram".into()), remote: remote.into() };
+    app.chat.service = Service::Telegram;
+    app.chat.home = false;
+    app.chat.snapshot.users.clear();
+    app.chat.channel = Some(id("a"));
+    let voice = &mut app.chat.voice;
+    voice.record_channel = Some(id("a"));
+    voice.review = true;
+    voice.recording.lock().unwrap().samples = vec![0.1; 8];
+    app.sync_recording(&mut cx);
+    assert!(app.chat.voice.reviewing());
+
+    app.chat.channel = Some(id("b"));
+    app.sync_recording(&mut cx);
+    app.voice_tick(&mut cx);
+    assert!(!app.chat.voice.reviewing() && app.chat.voice.holds_recording());
+
+    app.chat.channel = Some(id("a"));
+    app.chat.query = "search".into();
+    app.sync_recording(&mut cx);
+    assert!(!app.chat.voice.reviewing());
+    app.chat.query.clear();
+    app.sync_recording(&mut cx);
+    assert!(app.chat.voice.reviewing());
+    assert_eq!(app.chat.voice.recording.lock().unwrap().samples.len(), 8);
+
+    app.chat.voice.record_owner = Some(id("me"));
+    app.chat.snapshot.users = vec![napas_core::model::UnifiedUser { id: id("other"), display_name: String::new(), avatar_url: None }];
+    app.sync_recording(&mut cx);
+    assert!(!app.chat.voice.holds_recording());
+    assert!(app.chat.voice.recording.lock().unwrap().samples.is_empty());
 }
 
 #[cfg(all(test, windows, feature = "fixture-preview"))]

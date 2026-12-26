@@ -34,17 +34,22 @@ mod dialogs;
 mod drafts;
 mod history;
 use history::*;
+mod archive;
 mod comments;
 mod live;
 mod media;
 mod replies;
 mod topics;
+use archive::{Archivist, Jobs};
 use media::*;
 use replies::*;
 use topics::same_dialog;
 pub(crate) use media::hand_back;
+pub(super) use replies::refuse;
 
 const PAGE: usize = 50;
+/// Size of an account's media cache, for every connection to its store.
+const MEDIA_BUDGET: u64 = 64 * 1024 * 1024;
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(8);
 const PHOTO_TIMEOUT: Duration = Duration::from_secs(3);
 const RPC_TIMEOUT: Duration = Duration::from_secs(20);
@@ -116,10 +121,10 @@ struct HistoryTask {
     task: JoinHandle<HistoryResult>,
 }
 
-/// How often the presence tracker asks Telegram about the accounts it watches.
+/// How often the presence tracker asks Telegram about the open chat and the accounts it watches.
 const PRESENCE_POLL: Duration = Duration::from_secs(60);
 /// How often the worker compares the wall clock with its own timers to notice a PC sleep.
-const WAKE_POLL: Duration = Duration::from_secs(5);
+pub(super) const WAKE_POLL: Duration = Duration::from_secs(5);
 /// A wall-clock jump this large between two polls means the PC slept (or the clock moved).
 const WAKE_GAP: Duration = Duration::from_secs(30);
 
@@ -323,6 +328,8 @@ struct Actor {
     history: Option<HistoryTask>,
     pinned_chat: Option<(u64, EntityId)>,
     pinned_load: Option<JoinHandle<ChatResult<Option<ChatMessage>>>>,
+    /// The last pinned load failed; the next dialog refresh tries it again.
+    pinned_failed: bool,
     media: JoinSet<MediaResult>,
     /// What each `media` task holds in `uploads`/`downloads`, by task.
     media_owners: HashMap<tokio::task::Id, (Owner, AbortHandle)>,
@@ -337,6 +344,8 @@ struct Actor {
     recordings: HashMap<EntityId, MediaDraft>,
     /// Reminders sent to the UI and not confirmed by it yet.
     reminding: HashSet<(i64, EntityId, EntityId)>,
+    /// What the home page last got while Discord is open; `None` sends the next list in any case.
+    unread_sent: Option<Vec<super::Unread>>,
     full_photo: Option<(u64, AbortHandle)>,
     #[cfg(not(target_os = "android"))]
     downloads: HashMap<PathBuf, EntityId>,
@@ -348,11 +357,16 @@ struct Actor {
     probe: Option<JoinHandle<ChatResult<()>>>,
     reconnect_delay: Duration,
     reconnect_channel: Option<EntityId>,
+    /// Ends when the running compaction does.
+    vacuum: Option<oneshot::Receiver<()>>,
+    archivist: Archivist,
 }
 
 impl Actor {
     fn new(profile: PathBuf, passport: Passport, output: ToUISender<Response>) -> Self {
         Self {
+            vacuum: None,
+            archivist: Archivist::new(output.clone()),
             profile,
             passport,
             output,
@@ -370,6 +384,7 @@ impl Actor {
             history: None,
             pinned_chat: None,
             pinned_load: None,
+            pinned_failed: false,
             media: JoinSet::new(),
             media_owners: HashMap::new(),
             upload_progress: HashMap::new(),
@@ -378,6 +393,7 @@ impl Actor {
             uploads: HashMap::new(),
             recordings: HashMap::new(),
             reminding: HashSet::new(),
+            unread_sent: Some(Vec::new()),
             full_photo: None,
             #[cfg(not(target_os = "android"))]
             downloads: HashMap::new(),
@@ -401,13 +417,19 @@ impl Actor {
             _ = stop => {}
             _ = self.run_commands(&mut commands) => {}
         }
+        // Writes to the store fail while it is being compacted.
+        self.finish_vacuum().await;
         // Stop wins over the queue: drafts saved just before it (lock, Persona switch, exit)
         // still reach SQLite, unsynced, and go to Telegram with the next session's sync.
         while let Ok(command) = commands.try_recv() {
-            if let (Command::Chat(request, _), Some(live)) = (command, &self.live)
-                && let Request::SaveDraft(channel, body) = *request
-            {
-                let _ = live.store_local_draft(channel, body);
+            let Command::Chat(request, _) = command else { continue };
+            match (*request, &self.live) {
+                (Request::SaveDraft(channel, body), Some(live)) => {
+                    let _ = live.store_local_draft(channel, body);
+                }
+                // The settings wait for these two.
+                (request @ (Request::Vacuum | Request::ArchiveSize), _) => refuse(request, &self.output),
+                _ => {}
             }
         }
         self.mark_stop();
@@ -430,6 +452,13 @@ impl Actor {
         let mut progress_tick = tokio::time::interval(Duration::from_millis(100));
         progress_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            // Nearly everything below writes to the store, and such a write would fail now. Updates
+            // wait in their channel; if it overflows, the chats are loaded again.
+            if self.vacuum.is_some() {
+                self.finish_vacuum().await;
+                // That pause was not a sleep.
+                wall = std::time::SystemTime::now();
+            }
             tokio::select! {
                 _ = changes.notified() => {
                     // A route change can leave MTProto healthy. Avoid interrupting transfers.
@@ -455,6 +484,7 @@ impl Actor {
                     }
                 }
                 _ = wake_tick.tick() => {
+                    self.send_unread();
                     let now = std::time::SystemTime::now();
                     if let Some(live) = &mut self.live {
                         live.observe_cards();
@@ -480,13 +510,19 @@ impl Actor {
                         self.emit(Response::Status("Восстанавливаю соединение после сна…".into()));
                         self.reconnect_at = None;
                         self.reconnect_delay = FIRST_RETRY;
+                        // Nobody was watched since the last tick before the sleep.
+                        if !self.offline && let Some(live) = &self.live {
+                            let slept = wall.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                            live.mark_at("offline", slept.as_millis() as i64);
+                            self.offline = true;
+                        }
                         self.reconnect().await;
                     }
                     wall = now;
                 }
                 _ = presence_tick.tick() => {
                     if let Some(live) = &mut self.live && live.events.is_some() {
-                        live.poll_presence().await;
+                        live.poll_presence(&self.output).await;
                     }
                 }
                 command = commands.recv() => match command {
@@ -519,6 +555,8 @@ impl Actor {
                         self.cancel_full_photo();
                         if let Some(live) = &mut self.live { live.channel = None; }
                         self.reconnect_channel = None;
+                        self.unread_sent = None;
+                        self.send_unread();
                     }
                     Some(Command::Login(command)) => self.login(command).await,
                     Some(Command::Chat(request, _slot)) => match *request {
@@ -546,6 +584,8 @@ impl Actor {
                         }
                         Request::Open(revision, channel, anchor, mark_read) => {
                             self.open_channel(revision, channel, anchor, mark_read);
+                            // The status known here may be hours old: ask for the current one.
+                            presence_tick.reset_immediately();
                         }
                         Request::OlderHistory(revision, channel, before) => {
                             self.load_older(revision, channel, before);
@@ -585,9 +625,16 @@ impl Actor {
                         #[cfg(not(target_os = "android"))]
                         request @ Request::DownloadFile(..) => self.start_media(request),
                         Request::CancelUpload(id) => self.cancel_upload(id),
-                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendPoll(..) | Request::SendShared(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Voice(..) | Request::SendVoice(..) | Request::SendRound(..) | Request::Vote(..)) => {
+                        request @ (Request::Quiet(_,Some(_)) | Request::Schedule(..) | Request::SendSticker(..) | Request::SendPoll(..) | Request::SendShared(..) | Request::SendMedia(..) | Request::FullPhoto(..) | Request::Video(..) | Request::Story(..) | Request::Voice(..) | Request::SendVoice(..) | Request::SendRound(..) | Request::Vote(..)) => {
                             self.start_media(request);
                         }
+                        request @ (Request::Intersections(..)
+                        | Request::Timeline(..)
+                        | Request::ArchiveFile(..)
+                        | Request::ArchiveMedia(..)
+                        | Request::ArchiveRead(..)
+                        | Request::Vacuum
+                        | Request::ArchiveSize) => self.archive_request(request),
                         request => {
                             let refresh = matches!(&request, Request::ArchiveChat(..) | Request::MuteChat(..) | Request::JoinLink(..) | Request::CreateChat(..));
                             if let Some(live) = &mut self.live {
@@ -664,9 +711,26 @@ impl Actor {
         }
     }
 
-    /// While Discord is open only the fate of messages already sent still matters.
+    /// Unread chats for the home page while Discord is open.
+    fn send_unread(&mut self) {
+        if self.active {
+            return;
+        }
+        let mut unread = self.live.as_ref().map_or_else(Vec::new, |live| super::unread_chats(&live.snapshot));
+        if let Some(live) = &self.live {
+            for chat in &mut unread {
+                chat.mute_until = live.dialog_states.get(&chat.channel).map(|state| state.mute_until);
+            }
+        }
+        if self.unread_sent.as_ref() != Some(&unread) {
+            self.unread_sent = Some(unread.clone());
+            publish(&self.output, Response::Unread(unread));
+        }
+    }
+
+    /// While Discord is open only the fate of messages already sent and what the board shows still matter.
     fn emit(&self, response: Response) {
-        if self.active || matches!(response, Response::Saved(..) | Response::Unsent(..) | Response::Forwarded(..)) {
+        if self.active || matches!(response, Response::Saved(..) | Response::Unsent(..) | Response::Forwarded(..) | Response::PersonLogs(..) | Response::TelegramMediaReset) {
             publish(&self.output, response);
         }
     }
@@ -811,7 +875,7 @@ impl Actor {
             LoginState::Authorized => {
                 self.step(LoginStep::Connecting, "Загружаю чаты Telegram…");
                 let session = self.session.take().unwrap();
-                match Live::open(&self.profile, session, self.passport.ghost).await {
+                match Live::open(&self.profile, session, self.passport.ghost, &self.archivist).await {
                     Ok(live) => {
                         self.retry_config = None;
                         self.emit(Response::Ready(Box::new(live.snapshot.clone())));
@@ -819,6 +883,10 @@ impl Actor {
                         self.emit(live.drafts_response());
                         if live.snapshot.channels.is_empty() {
                             self.emit(Response::Status("Загружаю список чатов Telegram…".into()));
+                        }
+                        if !self.active {
+                            // `Ready` is not sent then, and the board's photos were refused until now.
+                            self.emit(Response::TelegramMediaReset);
                         }
                         self.live = Some(live);
                         self.send_reminders();
@@ -910,6 +978,7 @@ impl Actor {
 
     fn mark_live(&mut self) {
         let Some(live) = &self.live else { return };
+        publish(&self.output, Response::TelegramAccount(live.client.account().id.remote));
         if !self.collecting {
             live.prune_events();
             live.mark("start");
@@ -953,7 +1022,7 @@ impl Actor {
         self.stop_live().await;
         let result = match rpc(TelegramSession::resume(&self.profile, self.passport.proxy.as_deref())).await {
             Ok(session) if session.login_state() == LoginState::Authorized => {
-                Live::open(&self.profile, session, self.passport.ghost).await
+                Live::open(&self.profile, session, self.passport.ghost, &self.archivist).await
             }
             Ok(session) => {
                 let _ = session.close().await;
@@ -989,6 +1058,9 @@ impl Actor {
 
     async fn event(&mut self, event: Result<TelegramEvent, broadcast::error::RecvError>) {
         let Some(live) = &mut self.live else { return };
+        if let Ok(TelegramEvent::MessageDeleted { messages, .. }) = &event {
+            let _ = self.output.send(Response::Deleted(messages.clone()));
+        }
         match event {
             Ok(TelegramEvent::UpdateStreamFailed(error)) => {
                 live.events = None;
@@ -1023,8 +1095,17 @@ impl Actor {
             Ok(event) => {
                 let refresh = matches!(&event, TelegramEvent::DialogStateChanged(changes)
                     if changes.iter().any(|(_, change)| !matches!(change, DialogChange::Outbox(_))));
+                // The board follows edits also while Discord is open.
+                let edited = match &event {
+                    TelegramEvent::MessageEdited(message) if !self.active => Some(message.chat.message.id.clone()),
+                    _ => None,
+                };
                 if let Err(error) = live.apply_event(event, self.active.then_some(&self.output)) {
                     self.emit(Response::Status(error.to_string()));
+                } else if let Some(id) = edited
+                    && let Ok(Some(row)) = live.store.chat_message(&id)
+                {
+                    self.emit(Response::Saved(id, row.message.channel.clone(), Ok(Some(row))));
                 }
                 if refresh {
                     self.start_refresh();
@@ -1078,6 +1159,8 @@ struct Live {
     ghost: bool,
     events: Option<broadcast::Receiver<TelegramEvent>>,
     store: StorageEngine,
+    /// Slow work on the same store, off this thread.
+    jobs: Jobs,
     snapshot: StateSnapshot,
     folders: Vec<DialogFolder>,
     bots: HashSet<EntityId>,
@@ -1093,6 +1176,8 @@ struct Live {
     picker_tasks: Vec<AbortHandle>,
     chat_slots: Arc<Semaphore>,
     previews_during_refresh: HashSet<EntityId>,
+    /// Chats whose draft changed while the dialogs load: the list on its way is older.
+    drafts_during_refresh: std::sync::Mutex<HashSet<EntityId>>,
     /// Chats opened from links that are not dialogs (yet): kept in the list across refreshes.
     link_chats: Vec<napas_core::model::UnifiedChannel>,
     deleted_during_history: Option<HashSet<EntityId>>,
@@ -1206,11 +1291,14 @@ mod tests {
         };
         worker.send_chat(Request::DialogPhoto(1, id.clone()));
         worker.send_chat(Request::FullPhoto(7, id.clone(), id, None));
+        worker.send_chat(Request::PersonLogs(Vec::new(), None));
         worker.send(Command::Deactivate);
         let Response::Telegram(reply) = output.try_recv().unwrap() else {
             panic!()
         };
         assert!(matches!(*reply, Response::FullPhoto(7, Err(_))));
+        let Response::Telegram(reply) = output.try_recv().unwrap() else { panic!() };
+        assert!(matches!(*reply, Response::PersonLogs(Err(_))));
         assert!(matches!(incoming.try_recv(), Ok(Command::Chat(..))));
         assert!(matches!(incoming.try_recv(), Ok(Command::Deactivate)));
         assert_eq!(worker.queue_slots.available_permits(), 1);

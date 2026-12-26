@@ -35,6 +35,10 @@ pub enum VaultError {
     WrongPassword,
     #[error("файл сейфа повреждён")]
     Corrupt,
+    #[error("зашифрованные данные есть, а файл сейфа vault.bin пропал. Верните его из копии: новый сейф эти данные не откроет")]
+    Missing,
+    #[error("эта копия от другого сейфа: здешние данные она не откроет")]
+    Foreign,
     #[error("ошибка сейфа: {0}")]
     Io(#[from] io::Error),
 }
@@ -105,6 +109,17 @@ pub fn load_secret(path: &Path) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
     }
 }
 
+/// Where a token whose sealed place is `file` lives now: that file with the vault open, None (the
+/// OS keyring) in a process without a vault. An error once locked: a job that outlives the lock
+/// must not put a token in the keyring.
+pub fn secret_file(file: Option<&Path>) -> io::Result<Option<&Path>> {
+    match file {
+        Some(_) if is_open() => Ok(file),
+        Some(_) if was_opened() => Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")),
+        _ => Ok(None),
+    }
+}
+
 pub fn remove_secret(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -116,12 +131,12 @@ pub fn remove_secret(path: &Path) -> io::Result<()> {
 static FINGERPRINT: RwLock<Option<[u8; 32]>> = RwLock::new(None);
 
 /// The vault was opened in this process and is locked now.
-pub(crate) fn locked() -> bool {
+pub fn locked() -> bool {
     was_opened() && DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).is_none()
 }
 
 /// A vault was opened in this process: from now on a missing key means "locked", never "no vault".
-fn was_opened() -> bool {
+pub(crate) fn was_opened() -> bool {
     FINGERPRINT.read().unwrap_or_else(|poison| poison.into_inner()).is_some()
 }
 
@@ -135,11 +150,17 @@ const SEALED: &[u8; 10] = b"NAPAS-ENC1";
 /// relative to the profile root, so a file copied over another one (another purpose, another
 /// Persona's copy) fails to open instead of being read as the wrong thing.
 const SEALED_AT: &[u8; 10] = b"NAPAS-ENC2";
+/// How much longer [`seal`] makes the data while the vault is open.
+pub(crate) const SEAL_OVERHEAD: usize = SEALED_AT.len() + NONCE + 16;
 
 /// Associated data for `path`: the prefix and the path inside the profile, `/`-separated.
 fn context(path: &Path) -> Vec<u8> {
     let root = ROOT.read().unwrap_or_else(|poison| poison.into_inner());
-    let inside = root.as_deref().and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
+    context_in(root.as_deref(), path)
+}
+
+fn context_in(root: Option<&Path>, path: &Path) -> Vec<u8> {
+    let inside = root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
     let mut aad = SEALED_AT.to_vec();
     aad.push(0);
     aad.extend(inside.to_string_lossy().replace('\\', "/").bytes());
@@ -156,6 +177,17 @@ fn subkey(key: &[u8; 32], purpose: &[u8]) -> Zeroizing<[u8; 32]> {
 /// SQLite3 Multiple Ciphers key of the open vault, if any.
 pub(crate) fn database_key() -> Option<Zeroizing<[u8; 32]>> {
     DATABASE_KEY.read().unwrap_or_else(|poison| poison.into_inner()).clone()
+}
+
+/// A name for `plain` made from its contents. Keyed by the open vault, so nobody without it can
+/// check whether a known file is in the profile; without a vault the key is all zeros.
+pub(crate) fn content_name(plain: &[u8]) -> io::Result<String> {
+    let key = match DATA_KEY.read().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
+        Some(key) => subkey(key, b"napas/blob-names"),
+        None if was_opened() => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "сейф закрыт")),
+        None => Zeroizing::new([0; 32]),
+    };
+    Ok(subkey(&key, plain).iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Encrypts the contents of the file at `path` with the open vault's key, bound to that path;
@@ -214,14 +246,43 @@ fn open_with(key: &[u8; 32], aad: &[u8], bytes: &[u8]) -> io::Result<Vec<u8>> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "файл повреждён, чужой ключ или чужое место"))
 }
 
+/// Sealed files of a profile's root: they tell whether a vault was here, and whose.
+const SEALED_FILES: [&str; 7] = [
+    "personas.json", "state.rkyv", "board.json", "disabled-modules", "discord.token", "spotify.token",
+    "telegram/telegram.session",
+];
+
 pub fn exists(profile: &Path) -> bool {
     profile.join(FILE).is_file()
 }
 
-/// Creates `vault.bin` with a fresh DEK; refuses to replace an existing one.
+/// Data sealed by a vault whose `vault.bin` is gone: a new vault could never open it.
+pub fn missing(profile: &Path) -> bool {
+    use std::io::Read;
+    if exists(profile) {
+        return false;
+    }
+    let start = |name: &str| {
+        let mut start = Vec::new();
+        match std::fs::File::open(profile.join(name)).and_then(|file| file.take(16).read_to_end(&mut start)) {
+            Ok(_) => Some(start),
+            // Unreadable is not absent: refuse rather than guess.
+            Err(error) => (error.kind() != io::ErrorKind::NotFound).then(|| SEALED_AT.to_vec()),
+        }
+    };
+    profile.join("vault.tpm").is_file()
+        || SEALED_FILES.into_iter().filter_map(start).any(|start| start.starts_with(SEALED) || start.starts_with(SEALED_AT))
+        || start("messages.sqlite3").is_some_and(|start| !start.is_empty() && !start.starts_with(b"SQLite format 3"))
+}
+
+/// Creates `vault.bin` with a fresh DEK; refuses to replace an existing one, or to start over
+/// beside data only a lost one can open.
 pub fn create(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
     if exists(profile) {
         return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+    }
+    if missing(profile) {
+        return Err(VaultError::Missing);
     }
     std::fs::create_dir_all(profile)?;
     let mut dek = Zeroizing::new([0; 32]);
@@ -235,6 +296,46 @@ pub fn create(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
 pub fn change_password(profile: &Path, old: &[u8], new: &[u8]) -> Result<(), VaultError> {
     let key = unlock(profile, old)?;
     wrap(profile, new, &key.0, true)
+}
+
+/// Copies `vault.bin` to `to`. The password proves that the copy will open: a PIN unlock never
+/// reads this file, so damage could go unnoticed until the day the copy is needed.
+pub fn backup(profile: &Path, to: &Path, password: &[u8]) -> Result<(), VaultError> {
+    let bytes = std::fs::read(profile.join(FILE))?;
+    unwrap(&bytes, password)?;
+    Ok(crate::storage::persist(to, &[&bytes])?)
+}
+
+/// Puts a copy in the place of a lost or damaged `vault.bin` and opens it. A `vault.bin` that is
+/// there is replaced only when the copy opens this profile's own data, so it held the same key.
+pub fn restore(profile: &Path, from: &Path, password: &[u8]) -> Result<Key, VaultError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(from)?.take(1024).read_to_end(&mut bytes)?;
+    let dek = unwrap(&bytes, password)?;
+    let files = subkey(&dek, b"napas/files");
+    let mut opens = SEALED_FILES.into_iter().filter_map(|name| {
+        let path = profile.join(name);
+        let sealed = std::fs::read(&path).ok()?;
+        let aad = if sealed.starts_with(SEALED_AT) {
+            context_in(Some(profile), &path)
+        } else if sealed.starts_with(SEALED) {
+            SEALED.to_vec()
+        } else {
+            return None;
+        };
+        Some(open_with(&files, &aad, &sealed).is_ok())
+    });
+    // One damaged file must not stand in the way, so any that opens will do.
+    let own = match opens.next() {
+        Some(first) => first || opens.any(|open| open),
+        None => !exists(profile),
+    };
+    if !own {
+        return Err(VaultError::Foreign);
+    }
+    crate::storage::persist(&profile.join(FILE), &[&bytes])?;
+    Ok(Key(dek, profile.to_path_buf()))
 }
 
 fn wrap(profile: &Path, password: &[u8], dek: &[u8; 32], replace: bool) -> Result<(), VaultError> {
@@ -262,6 +363,10 @@ fn wrap(profile: &Path, password: &[u8], dek: &[u8; 32], replace: bool) -> Resul
 
 pub fn unlock(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
     let bytes = std::fs::read(profile.join(FILE))?;
+    Ok(Key(unwrap(&bytes, password)?, profile.to_path_buf()))
+}
+
+fn unwrap(bytes: &[u8], password: &[u8]) -> Result<Zeroizing<[u8; 32]>, VaultError> {
     if bytes.len() != HEADER + NONCE + 32 + 16 || !bytes.starts_with(MAGIC) {
         return Err(VaultError::Corrupt);
     }
@@ -284,7 +389,7 @@ pub fn unlock(profile: &Path, password: &[u8]) -> Result<Key, VaultError> {
     );
     let mut key = Zeroizing::new([0; 32]);
     key.copy_from_slice(&dek);
-    Ok(Key(key, profile.to_path_buf()))
+    Ok(key)
 }
 
 fn derive(password: &[u8], salt: &[u8], [m, t, p]: [u32; 3]) -> Result<Zeroizing<[u8; 32]>, VaultError> {
@@ -330,6 +435,42 @@ mod tests {
         change_password(directory.path(), b"first", b"second").unwrap();
         assert!(unlock(directory.path(), b"first").is_err());
         assert_eq!(*unlock(directory.path(), b"second").unwrap().0, *created.0);
+    }
+
+    #[test]
+    fn a_copy_brings_back_only_its_own_vault() {
+        let (home, other, away) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (copy, foreign) = (away.path().join("copy.bin"), away.path().join("foreign.bin"));
+        let key = create(home.path(), b"mine").unwrap();
+        create(other.path(), b"theirs").unwrap();
+        assert!(matches!(backup(home.path(), &copy, b"wrong"), Err(VaultError::WrongPassword)));
+        assert!(!copy.exists());
+        backup(home.path(), &copy, b"mine").unwrap();
+        backup(other.path(), &foreign, b"theirs").unwrap();
+        let personas = home.path().join("personas.json");
+        let aad = context_in(Some(home.path()), &personas);
+        std::fs::write(&personas, seal_with(&subkey(&key.0, b"napas/files"), &aad, b"{}").unwrap()).unwrap();
+
+        // A good vault survives a foreign copy.
+        let good = std::fs::read(home.path().join(FILE)).unwrap();
+        assert!(matches!(restore(home.path(), &foreign, b"theirs"), Err(VaultError::Foreign)));
+        assert_eq!(std::fs::read(home.path().join(FILE)).unwrap(), good);
+
+        let mut broken = good.clone();
+        broken[MAGIC.len()] ^= 1;
+        std::fs::write(home.path().join(FILE), broken).unwrap();
+        assert!(matches!(unlock(home.path(), b"mine"), Err(VaultError::WrongPassword)));
+        assert!(matches!(restore(home.path(), &copy, b"wrong"), Err(VaultError::WrongPassword)));
+        assert_eq!(*restore(home.path(), &copy, b"mine").unwrap().0, *key.0);
+        assert_eq!(*unlock(home.path(), b"mine").unwrap().0, *key.0);
+
+        std::fs::remove_file(home.path().join(FILE)).unwrap();
+        assert!(missing(home.path()));
+        assert!(matches!(restore(home.path(), &foreign, b"theirs"), Err(VaultError::Foreign)));
+        restore(home.path(), &copy, b"mine").unwrap();
+        assert!(exists(home.path()));
+        // Nothing here to tell whose it is: the vault that is there stays.
+        assert!(matches!(restore(other.path(), &copy, b"mine"), Err(VaultError::Foreign)));
     }
 
     #[test]

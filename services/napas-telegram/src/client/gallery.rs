@@ -1,10 +1,50 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GalleryTab {
-    Media,
+    Photos,
+    Videos,
     Files,
+    Audio,
     Links,
+    Polls,
+    Voice,
+    Gifs,
+}
+
+impl GalleryTab {
+    const ALL: [Self; 8] =
+        [Self::Photos, Self::Videos, Self::Files, Self::Audio, Self::Links, Self::Polls, Self::Voice, Self::Gifs];
+
+    fn filter(self) -> tl::enums::MessagesFilter {
+        use tl::enums::MessagesFilter::*;
+        match self {
+            Self::Photos => InputMessagesFilterPhotos,
+            Self::Videos => InputMessagesFilterVideo,
+            Self::Files => InputMessagesFilterDocument,
+            Self::Audio => InputMessagesFilterMusic,
+            Self::Links => InputMessagesFilterUrl,
+            Self::Polls => InputMessagesFilterPoll,
+            Self::Voice => InputMessagesFilterVoice,
+            Self::Gifs => InputMessagesFilterGif,
+        }
+    }
+}
+
+/// How many messages of each kind a chat has; empty when Telegram does not say.
+pub(super) async fn counts(client: &Client, peer: PeerRef) -> Vec<(GalleryTab, i32)> {
+    let request = tl::functions::messages::GetSearchCounters {
+        peer: peer.into(),
+        saved_peer_id: None,
+        top_msg_id: None,
+        filters: GalleryTab::ALL.map(GalleryTab::filter).into(),
+    };
+    let found = client.invoke(&request).await.unwrap_or_default();
+    let count = |tab: &GalleryTab| {
+        let filter = tab.filter();
+        found.iter().find_map(|tl::enums::messages::SearchCounter::Counter(found)| (found.filter == filter).then_some(found.count))
+    };
+    GalleryTab::ALL.into_iter().filter_map(|tab| Some((tab, count(&tab).filter(|&count| count > 0)?))).collect()
 }
 
 pub struct GalleryPage {
@@ -25,20 +65,14 @@ impl TelegramClient {
         tab: GalleryTab,
         offset: i32,
     ) -> impl Future<Output = Result<GalleryPage>> + use<> {
-        use tl::enums::MessagesFilter::*;
         let client = self.client.clone();
         let session = self.session.clone();
         let own = self.account.id();
         async move {
             let peer = peer_ref(&session, &channel).await?;
-            let filter = match tab {
-                GalleryTab::Media => InputMessagesFilterPhotoVideo,
-                GalleryTab::Files => InputMessagesFilterDocument,
-                GalleryTab::Links => InputMessagesFilterUrl,
-            };
             let mut search = client
                 .search_messages(peer)
-                .filter(filter)
+                .filter(tab.filter())
                 .offset_id(offset)
                 .limit(PAGE);
             let mut rows = Vec::new();

@@ -11,6 +11,7 @@ impl App {
             .iter()
             .find(|channel| channel.id == id)
         else {
+            self.status(cx, "Чат недоступен: его нет в списке");
             return;
         };
         // A forum has no history of its own: it lists its topics instead.
@@ -38,7 +39,10 @@ impl App {
             return;
         }
         self.stop_typing(cx);
-        self.cancel_compose(cx);
+        // A jump inside the open chat keeps the reply or the edit.
+        if self.chat.channel.as_ref() != Some(&id) {
+            self.cancel_compose(cx);
+        }
         #[cfg(feature = "telegram")]
         self.close_stickers(cx);
         self.switch_draft(cx, Some(&id));
@@ -48,7 +52,7 @@ impl App {
         {
             self.chat.pending_read = None;
             self.chat.schedule_open = false;
-            self.chat.share = None;
+            self.clear_share(cx);
         }
         self.chat.media_reveals.clear();
         #[cfg(feature = "telegram")]
@@ -80,11 +84,8 @@ impl App {
         self.chat.rebuild_navigation();
         self.status(cx, "Загружаю сообщения…");
         self.refresh_chat(cx);
-        // The side panel follows the open chat.
         #[cfg(feature = "telegram")]
-        if self.chat.profile.is_some() && self.chat.profile != self.chat.channel && let Some(id) = self.chat.channel.clone() {
-            self.open_profile(cx, id);
-        }
+        self.close_profile(cx);
     }
 
     pub(super) fn open_latest(&mut self, cx: &mut Cx, channel: EntityId) {
@@ -203,6 +204,9 @@ impl App {
             || self.modal_actions(cx, actions)
             || self.dialog_menu_actions(cx, actions)
         {
+            return;
+        }
+        if self.board_actions(cx, actions) {
             return;
         }
         if self.ui.button(cx, ids!(home_service)).clicked(actions)
@@ -356,6 +360,10 @@ impl App {
         if self.ui.button(cx, ids!(clear_search)).clicked(actions) {
             self.clear_search(cx);
             self.refresh_chat(cx);
+            return;
+        }
+        #[cfg(feature = "telegram")]
+        if self.keyboard_actions(cx, actions) || self.story_actions(cx, actions) {
             return;
         }
         let list = self.ui.portal_list(cx, ids!(chat));
@@ -616,7 +624,6 @@ impl App {
         widget: &WidgetRef,
         row: &ChatMessage,
     ) -> bool {
-        use napas_core::model::ButtonAction;
         let message = &row.message;
         if let Some(poll) = &row.extras.poll {
             for (index, id) in super::rows::POLL_OPTIONS.into_iter().enumerate() {
@@ -653,39 +660,60 @@ impl App {
                 return true;
             }
         }
-        for (r, buttons) in row.extras.buttons.iter().enumerate().take(6) {
+        for (r, buttons) in row.extras.inline_buttons().iter().enumerate().take(6) {
             for (c, button) in buttons.iter().enumerate().take(4) {
                 if !widget.button(cx, super::rows::BOT_BUTTONS[r][c]).clicked(actions) {
                     continue;
                 }
-                match &button.action {
-                    ButtonAction::Callback(data) => {
-                        let request = Request::BotButton(
-                            message.channel.clone(),
-                            message.id.clone(),
-                            data.clone(),
-                        );
-                        self.queue_telegram_action(cx, request);
-                    }
-                    ButtonAction::Url(url) => {
-                        if !self.follow_link(cx, url) && markdown::is_web_link(url) {
-                            let url = url.clone();
-                            self.open_web_link(cx, &url);
-                        }
-                    }
-                    ButtonAction::Text(text) => {
-                        let text = text.clone();
-                        self.submit(cx, &text);
-                    }
-                    ButtonAction::Copy(text) => {
-                        cx.copy_to_clipboard(text);
-                        self.status(cx, "Скопировано");
-                    }
-                    ButtonAction::Other => self.status(cx, "Эта кнопка пока не поддерживается"),
-                }
+                self.press_bot_button(cx, message.channel.clone(), message.id.clone(), &button.action);
                 return true;
             }
         }
         false
+    }
+
+    #[cfg(feature = "telegram")]
+    pub(super) fn press_bot_button(
+        &mut self,
+        cx: &mut Cx,
+        channel: EntityId,
+        message: EntityId,
+        action: &napas_core::model::ButtonAction,
+    ) {
+        use napas_core::model::ButtonAction;
+        match action {
+            ButtonAction::Callback(data) => {
+                self.queue_telegram_action(cx, Request::BotButton(channel, message, data.clone()));
+            }
+            ButtonAction::Url(url) => {
+                if !self.follow_link(cx, url) && markdown::is_web_link(url) {
+                    self.open_web_link(cx, url);
+                }
+            }
+            ButtonAction::Text(text) => self.send_button_text(cx, channel, text),
+            ButtonAction::Copy(text) => {
+                cx.copy_to_clipboard(text);
+                self.status(cx, "Скопировано");
+            }
+            ButtonAction::Other => self.status(cx, "Эта кнопка пока не поддерживается"),
+        }
+    }
+
+    /// Sends a bot's keyboard button as its own message: the draft, the staged files and
+    /// the reply or edit in progress stay as they are.
+    #[cfg(feature = "telegram")]
+    pub(super) fn send_button_text(&mut self, cx: &mut Cx, channel: EntityId, text: &str) {
+        if self.chat.read_only() || self.legend_asleep(cx, &channel) {
+            return;
+        }
+        let compose = self.chat.compose.take();
+        if let Some(row) = self.outgoing_row(channel, text) {
+            if self.chat.send(Request::Send(row.clone())) {
+                self.push_outgoing(cx, row);
+            } else {
+                self.status(cx, "Не удалось поставить сообщение в очередь");
+            }
+        }
+        self.chat.compose = compose;
     }
 }

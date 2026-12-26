@@ -1,6 +1,10 @@
 mod gif;
 mod webm;
 
+pub(super) fn still(bytes: &[u8]) -> Option<Vec<u8>> {
+    gif::still(bytes)
+}
+
 pub(super) fn gif(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
     gif::render(bytes, thumbnail)
 }

@@ -7,6 +7,9 @@ use std::{
 };
 
 const MAX_ENTRIES: usize = 4096;
+/// Names of unfinished writes; the same as `tempfile`'s own, which older versions left behind.
+const TEMPORARY: &str = ".tmp";
+const TEMPORARY_RANDOM: usize = 6;
 
 /// Disk cache for one profile worker. Modification time persists the last successful
 /// access between runs; during a run an in-memory index keeps the LRU order, so reads
@@ -23,17 +26,22 @@ pub struct MediaCache {
 }
 
 impl MediaCache {
-    pub(super) fn open(directory: PathBuf, budget: u64) -> io::Result<Self> {
+    pub fn open(directory: PathBuf, budget: u64) -> io::Result<Self> {
         fs::create_dir_all(&directory)?;
         let mut found = Vec::new();
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
-            let Some(key) = entry.file_name().to_str().and_then(parse_name) else {
-                continue;
-            };
-            if !entry.file_type()?.is_file() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let key = parse_name(name);
+            if (key.is_none() && !is_leftover(name)) || !entry.file_type()?.is_file() {
                 continue;
             }
+            let Some(key) = key else {
+                // A write cut short by a crash; one still held by someone is left for next time.
+                let _ = fs::remove_file(entry.path());
+                continue;
+            };
             let metadata = entry.metadata()?;
             found.push((metadata.modified()?, key, metadata.len()));
         }
@@ -90,7 +98,7 @@ impl MediaCache {
         self.evict(bytes.len() as u64, 1)?;
         // Cached media can always be downloaded again, so an atomic rename is enough
         // and the write skips the fsync that durable profile data needs.
-        let mut temporary = tempfile::NamedTempFile::new_in(&self.directory)?;
+        let mut temporary = tempfile::Builder::new().prefix(TEMPORARY).rand_bytes(TEMPORARY_RANDOM).tempfile_in(&self.directory)?;
         temporary.write_all(bytes)?;
         temporary
             .persist(self.path(key))
@@ -155,6 +163,11 @@ impl MediaCache {
     }
 }
 
+fn is_leftover(name: &str) -> bool {
+    name.strip_prefix(TEMPORARY)
+        .is_some_and(|random| random.len() == TEMPORARY_RANDOM && random.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+}
+
 fn parse_name(name: &str) -> Option<u128> {
     let key = name.strip_suffix(".media")?;
     (key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
@@ -205,6 +218,26 @@ mod tests {
         assert_eq!(reopened.entries.len(), 1);
         assert!(reopened.get(3).unwrap().is_some());
         assert!(!reopened.put(4, b"too large").unwrap());
+    }
+
+    #[test]
+    fn opening_removes_only_unfinished_writes_of_the_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        fs::create_dir_all(media.join(".tmpFolder")).unwrap();
+        let temporary = tempfile::NamedTempFile::new_in(&media).unwrap();
+        let unfinished = temporary.path().file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(is_leftover(&unfinished), "{unfinished}");
+        drop(temporary);
+        let others = [media.join(".tmp-notes"), media.join("notes.tmp"), directory.path().join(".tmpAbc123")];
+        for path in others.iter().chain([&media.join(".tmpAbc123")]) {
+            fs::write(path, b"x").unwrap();
+        }
+        let mut cache = MediaCache::open(media.clone(), 64).unwrap();
+        assert!(!media.join(".tmpAbc123").exists());
+        assert!(others.iter().all(|path| path.exists()) && media.join(".tmpFolder").is_dir());
+        assert!(cache.put(1, b"x").unwrap());
+        assert!(cache.get(1).unwrap().is_some());
     }
 
     #[test]

@@ -1,15 +1,19 @@
 //! The connected account: cache projection, request handling and update events.
 
 use super::*;
+use napas_core::storage::MediaKind;
+
+/// The number Telegram gave a message, without its dialog.
+fn message_number(id: &EntityId) -> Option<i32> {
+    id.remote.rsplit(':').next()?.parse().ok()
+}
 
 impl Live {
-    pub(super) async fn open(profile: &Path, session: TelegramSession, ghost: bool) -> ChatResult<Self> {
+    pub(super) async fn open(profile: &Path, session: TelegramSession, ghost: bool, archivist: &Archivist) -> ChatResult<Self> {
         let (client, events) = rpc(session.start()).await?;
         let account = client.account();
-        let store = StorageEngine::open(
-            &profile.join("accounts").join(&account.id.remote),
-            64 * 1024 * 1024,
-        )?;
+        let folder = profile.join("accounts").join(&account.id.remote);
+        let store = StorageEngine::open(&folder, MEDIA_BUDGET)?;
         let now = napas_discord::local::unix_millis() / 1000;
         const DAY: i64 = 24 * 60 * 60;
         // Sessions left open by the last run ended when Napas stopped watching them.
@@ -39,6 +43,7 @@ impl Live {
             events: Some(events),
             autoload: store.autoload()?,
             store,
+            jobs: archivist.jobs(folder),
             snapshot,
             folders: Vec::new(),
             bots: HashSet::new(),
@@ -53,6 +58,7 @@ impl Live {
             picker_tasks: Vec::new(),
             chat_slots: Arc::new(Semaphore::new(6)),
             previews_during_refresh: HashSet::new(),
+            drafts_during_refresh: Default::default(),
             link_chats: Vec::new(),
             deleted_during_history: None,
             reactions_during_history: None,
@@ -271,12 +277,36 @@ impl Live {
                         }
                     }
                     let watched = self.store.presence_watched(&user.service)?.contains(&user);
-                    Ok::<_, napas_core::storage::StorageError>((watched, self.store.presence_log(&user, now - 86_400, now)?))
+                    Ok::<_, napas_core::storage::StorageError>((watched, self.store.presence_log(&user, crate::online_chart::since(&jiff::ZonedDateTime::now()), now)?))
                 })();
                 match result {
                     Ok((watched, spans)) => Response::Presence(user, watched, spans),
                     Err(error) => Response::Status(format!("Журнал онлайна: {error}")),
                 }
+            }
+            Request::PersonLogs(users, watch) => {
+                let now = napas_discord::local::unix_millis() / 1000;
+                // All that is kept: the chart draws less, its comparison needs three weeks.
+                let since = now - 90 * 24 * 60 * 60;
+                let result = (|| {
+                    let mut logs = Vec::new();
+                    for user in users {
+                        if let Some(watch) = watch {
+                            self.store.set_presence_watched(&user, watch)?;
+                            if !watch {
+                                self.store.forget_presence(&user)?;
+                            }
+                        }
+                        logs.push(crate::chat_worker::PersonLog {
+                            watched: self.store.is_presence_watched(&user)?,
+                            spans: self.store.presence_log(&user, since, now)?,
+                            events: self.store.person_events(&user)?,
+                            user,
+                        });
+                    }
+                    Ok::<_, napas_core::storage::StorageError>((logs, self.store.napas_away(&service(), since, now)?))
+                })();
+                Response::PersonLogs(result.map_err(Into::into))
             }
             Request::ReadThrough(channel, id, count) => {
                 if self.ghost || self.channel.as_ref() != Some(&channel) {
@@ -748,6 +778,24 @@ impl Live {
                 });
                 return;
             }
+            Request::StoryFeed => {
+                let feed = self.client.story_feed();
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(&output, Response::StoryFeed(rpc(feed).await));
+                    None
+                });
+                return;
+            }
+            Request::PeerStories(channel) => {
+                let stories = self.client.peer_stories(&channel);
+                let output = output.clone();
+                previews.spawn(async move {
+                    publish(&output, Response::PeerStories(channel, rpc(stories).await));
+                    None
+                });
+                return;
+            }
             Request::Gallery(rev, channel, tab, offset) => {
                 let page = self.client.gallery(channel, tab, offset);
                 let output = output.clone();
@@ -948,7 +996,7 @@ impl Live {
                 }
             }
             Request::PostPreview(generation, channel, id, None, revealed, automatic) => {
-                let allowed = revealed.is_some()
+                let permits = |whole: bool| revealed.is_some()
                     || automatic.is_none_or(|(kind, size)| {
                         let chat = self
                             .snapshot
@@ -958,8 +1006,16 @@ impl Live {
                             .map_or(&napas_core::model::ChannelKind::GroupDirect, |item| {
                                 &item.kind
                             });
-                        self.autoload.allows(chat, kind, size)
+                        self.autoload.allows(chat, kind, if whole { size } else { 1 })
                     });
+                let allowed = permits(true);
+                // The size limit is about whole files; a small picture weighs a few kilobytes.
+                let still = allowed
+                    || match automatic {
+                        Some((MediaKind::Video | MediaKind::Voice, _)) => true,
+                        Some((MediaKind::Photo, _)) => permits(false),
+                        _ => false,
+                    };
                 // Spoilers opened for one view stay out of the cache, like full photos; an edit
                 // changes the key, so a stale preview is never shown.
                 let key = revealed.is_none().then(|| {
@@ -969,9 +1025,7 @@ impl Live {
                         .ok()
                         .flatten()
                         .and_then(|row| row.edited_at_ms);
-                    let mut hash = DefaultHasher::new();
-                    (&channel, &id, edited_at).hash(&mut hash);
-                    u128::from_be_bytes(*b"tgpostpv\0\0\0\0\0\0\0\0") | u128::from(hash.finish())
+                    preview_key(&channel, &id, edited_at)
                 });
                 let cached = key.and_then(|key| self.store.media().get(key).ok().flatten());
                 let slots = self.chat_slots.clone();
@@ -981,10 +1035,20 @@ impl Live {
                     let cached = self.store.media().get(key).ok().flatten();
                     (key, cached, self.client.gif_bytes(&channel, &id, revealed))
                 });
-                let preview = self.client.post_preview(channel, id.clone(), revealed);
+                let film = self.store.chat_message(&id).ok().flatten().filter(|row| {
+                    let small = |size| (1..=MAX_FRAME_VIDEO).contains(&size);
+                    allowed
+                        && crate::chat_ui::video_kind(&row.message).is_some()
+                        && row.message.attachments.iter().all(|file| small(file.size_bytes))
+                }).map(|row| {
+                    let key = video_key(&channel, &id, row.edited_at_ms);
+                    let cached = revealed.is_none().then(|| self.store.media().get(key).ok().flatten()).flatten();
+                    (key, load_video(cached, self.client.video_bytes(&channel, &id, revealed), revealed), slots.clone())
+                });
+                let preview = self.client.post_preview(channel, id.clone(), revealed, still);
                 previews.spawn(async move {
                     let moving = |image| {
-                        let preview = DecodedPostPreview { image: Some(image), link: None };
+                        let preview = DecodedPostPreview { image: Some(image), link: None, failed: None };
                         Response::PostPreview(generation, id.clone(), revealed, Some(preview))
                     };
                     let mut movie = None;
@@ -995,8 +1059,12 @@ impl Live {
                         }
                         movie = allowed.then_some((key, remote, slots.clone()));
                     }
-                    let result = tokio::time::timeout(RPC_TIMEOUT, async {
-                        let slot = slots.acquire_owned().await.ok()?;
+                    // Waiting for a free slot is not the picture's failure.
+                    let slot = slots.acquire_owned().await.ok();
+                    let without = |failed: String| Some((DecodedPostPreview { image: None, link: None, failed: Some(failed) }, None));
+                    // Two tries with a fresh message between them.
+                    let result = tokio::time::timeout(RPC_TIMEOUT * 2, async {
+                        let slot = slot?;
                         let hit = match cached {
                             Some(file) => tokio::task::spawn_blocking(move || {
                                 let mut bytes = Vec::new();
@@ -1013,24 +1081,38 @@ impl Live {
                         let (preview, write) = match hit {
                             Some(preview) => (preview, None),
                             None => {
-                                if !allowed {
-                                    return None;
-                                }
-                                let preview = preview.await.ok().flatten()?;
-                                let write = key.zip(encode_post_preview(&preview));
+                                let preview = match preview.await {
+                                    Ok(preview) => preview?,
+                                    Err(error) => return without(error.to_string()),
+                                };
+                                let write = key.filter(|_| preview.failed.is_none()).zip(encode_post_preview(&preview));
                                 (preview, write)
                             }
                         };
                         let image = match preview.image {
-                            Some(bytes) => decode_image(slot, bytes, 640).await?.0,
+                            Some(bytes) => match decode_image(slot, bytes, 640).await?.0 {
+                                None if preview.link.is_none() => return without("картинка повреждена".into()),
+                                image => image,
+                            },
                             None => None,
                         };
-                        Some((DecodedPostPreview { image, link: preview.link }, write))
+                        Some((DecodedPostPreview { image, link: preview.link, failed: preview.failed }, write))
                     })
                     .await
-                    .ok()
-                    .flatten();
-                    let (result, write) = result.map_or((None, None), |(preview, write)| (Some(preview), write));
+                    .unwrap_or_else(|_| without("Telegram не ответил".into()));
+                    let (mut result, mut write) = result.map_or((None, None), |(preview, write)| (Some(preview), write));
+                    if result.as_ref().is_none_or(|preview| preview.failed.is_some())
+                        && let Some((video_key, video, slots)) = film
+                    {
+                        let (frame, bytes) = first_frame(video, slots).await;
+                        if let Some((image, jpeg)) = frame {
+                            write = key.zip(encode_post_preview(&napas_telegram::PostPreview { image: Some(jpeg), link: None, failed: None }));
+                            result = Some(DecodedPostPreview { image: Some(image), link: None, failed: None });
+                        } else {
+                            // Kept, so that the next try and the player do not download it again.
+                            write = bytes.map(|bytes| (video_key, bytes));
+                        }
+                    }
                     publish(
                         &output,
                         Response::PostPreview(generation, id.clone(), revealed, result),
@@ -1055,7 +1137,7 @@ impl Live {
                     .and_then(|state| state.photo_id);
                 let key = photo_id
                     .filter(|id| *id != 0)
-                    .map(|id| (0x7467_6176_6174_6172_u128 << 64) | u128::from(id as u64));
+                    .map(avatar_key);
                 let cached = key.and_then(|key| self.store.media().get(key).ok().flatten());
                 let photo = self.client.dialog_photo_by_id(channel.clone(), photo_id);
                 previews.spawn(async move {
@@ -1117,7 +1199,14 @@ impl Live {
         output: &ToUISender<Response>,
     ) -> ChatResult<Vec<MessageReaction>> {
         self.check_message_action(channel, id)?;
-        let reactions = rpc(self.client.toggle_reaction(channel, id, emoji, add)).await?;
+        let reactions = rpc(self.client.toggle_reaction(channel, id, emoji, add)).await.map_err(|error| {
+            match error.downcast_ref::<napas_telegram::TelegramError>() {
+                Some(napas_telegram::TelegramError::Request(rpc)) if rpc.is("PREMIUM_ACCOUNT_REQUIRED") => {
+                    "такие эмодзи доступны только с Telegram Premium".into()
+                }
+                _ => error,
+            }
+        })?;
         if let Err(error) = self.apply_reactions(channel, id, reactions.clone(), false, None) {
             publish(
                 output,
@@ -1216,6 +1305,15 @@ impl Live {
         Ok(warning)
     }
 
+    /// Cached matches in listed chats only: more are read than shown, so matches in chats that
+    /// left the list do not push the others out.
+    pub(super) fn search_cached(&self, query: &str, deleted_only: bool, channel: Option<&EntityId>) -> ChatResult<Vec<MessageHit>> {
+        let mut hits = self.store.search_messages(query, 100, deleted_only, channel)?;
+        hits.retain(|hit| self.has_channel(&hit.channel));
+        hits.truncate(PAGE);
+        Ok(hits)
+    }
+
     pub(super) async fn search(
         &mut self,
         query: &str,
@@ -1229,10 +1327,7 @@ impl Live {
         match result {
             Ok(mut messages) => {
                 messages.retain(|hit| self.has_channel(&hit.chat.message.channel));
-                let mut hits = self
-                    .store
-                    .search_messages(query, PAGE as u32, true, channel)?;
-                hits.retain(|hit| self.has_channel(&hit.channel));
+                let mut hits = self.search_cached(query, true, channel)?;
                 let deleted: HashSet<_> = hits.iter().map(|hit| hit.id.clone()).collect();
                 hits.extend(
                     messages
@@ -1249,10 +1344,7 @@ impl Live {
                 Ok(hits)
             }
             Err(error) => {
-                let mut hits = self
-                    .store
-                    .search_messages(query, PAGE as u32, false, channel)?;
-                hits.retain(|hit| self.has_channel(&hit.channel));
+                let hits = self.search_cached(query, false, channel)?;
                 if hits.is_empty() {
                     return Err(error);
                 }
@@ -1300,16 +1392,22 @@ impl Live {
     ) -> ChatResult<ChatMessage> {
         let mut row = self.store.chat_message(id)?.ok_or("Сообщение недоступно")?;
         rpc(self.client.edit_message(channel, id, text)).await?;
-        let body = napas_telegram::composer_to_markdown(text);
-        row.has_edits |= row.message.body != body;
-        row.message.body = body;
-        row.edited_at_ms =
+        let (body, edited_at_ms) =
             match tokio::time::timeout(Duration::from_secs(2), self.client.message(channel, id))
                 .await
             {
-                Ok(Ok(updated)) if updated.text == text => updated.chat.edited_at_ms,
-                _ => Some(napas_discord::local::unix_millis() / 1000 * 1000),
+                // Telegram may normalise the text; an answer that is still the old message is not used.
+                Ok(Ok(updated)) if updated.text == text || updated.chat.edited_at_ms != row.edited_at_ms => {
+                    (updated.chat.message.body, updated.chat.edited_at_ms)
+                }
+                _ => (
+                    napas_telegram::composer_to_markdown(text),
+                    Some(napas_discord::local::unix_millis() / 1000 * 1000),
+                ),
             };
+        row.has_edits |= row.message.body != body;
+        row.message.body = body;
+        row.edited_at_ms = edited_at_ms;
         self.cache_after_mutation(&row, output);
         Ok(row)
     }
@@ -1381,8 +1479,11 @@ impl Live {
 
     /// Writes one of Napas's own markers ("start", "stop", "offline", "online").
     pub(super) fn mark(&self, kind: &str) {
-        let now = napas_discord::local::unix_millis();
-        if let Err(error) = self.store.log_event(&service(), now, kind, None, "") {
+        self.mark_at(kind, napas_discord::local::unix_millis());
+    }
+
+    pub(super) fn mark_at(&self, kind: &str, at_ms: i64) {
+        if let Err(error) = self.store.log_event(&service(), at_ms, kind, None, "") {
             eprintln!("events log: {error}");
         }
     }
@@ -1399,8 +1500,10 @@ impl Live {
             return;
         }
         let now = napas_discord::local::unix_millis();
-        if let Err(error) = self.store.record_profile(user, field, value.trim(), now) {
-            eprintln!("events log: {error}");
+        match self.store.record_profile(user, field, value.trim(), now) {
+            Ok(true) => self.jobs.publish(Response::PersonChanged(user.clone())),
+            Ok(false) => {}
+            Err(error) => eprintln!("events log: {error}"),
         }
     }
 
@@ -1420,6 +1523,15 @@ impl Live {
     /// Profile cards loaded in the background since the last call: the only source of bios.
     pub(super) fn observe_cards(&mut self) {
         while let Ok(card) = self.cards.1.try_recv() {
+            if card.kind == ProfileKind::Group && !card.participants.is_empty() {
+                let people: Vec<_> = card.participants.iter().map(|member| member.user.id.clone()).collect();
+                // The list stops at 50 people and on an error: only the full count proves nobody is missing.
+                let complete = card.members.is_some_and(|count| people.len() as i64 >= i64::from(count));
+                let now = napas_discord::local::unix_millis();
+                if let Err(error) = self.store.record_members(&card.channel, &people, complete, now) {
+                    eprintln!("group members: {error}");
+                }
+            }
             // Groups and channels are not people.
             if !matches!(card.kind, ProfileKind::Person | ProfileKind::Bot) {
                 continue;
@@ -1485,19 +1597,56 @@ impl Live {
         }
     }
 
-    /// Polls the watched accounts' statuses: Telegram pushes them only for some contacts.
-    pub(super) async fn poll_presence(&mut self) {
+    /// Polls the statuses of the open chat and of the watched accounts: Telegram pushes them
+    /// only for some contacts.
+    pub(super) async fn poll_presence(&mut self, output: &ToUISender<Response>) {
         self.expire_presence();
-        let Ok(watched) = self.store.presence_watched(&ServiceId("telegram".into())) else { return };
-        if watched.is_empty() {
+        let mut users = self.store.presence_watched(&ServiceId("telegram".into())).unwrap_or_default();
+        if let Some(open) = &self.channel
+            && !users.contains(open)
+            && self.snapshot.channels.iter().any(|channel| channel.id == *open && channel.kind == napas_core::model::ChannelKind::Direct)
+        {
+            users.push(open.clone());
+        }
+        if users.is_empty() {
             return;
         }
-        let poll = self.client.presences(watched);
-        if let Ok(Ok(statuses)) = tokio::time::timeout(Duration::from_secs(10), poll).await {
+        let poll = self.client.presences(users);
+        // The worker waits for this, so not for long.
+        if let Ok(Ok(statuses)) = tokio::time::timeout(Duration::from_secs(3), poll).await {
             for (user, presence) in statuses {
                 self.record_presence(&user, presence);
-                self.presence.insert(user, presence);
+                // "Recently" says less than the activity just seen here (`seen_active`).
+                let now = napas_discord::local::unix_millis() / 1000;
+                let active = matches!(self.presence.get(&user), Some(UserPresence::OnlineUntil(until)) if i64::from(*until) > now);
+                if !(active && presence == UserPresence::Recently) {
+                    self.show_presence(user, presence, Some(output));
+                }
             }
+        }
+    }
+
+    fn show_presence(&mut self, user: EntityId, presence: UserPresence, output: Option<&ToUISender<Response>>) {
+        self.presence.insert(user.clone(), presence);
+        if self.dialog_updates_during_refresh.is_some() {
+            self.presence_during_refresh.insert(user.clone(), presence);
+        }
+        if self.channel.as_ref() == Some(&user)
+            && let Some(output) = output
+        {
+            publish(output, Response::TelegramPresence(user, presence));
+        }
+    }
+
+    /// Whoever writes or types is online for 30 seconds, also with a hidden "last seen", as in
+    /// the official clients. Only shown: presence_log keeps what Telegram itself says.
+    fn seen_active(&mut self, user: &EntityId, at: i64, output: Option<&ToUISender<Response>>) {
+        let now = napas_discord::local::unix_millis() / 1000;
+        let until = at.min(now) + 30;
+        let online = matches!(self.presence.get(user), Some(UserPresence::OnlineUntil(known)) if i64::from(*known) >= until);
+        // Bots and groups have no status at all.
+        if until > now && !online && *user != self.client.account().id && self.presence.contains_key(user) {
+            self.show_presence(user.clone(), UserPresence::OnlineUntil(until as i32), output);
         }
     }
 
@@ -1557,6 +1706,15 @@ impl Live {
         messages: impl IntoIterator<Item = TelegramMessage>,
         output: Option<&ToUISender<Response>>,
     ) -> ChatResult<()> {
+        let messages: Vec<_> = messages.into_iter().collect();
+        for new in messages.iter().map(|message| &message.chat).filter(|new| new.edited_at_ms.is_some()) {
+            if let Ok(Some(old)) = self.store.chat_message(&new.message.id)
+                && old.edited_at_ms != new.edited_at_ms
+                && old.deleted_at_ms.is_none()
+            {
+                self.archive_copy(&old, "edited");
+            }
+        }
         let mut users = Vec::new();
         self.store
             .cache_remote_chat_messages(messages.into_iter().map(|message| {
@@ -1591,6 +1749,9 @@ impl Live {
                 let id = &row.message.id;
                 let channel = &row.message.channel;
                 let existing = self.store.chat_message(id)?;
+                if new_message {
+                    self.seen_active(&row.message.author, row.message.sent_at_unix_ms / 1000, output);
+                }
                 if new_message && let Some(output) = output {
                     publish(
                         output,
@@ -1617,8 +1778,12 @@ impl Live {
                         Response::Saved(id.clone(), channel.clone(), Ok(Some(saved.clone()))),
                     );
                 }
-                if new_message && existing.is_none()
-                    && row.edited_at_ms.is_none()
+                // Read on another device before it came here: neither unread nor announced.
+                let seen = self.read_state(channel).last_read_message.as_ref().and_then(message_number)
+                    .zip(message_number(id))
+                    .is_some_and(|(read, new)| read >= new);
+                if new_message && existing.is_none() && !seen
+                    && (row.edited_at_ms.is_none() || row.extras.edit_hidden)
                     && row.message.author != self.client.account().id
                 {
                     // A topic's message also counts for its forum in the chat list.
@@ -1658,6 +1823,7 @@ impl Live {
                     if row.deleted_at_ms.is_some() {
                         continue;
                     }
+                    self.archive_copy(&row, "deleted");
                     self.store
                         .mark_message_deleted(&id, napas_discord::local::unix_millis())?;
                     self.update_dialog_preview(&row.message.channel, output);
@@ -1693,21 +1859,29 @@ impl Live {
                 {
                     eprintln!("events log: {error}");
                 }
+                if active {
+                    self.seen_active(&user, napas_discord::local::unix_millis() / 1000, output);
+                }
                 if let Some(output) = output {
                     publish(output, Response::Typing(channel, user, active));
                 }
             }
+            TelegramEvent::InboxRead { channel, last_read, unread } => {
+                let mut read = self.read_state(&channel);
+                let stale = read.last_read_message.as_ref().is_some_and(|known| message_number(known) > message_number(&last_read));
+                if stale || !self.has_channel(&channel) {
+                    return Ok(());
+                }
+                read.last_read_message = Some(last_read);
+                read.unread_count = Some(unread);
+                self.record_read(read.clone())?;
+                if let Some(output) = output {
+                    publish(output, Response::Read(read));
+                }
+            }
             TelegramEvent::UserStatus(user, presence) => {
                 self.record_presence(&user, presence);
-                self.presence.insert(user.clone(), presence);
-                if self.dialog_updates_during_refresh.is_some() {
-                    self.presence_during_refresh.insert(user.clone(), presence);
-                }
-                if self.channel.as_ref() == Some(&user)
-                    && let Some(output) = output
-                {
-                    publish(output, Response::TelegramPresence(user, presence));
-                }
+                self.show_presence(user, presence, output);
             }
             TelegramEvent::UserName { user, name, username } => {
                 if !name.is_empty() {
@@ -1720,6 +1894,11 @@ impl Live {
                     && let Some(output) = output
                 {
                     publish(output, self.drafts_response());
+                }
+            }
+            TelegramEvent::StoriesChanged => {
+                if let Some(output) = output {
+                    publish(output, Response::StoriesChanged);
                 }
             }
             TelegramEvent::UpdateStreamFailed(_)
@@ -1761,12 +1940,12 @@ const MAX_USERS: usize = 5000;
 /// A GIF is far larger than a preview, and a slow one keeps its still picture meanwhile.
 const GIF_TIMEOUT: Duration = Duration::from_secs(60);
 
-fn gif_key(document: i64) -> u128 {
+pub(super) fn gif_key(document: i64) -> u128 {
     (u128::from(u64::from_be_bytes(*b"tggifmp4")) << 64) | u128::from(document as u64)
 }
 
 /// The document id of a message's GIF: `gif:<id>`, or `spoiler:<id>:gif`.
-fn gif_document(message: &napas_core::model::UnifiedMessage) -> Option<i64> {
+pub(super) fn gif_document(message: &napas_core::model::UnifiedMessage) -> Option<i64> {
     message.attachments.iter().find_map(|file| {
         let remote = file.id.remote.as_str();
         let id = remote.strip_prefix("gif:").or_else(|| remote.strip_prefix("spoiler:")?.strip_suffix(":gif"))?;
@@ -1799,10 +1978,30 @@ async fn load_gif(
     tokio::task::spawn_blocking(move || Some((gif_decoder(tile)(&bytes)?, bytes))).await.ok().flatten()
 }
 
+/// Videos up to this size are downloaded for a picture Telegram does not have.
+const MAX_FRAME_VIDEO: u64 = 20 * 1024 * 1024;
+
+/// The first frame with its JPEG; without one, the bytes that are worth caching.
+#[expect(clippy::type_complexity)]
+async fn first_frame(
+    video: impl Future<Output = ChatResult<(Vec<u8>, bool)>>,
+    slots: Arc<Semaphore>,
+) -> (Option<(ImageBuffer, Vec<u8>)>, Option<Vec<u8>>) {
+    let Ok(Ok((bytes, cache))) = tokio::time::timeout(GIF_TIMEOUT, video).await else { return (None, None) };
+    let _slot = slots.acquire_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let frame = crate::telegram_media::video_still(&bytes)
+            .and_then(|jpeg| Some((crate::telegram_media::image_buffer(&jpeg, 640)?, jpeg)));
+        (frame, cache.then_some(bytes))
+    })
+    .await
+    .unwrap_or_default()
+}
+
 fn sticker_reply(generation: u64, document: i64, message: Option<EntityId>, image: Option<ImageBuffer>) -> Response {
     match message {
         Some(id) => {
-            let preview = image.map(|image| DecodedPostPreview { image: Some(image), link: None });
+            let preview = image.map(|image| DecodedPostPreview { image: Some(image), link: None, failed: None });
             Response::PostPreview(generation, id, None, preview)
         }
         None => Response::PackPreview(generation, document, image),
@@ -1848,7 +2047,7 @@ fn encode_post_preview(preview: &napas_telegram::PostPreview) -> Option<Vec<u8>>
     (out.len() <= MAX_CACHED_POST_PREVIEW).then_some(out)
 }
 
-fn decode_post_preview(mut bytes: &[u8]) -> Option<napas_telegram::PostPreview> {
+pub(super) fn decode_post_preview(mut bytes: &[u8]) -> Option<napas_telegram::PostPreview> {
     if bytes.len() > MAX_CACHED_POST_PREVIEW {
         return None;
     }
@@ -1873,7 +2072,7 @@ fn decode_post_preview(mut bytes: &[u8]) -> Option<napas_telegram::PostPreview> 
     if image.is_none() && !bytes.is_empty() {
         return None;
     }
-    Some(napas_telegram::PostPreview { image, link })
+    Some(napas_telegram::PostPreview { image, link, failed: None })
 }
 
 #[test]
@@ -1884,14 +2083,14 @@ fn post_preview_cache_round_trips_and_rejects_junk() {
         title: "Заголовок".into(),
         description: String::new(),
     };
-    let both = napas_telegram::PostPreview { image: Some(vec![1, 2, 3]), link: Some(link) };
+    let both = napas_telegram::PostPreview { image: Some(vec![1, 2, 3]), link: Some(link), failed: None };
     let decoded = decode_post_preview(&encode_post_preview(&both).unwrap()).unwrap();
     assert_eq!(decoded.image.as_deref(), Some(&[1, 2, 3][..]));
     let decoded_link = decoded.link.unwrap();
     assert_eq!((decoded_link.site.as_str(), decoded_link.description.as_str()), ("Пример", ""));
-    let photo = napas_telegram::PostPreview { image: Some(Vec::new()), link: None };
+    let photo = napas_telegram::PostPreview { image: Some(Vec::new()), link: None, failed: None };
     assert_eq!(decode_post_preview(&encode_post_preview(&photo).unwrap()).unwrap().image, Some(Vec::new()));
-    let empty = napas_telegram::PostPreview { image: None, link: None };
+    let empty = napas_telegram::PostPreview { image: None, link: None, failed: None };
     let decoded = decode_post_preview(&encode_post_preview(&empty).unwrap()).unwrap();
     assert!(decoded.image.is_none() && decoded.link.is_none());
     // Truncated link text, unknown flags and trailing bytes without an image are refused.
@@ -1901,7 +2100,7 @@ fn post_preview_cache_round_trips_and_rejects_junk() {
     assert!(decode_post_preview(&[4]).is_none());
     assert!(decode_post_preview(&[0, 9]).is_none());
     assert!(decode_post_preview(&[]).is_none());
-    let huge = napas_telegram::PostPreview { image: Some(vec![0; MAX_CACHED_POST_PREVIEW]), link: None };
+    let huge = napas_telegram::PostPreview { image: Some(vec![0; MAX_CACHED_POST_PREVIEW]), link: None, failed: None };
     assert!(encode_post_preview(&huge).is_none());
 }
 

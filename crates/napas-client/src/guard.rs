@@ -42,6 +42,23 @@ fn panic_exit() -> ! {
     std::process::exit(0)
 }
 
+/// Whether a process with this ID runs; one that cannot be opened for another reason counts as running.
+#[cfg(feature = "telegram")]
+pub(crate) fn process_running(pid: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0},
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+    };
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if process.is_null() {
+        return unsafe { GetLastError() } != ERROR_INVALID_PARAMETER;
+    }
+    // An ended process stays openable while someone holds a handle to it.
+    let ended = unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0;
+    unsafe { CloseHandle(process) };
+    !ended
+}
+
 /// The vault should close: the workstation is locked, nobody touched input for `idle_ms`,
 /// or (release builds) a debugger attached to Napas.
 pub(crate) fn should_lock(idle_ms: u32) -> bool {

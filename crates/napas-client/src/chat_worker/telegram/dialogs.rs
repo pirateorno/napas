@@ -166,6 +166,7 @@ impl Actor {
         {
             live.reads_during_refresh.clear();
             live.previews_during_refresh.clear();
+            live.drafts_during_refresh.get_mut().unwrap_or_else(|poison| poison.into_inner()).clear();
             live.dialog_updates_during_refresh = Some(Vec::new());
             live.presence_during_refresh.clear();
             self.refresh = Some(tokio::spawn(rpc(live.client.load_dialogs())));
@@ -205,6 +206,7 @@ impl Actor {
             for (channel, change) in changes {
                 states.entry(channel).or_default().apply(change);
             }
+            live.archive_avatars(&states);
             live.dialog_states = states;
             live.presence = dialogs.presence;
             live.presence.extend(presence_changes);
@@ -226,6 +228,10 @@ impl Actor {
                 self.emit(Response::Dialogs(Box::new(snapshot)));
                 self.emit(states);
                 self.emit(filters);
+                // Right after sign-in the open chat is known to the server only now.
+                if self.pinned_failed || self.pinned_load.is_some() {
+                    self.start_pinned_load();
+                }
             }
             Err(error) => self.emit(Response::Status(format!(
                 "Не удалось обновить список чатов Telegram: {error}"

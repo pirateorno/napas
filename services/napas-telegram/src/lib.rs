@@ -23,7 +23,7 @@ use grammers_client::{InvocationError, SignInError};
 pub use client::{
     AccountSession, Contact, DialogFolder, FolderEdit, ForumTopic, GlobalPeer, LinkPreview, LinkTarget, MAX_PHOTO_BYTES,
     MAX_VIDEO_BYTES, MAX_VOICE_BYTES, GalleryPage, GalleryTab, MediaSource, Moderation, PackSticker, PollDraft, PostPreview,
-    InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, SharedMedia, StickerPack, TelegramClient, server_failure,
+    InlineItem, InlineResults, OwnProfile, ProfileCard, parse_inline, ProfileKind, ProfileMember, RoundVideo, SharedMedia, StickerPack, Story, StoryPeer, TelegramClient, server_failure,
     TelegramDialogs, TelegramEvent, TelegramLink, TelegramMessage, UploadProgress, VoiceNote,
 };
 pub use client::{NotifyDefault, NotifyScope, PrivacyKey, PrivacyOption, PrivacyRule};
@@ -86,6 +86,8 @@ pub enum TelegramError {
     InvalidTopicTitle,
     #[error("{0}")]
     InvalidPoll(&'static str),
+    #[error("Правка затронет код или цитату, и их оформление пропадёт. Правьте такое сообщение в официальном Telegram")]
+    EditFormatting,
     #[error("Telegram translation unavailable")]
     TranslationUnavailable,
     #[error("attachment is unavailable")]

@@ -114,7 +114,8 @@ fn history_keeps_every_kind_of_content() {
         assert_eq!(rows.len(), 12);
         let row = |number| rows.iter().find(|row| row.message.id == message(number)).unwrap();
         assert!(row(101).message.body.contains("**Привет**"), "{}", row(101).message.body);
-        assert_eq!(row(101).reactions.len(), 2);
+        let reactions = row(101).reactions.iter().map(|one| one.emoji.as_str());
+        assert_eq!(reactions.collect::<Vec<_>>(), ["👍", "❤", "custom:913"]);
         assert_eq!(row(102).message.author, id("1"));
         for (number, kind) in [(104, "text/plain"), (105, "audio/ogg"), (106, "video/mp4")] {
             assert_eq!(row(number).message.attachments[0].content_type.as_deref(), Some(kind));
@@ -145,16 +146,32 @@ fn single_messages_searches_and_originals_are_found() {
         let original = client.reply_original(friend.clone(), message(112), message(101)).await.unwrap().unwrap();
         assert_eq!(original.chat.message.id, message(101));
         assert_eq!(client.translate_message(friend.clone(), message(101)).await.unwrap(), "переклад");
-        let post = client.post_preview(friend.clone(), message(108), None).await.unwrap();
+        let post = client.post_preview(friend.clone(), message(108), None, true).await.unwrap();
         assert!(post.is_some());
+        // The blurred picture of the message itself stands in for one that does not come.
+        let photo = async |download| client.post_preview(friend.clone(), message(103), None, download).await.unwrap().unwrap();
+        assert!(photo(true).await.failed.is_none());
+        fake.refuse("upload.getFile", 400, "FILE_ID_INVALID");
+        let blurred = photo(true).await;
+        assert!(blurred.image.unwrap().starts_with(&[0xff, 0xd8]) && blurred.failed.unwrap().contains("FILE_ID_INVALID"));
+        fake.restore("upload.getFile");
+        let asked = fake.calls("upload.getFile");
+        let blurred = photo(false).await;
+        assert!(blurred.image.is_some() && blurred.failed.is_some());
+        assert_eq!(fake.calls("upload.getFile"), asked, "a forbidden download is not even tried");
         client.pinned_message(&friend).await.unwrap();
         client.next_pin(friend.clone(), message(112)).await.unwrap();
         let topic = id(&format!("{FORUM}:topic:{}", fake::TOPIC));
         client.search_chat(&topic, "тест", 20).await.unwrap();
         assert!(fake.calls("messages.search") >= 3);
-        for tab in [GalleryTab::Media, GalleryTab::Files, GalleryTab::Links] {
+        for tab in [GalleryTab::Photos, GalleryTab::Files, GalleryTab::Links] {
             client.gallery(friend.clone(), tab, 0).await.unwrap();
         }
+        assert_eq!(client.profile(&friend).await.unwrap().counts, [(GalleryTab::Photos, 3), (GalleryTab::Links, 21)]);
+        let feed = client.story_feed().await.unwrap();
+        assert!(matches!(&feed[..], [peer] if peer.channel == friend && peer.unseen && !peer.name.is_empty()));
+        let (stories, at) = client.peer_stories(&friend).await.unwrap();
+        assert_eq!((stories.len(), at), (2, 1), "opens at the first unseen one");
     });
 }
 
@@ -233,6 +250,9 @@ fn messages_are_changed_and_deleted_where_they_are() {
         client.unpin_all_messages(&friend).await.unwrap();
         client.toggle_reaction(&friend, &message(101), "🔥", true).await.unwrap();
         client.toggle_reaction(&friend, &message(101), "👍", false).await.unwrap();
+        let after = client.toggle_reaction(&friend, &message(101), "custom:913", true).await.unwrap();
+        let state = |emoji: &str| after.iter().find(|one| one.emoji == emoji).map(|one| (one.count, one.chosen));
+        assert_eq!((state("👍"), state("custom:913")), (Some((2, true)), Some((3, true))));
         let forwarded =
             client.forward_messages(&friend, &[message(101), message(102)], &id(GROUP), true).await.unwrap();
         assert_eq!(forwarded.len(), 2);
@@ -326,6 +346,13 @@ fn profiles_contacts_and_sessions_are_shown() {
     with_client(async |fake, client, _| {
         let card = client.profile(&id(FRIEND)).await.unwrap();
         assert_eq!((card.title.as_str(), card.about.as_deref()), ("Оля Коваль", Some("о себе")));
+        let stories: Vec<_> = card.stories.iter().map(|one| (one.id, one.video, one.caption.as_str())).collect();
+        assert_eq!(stories, [(1, false, "на море"), (2, true, "")]);
+        assert_eq!(client.story_bytes(&id(FRIEND), 2).await.unwrap(), b"DATA");
+        assert!(client.story_bytes(&id(FRIEND), 3).await.is_err(), "an expired story");
+        assert_eq!(fake.calls("stories.readStories"), 0, "only `read_story` tells the author");
+        client.read_story(&id(FRIEND), 2).await.unwrap();
+        assert_eq!(fake.calls("stories.readStories"), 1);
         assert_eq!(client.profile(&id(GROUP)).await.unwrap().about.as_deref(), Some("о группе"));
         assert_eq!(client.profile(&id(NEWS)).await.unwrap().members, Some(5000));
         let mine = client.own_profile().await.unwrap();
@@ -336,7 +363,8 @@ fn profiles_contacts_and_sessions_are_shown() {
         client.set_own_photo(None).await.unwrap();
         assert_eq!(client.presences(vec![id(FRIEND)]).await.unwrap().len(), 1);
 
-        assert_eq!(client.contacts().await.unwrap()[0].channel.name, "Оля Коваль");
+        let contact = client.contacts().await.unwrap().remove(0);
+        assert_eq!((contact.channel.name.as_str(), contact.phone.as_deref()), ("Оля Коваль", Some("+380501234567")));
         client.set_contact(&id(FRIEND), "Оля".into(), true).await.unwrap();
         client.set_contact(&id(FRIEND), "Оля".into(), false).await.unwrap();
         let sessions = client.sessions().await.unwrap();

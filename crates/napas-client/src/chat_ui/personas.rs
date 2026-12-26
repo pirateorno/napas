@@ -106,6 +106,10 @@ fn list_rows(registry: &Registry, form: &Form) -> Vec<Row> {
     rows
 }
 
+#[cfg(all(feature = "telegram", not(target_os = "android")))]
+#[derive(Debug)]
+struct GroupOpened(Result<napas_core::personas::Group, String>);
+
 enum Pick {
     Head,
     Persona(String),
@@ -462,8 +466,29 @@ impl App {
         if self.persona_ui.menu.is_some() && self.persona_menu_actions(cx, actions) {
             return true;
         }
+        #[cfg(all(feature = "telegram", not(target_os = "android")))]
+        if let Some(GroupOpened(opened)) = actions.iter().find_map(|action| action.downcast_ref::<GroupOpened>()) {
+            match opened {
+                Ok(group) => {
+                    self.change_personas(cx, "Группа добавлена. Войдите в аккаунты её персон", |next, _| next.import_group(group.clone()));
+                }
+                Err(error) => self.ui.label(cx, ids!(persona_status)).set_text(cx, error),
+            }
+            return true;
+        }
         if self.chat.settings != Some(super::settings::SettingsPage::Personas) {
             return false;
+        }
+        #[cfg(all(feature = "telegram", not(target_os = "android")))]
+        if self.ui.button(cx, ids!(group_import)).clicked(actions) {
+            if let Some(password) = self.group_password(cx) {
+                std::thread::spawn(move || {
+                    let Some(from) = rfd::FileDialog::new().add_filter("Архив Napas", &["napas"]).pick_file() else { return };
+                    let group = napas_core::personas::open_group(&from, password.as_bytes());
+                    Cx::post_action(GroupOpened(group.map_err(|error| format!("Группа не добавлена: {error}"))));
+                });
+            }
+            return true;
         }
         if self.ui.button(cx, ids!(group_add)).clicked(actions) {
             self.persona_ui.open(Form::NewGroup, "");
@@ -624,6 +649,21 @@ impl App {
                 self.remove_persona(cx, id);
                 return true;
             }
+        } else if item.button(cx, ids!(form_export)).clicked(actions) {
+            #[cfg(all(feature = "telegram", not(target_os = "android")))]
+            if let Form::Group(id) = self.persona_ui.form.clone()
+                && let Some(password) = self.group_password(cx)
+            {
+                let registry = self.personas.clone();
+                std::thread::spawn(move || {
+                    let Some(to) = rfd::FileDialog::new().set_file_name("group.napas").save_file() else { return };
+                    report(match registry.save_group(&id, &to, password.as_bytes()) {
+                        Ok(()) => format!("Группа сохранена: {}", to.display()),
+                        Err(error) => format!("Группа не сохранена: {error}"),
+                    });
+                });
+            }
+            return true;
         } else if item.button(cx, ids!(form_delete)).clicked(actions) {
             if let Form::Group(id) = self.persona_ui.form.clone() {
                 self.change_personas(cx, "Группа удалена", |next, _| next.remove_group(&id));
@@ -634,6 +674,23 @@ impl App {
             self.save_persona_form(cx);
         }
         save
+    }
+
+    /// Takes the password of a group's file out of its field; says what is wrong with a short one.
+    #[cfg(all(feature = "telegram", not(target_os = "android")))]
+    fn group_password(&mut self, cx: &mut Cx) -> Option<zeroize::Zeroizing<String>> {
+        let field = self.ui.text_input(cx, ids!(group_password));
+        let password = zeroize::Zeroizing::new(field.text());
+        let long = password.chars().count() >= 8;
+        let status = if long {
+            field.set_text(cx, "");
+            "Выберите файл…"
+        } else {
+            "Введите пароль файла вверху, не короче 8 символов"
+        };
+        self.ui.label(cx, ids!(persona_status)).set_text(cx, status);
+        self.ui.redraw(cx);
+        long.then_some(password)
     }
 
     fn open_persona_form(&mut self, id: &str) {
@@ -765,6 +822,7 @@ impl App {
     fn restart_persona_session(&mut self, cx: &mut Cx) {
         let (width, height, compact) = (self.chat.window_width, self.chat.window_height, self.chat.compact);
         let managing = self.chat.settings == Some(super::settings::SettingsPage::Personas);
+        self.finish_note(cx);
         self.drop_chat_state(cx, true);
         // The window did not change with the Persona.
         (self.chat.window_width, self.chat.window_height, self.chat.compact) = (width, height, compact);
@@ -780,6 +838,7 @@ impl App {
     /// Vault lock: every worker (chats, Discord sign-in, Spotify) and everything they decrypted
     /// goes; `start_session` brings them back after the unlock.
     pub(crate) fn end_session(&mut self, cx: &mut Cx) {
+        self.finish_note(cx);
         // Queued list writes land before the keys go: sealing fails once locked.
         if !flush_registry() {
             report("Диск не ответил вовремя: последние изменения списка персон могли не сохраниться".into());
@@ -805,6 +864,7 @@ impl App {
         // Makepad keeps the widget tree when ChatUi is replaced.
         self.close_persona_menu(cx);
         self.close_palette(cx);
+        self.show_keys_help(cx, false);
         self.dismiss_message_menu(cx);
         #[cfg(feature = "telegram")]
         {
@@ -815,15 +875,16 @@ impl App {
                 self.ui.view(cx, menu).set_visible(cx, false);
             }
             self.close_lightbox(cx);
+            self.clear_share(cx);
             self.cancel_recording(cx);
             self.chat.voice.shutdown(cx);
         }
         super::custom_emoji::clear();
+        self.clear_board(cx);
         // So does the text typed into the forms: it must not wait there for the next Persona.
         for field in [
             ids!(login_name), ids!(login_password), ids!(mfa_code), ids!(token_input),
             ids!(telegram_api_id), ids!(telegram_api_hash), ids!(telegram_phone), ids!(telegram_code), ids!(telegram_password),
-            ids!(location_lat), ids!(location_lon), ids!(contact_phone), ids!(contact_first), ids!(contact_last),
             ids!(own_first), ids!(own_last), ids!(own_username), ids!(own_about),
             ids!(new_chat_title), ids!(new_chat_username), ids!(new_chat_about), ids!(topic_new_name),
             ids!(poll_question), ids!(forward_search), ids!(forward_comment), ids!(quote_source),
@@ -853,6 +914,7 @@ impl App {
 /// A write for the Persona list's own thread: the UI never waits on seal + fsync.
 enum Save {
     Write(PathBuf, Registry),
+    Boards(PathBuf, Vec<napas_core::board::Board>),
     Flush(std::sync::mpsc::SyncSender<()>),
 }
 
@@ -895,6 +957,11 @@ fn saver() -> &'static std::sync::mpsc::Sender<Save> {
                                 report(format!("Не удалось сохранить список персон: {error}"));
                             }
                         }
+                        Save::Boards(folder, boards) => {
+                            if let Err(error) = napas_core::board::save(&boards, &folder) {
+                                report(format!("Не удалось сохранить доску: {error}"));
+                            }
+                        }
                         Save::Flush(done) => {
                             let _ = done.send(());
                         }
@@ -911,6 +978,11 @@ fn save_registry(next: &Registry) -> Result<(), String> {
     saver()
         .send(Save::Write(chat_worker::profile(), next.clone()))
         .map_err(|_| "Не удалось сохранить: поток записи остановлен".to_owned())
+}
+
+/// Queues the boards for writing on the same thread, so `flush_registry` waits for it too.
+pub(super) fn save_boards(folder: PathBuf, boards: Vec<napas_core::board::Board>) -> Result<(), String> {
+    saver().send(Save::Boards(folder, boards)).map_err(|_| "Не удалось сохранить доску: поток записи остановлен".to_owned())
 }
 
 /// Waits (up to 5 s) for queued list writes: before the vault locks and before exit.

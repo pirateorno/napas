@@ -47,6 +47,15 @@ pub(super) fn render(bytes: &[u8], thumbnail: bool) -> Option<ImageBuffer> {
     })
 }
 
+/// The first frame of a video as a JPEG: the preview of a video Telegram has no picture for.
+pub(super) fn still(bytes: &[u8]) -> Option<Vec<u8>> {
+    let frame = VideoFileDecoder::open_bytes(bytes).ok()?.next_frame().ok()??;
+    let picture = DynamicImage::from(RgbImage::from_raw(frame.width, frame.height, frame.to_rgb8())?);
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    picture.thumbnail(640, 640).write_to(&mut jpeg, image::ImageFormat::Jpeg).ok()?;
+    Some(jpeg.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,8 +90,11 @@ mod tests {
             encoder.push_frame_nv12(&nv12, Some(i * 333_333)).unwrap();
         }
         encoder.finish().unwrap();
-        let image = render(&std::fs::read(file).unwrap(), false).unwrap();
+        let bytes = std::fs::read(file).unwrap();
+        let image = render(&bytes, false).unwrap();
         let clip = image.animation.unwrap();
+        let first_frame = image::load_from_memory(&still(&bytes).unwrap()).unwrap();
+        assert!(first_frame.width() > 0 && still(b"not a video").is_none());
         assert!(clip.num_frames > 20, "{}", clip.num_frames);
         let first = image.data[0] & 0xff;
         let last = image.data[image.data.len() - image.width] & 0xff;

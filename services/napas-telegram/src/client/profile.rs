@@ -61,6 +61,12 @@ pub struct ProfileCard {
     /// Whether a person is in the contacts; `None` for chats, bots and the account itself.
     pub contact: Option<bool>,
     pub participants: Vec<ProfileMember>,
+    /// Active ones, oldest first.
+    pub stories: Vec<super::Story>,
+    /// Messages of each kind, only the kinds there are.
+    pub counts: Vec<(super::GalleryTab, i32)>,
+    /// The data center that keeps the photo.
+    pub dc: Option<i32>,
 }
 
 impl ProfileCard {
@@ -81,6 +87,9 @@ impl ProfileCard {
             own_role: None,
             contact: None,
             participants: Vec::new(),
+            stories: Vec::new(),
+            counts: Vec::new(),
+            dc: None,
         }
     }
 }
@@ -123,11 +132,15 @@ impl TelegramClient {
         async move {
             let peer = peer_ref(&session, &channel).await?;
             let channel = peer_id(peer.id);
-            match peer.id.kind() {
-                PeerKind::User => person(&client, peer, channel).await,
-                PeerKind::Chat => basic_group(&client, &session, peer, channel).await,
-                PeerKind::Channel => supergroup(&client, &session, peer, channel).await,
-            }
+            let card = async {
+                match peer.id.kind() {
+                    PeerKind::User => person(&client, peer, channel).await,
+                    PeerKind::Chat => basic_group(&client, &session, peer, channel).await,
+                    PeerKind::Channel => supergroup(&client, &session, peer, channel).await,
+                }
+            };
+            let (card, counts) = tokio::join!(card, super::gallery::counts(&client, peer));
+            Ok(ProfileCard { counts, ..card? })
         }
     }
 }
@@ -338,6 +351,11 @@ async fn person(client: &Client, peer: PeerRef, channel: EntityId) -> Result<Pro
         user.as_ref().map(User::full_name).unwrap_or_default(),
     );
     if let Some(user) = &user {
+        if let tl::enums::User::User(raw) = &user.raw
+            && let Some(tl::enums::UserProfilePhoto::Photo(photo)) = &raw.photo
+        {
+            card.dc = Some(photo.dc_id);
+        }
         card.username = user.username().map(str::to_owned);
         card.phone = user.phone().map(|phone| format!("+{phone}"));
         card.presence = Some(UserPresence::from(user.status()));
@@ -346,6 +364,7 @@ async fn person(client: &Client, peer: PeerRef, channel: EntityId) -> Result<Pro
     card.about = about.about.filter(|text| !text.trim().is_empty());
     card.common_chats = Some(about.common_chats_count).filter(|&count| count > 0);
     card.photos = client.iter_profile_photos(peer).total().await.ok();
+    card.stories = super::stories::active(client, peer, about.stories).await;
     Ok(card)
 }
 
@@ -368,6 +387,7 @@ async fn basic_group(
     {
         card.title = chat.title.clone();
         card.members = Some(chat.participants_count);
+        card.dc = photo_dc(&chat.photo);
         card.own_role = if chat.creator {
             Some("Вы создатель")
         } else if chat.admin_rights.is_some() {
@@ -409,6 +429,7 @@ async fn supergroup(
         raw.map(|raw| raw.title.clone()).unwrap_or_default(),
     );
     if let Some(raw) = raw {
+        card.dc = photo_dc(&raw.photo);
         card.username = raw.username.clone().or_else(|| {
             raw.usernames.as_ref().and_then(|names| {
                 names
@@ -431,12 +452,20 @@ async fn supergroup(
         card.members = info.participants_count;
         card.admins = info.admins_count;
         card.online = info.online_count.filter(|&count| count > 0);
+        card.stories = super::stories::active(client, peer, info.stories).await;
     }
     // Only admins may list a channel's subscribers.
     if !broadcast || card.own_role.is_some() {
         card.participants = members(client, session, peer).await;
     }
     Ok(card)
+}
+
+fn photo_dc(photo: &tl::enums::ChatPhoto) -> Option<i32> {
+    match photo {
+        tl::enums::ChatPhoto::Photo(photo) => Some(photo.dc_id),
+        tl::enums::ChatPhoto::Empty => None,
+    }
 }
 
 fn chat_id(chat: &tl::enums::Chat) -> Option<i64> {

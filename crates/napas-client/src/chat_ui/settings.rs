@@ -58,10 +58,13 @@ const TELEGRAM_PAGES: [(SettingsPage, &[LiveId], &[LiveId], &str); 0] = [];
 
 impl App {
     pub(crate) fn open_settings(&mut self, cx: &mut Cx, page: SettingsPage) {
+        #[cfg(feature = "telegram")]
+        self.close_profile(cx);
         if self.chat.settings.is_none() {
-            let from_home = self.chat.home;
+            let (from_home, from_board) = (self.chat.home, self.chat.home && self.chat.board.open);
             self.show_home(cx, true);
             self.chat.settings_from_home = from_home;
+            self.chat.settings_from_board = from_board;
         }
         self.chat.settings = Some(page);
         #[cfg(feature = "telegram")]
@@ -69,6 +72,9 @@ impl App {
             self.chat.settings_folder = None;
             self.chat.confirm_folder_delete = false;
             self.load_settings_page(cx, page);
+            if page == SettingsPage::Storage {
+                self.load_storage(cx);
+            }
         }
         self.refresh_screen(cx);
         self.refresh_chat(cx);
@@ -77,7 +83,11 @@ impl App {
 
     /// Back to where the settings were opened from.
     pub(crate) fn close_settings(&mut self, cx: &mut Cx) {
-        self.show_home(cx, self.chat.settings_from_home);
+        if self.chat.settings_from_board {
+            self.show_board(cx);
+        } else {
+            self.show_home(cx, self.chat.settings_from_home);
+        }
     }
 
     /// Ctrl+, opens the settings, Escape closes them.
@@ -111,6 +121,11 @@ impl App {
         if self.ui.button(cx, ids!(open_folder)).clicked(actions) {
             let folder = self.persona_directory();
             open_link(cx, &folder.display().to_string());
+            return true;
+        }
+        #[cfg(feature = "telegram")]
+        if self.ui.button(cx, ids!(vacuum)).clicked(actions) {
+            self.vacuum_storage(cx);
             return true;
         }
         for (id, pref) in MENU_PREFS {
@@ -163,6 +178,70 @@ impl App {
         self.ui.view(cx, ids!(settings_screen)).redraw(cx);
     }
 
+    /// Asks for the archive's size. The worker answers in order, so this answer also means that
+    /// no compaction is left running: only then the button works again.
+    #[cfg(feature = "telegram")]
+    fn load_storage(&mut self, cx: &mut Cx) {
+        self.ui.view(cx, ids!(storage_telegram)).set_visible(cx, true);
+        let asked = self.chat.send(Request::ArchiveSize);
+        self.ui.button(cx, ids!(vacuum)).set_enabled(cx, !asked);
+        self.ui.label(cx, ids!(vacuum_status)).set_text(
+            cx,
+            "Возвращает диску место, оставшееся после удалений. Сообщения не удаляются.",
+        );
+        self.ui.label(cx, ids!(archive_size)).set_text(
+            cx,
+            if asked { "Вычисляю размер…" } else { "Размер неизвестен. Откройте страницу ещё раз" },
+        );
+    }
+
+    #[cfg(feature = "telegram")]
+    fn vacuum_storage(&mut self, cx: &mut Cx) {
+        let sent = self.chat.send(Request::Vacuum);
+        self.ui.button(cx, ids!(vacuum)).set_enabled(cx, !sent);
+        self.ui.label(cx, ids!(vacuum_status)).set_text(
+            cx,
+            if sent { "Сжимаю… Telegram может ненадолго замереть" } else { "Сейчас не получилось. Повторите чуть позже" },
+        );
+    }
+
+    /// Answers for the storage page, whichever service is open. True: nobody else needs it.
+    #[cfg(feature = "telegram")]
+    pub(super) fn storage_response(&mut self, cx: &mut Cx, response: &Response) -> bool {
+        let response: &Response = match response {
+            Response::Telegram(response) => response,
+            response => response,
+        };
+        match response {
+            Response::ArchiveSize(result) => {
+                let limit = napas_core::storage::ARCHIVE_LIMIT >> 30;
+                let text = match result {
+                    Ok(bytes) => format!("{} из {limit} ГиБ", file_size(*bytes)),
+                    Err(error) => format!("Размер неизвестен · {error}. Предел {limit} ГиБ"),
+                };
+                self.ui.label(cx, ids!(archive_size)).set_text(cx, &text);
+            }
+            Response::Vacuumed(result) => {
+                let text = match result {
+                    Ok(()) => "База сжата".to_string(),
+                    Err(error) => format!("Не сжато · {error}"),
+                };
+                self.ui.label(cx, ids!(vacuum_status)).set_text(cx, &text);
+            }
+            // Clearing the cache restarts the Telegram worker, and a compaction in its queue is lost.
+            Response::Cache(_) | Response::TelegramAccount(_) => {
+                if self.chat.settings == Some(SettingsPage::Storage) {
+                    self.load_storage(cx);
+                }
+                return false;
+            }
+            _ => return false,
+        }
+        self.ui.button(cx, ids!(vacuum)).set_enabled(cx, true);
+        self.ui.view(cx, ids!(storage_telegram)).redraw(cx);
+        true
+    }
+
     /// Marks the style, mode and weather in use.
     pub(crate) fn mark_skin(&self, cx: &mut Cx) {
         let (kind, dark, weather) = (skin::current(), skin::is_dark(), skin::weather());
@@ -185,4 +264,29 @@ impl App {
             toggle.set_text(if on { "Вкл" } else { "Выкл" });
         }
     }
+}
+
+#[cfg(all(test, windows, feature = "fixture-preview", feature = "telegram"))]
+#[test]
+fn storage_page_asks_the_archive_size_and_shows_refusals() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let mut app = crate::test_app(&mut cx);
+    let (send, requests) = std::sync::mpsc::sync_channel(8);
+    app.chat.outgoing = Some(send);
+    app.open_settings(&mut cx, SettingsPage::Storage);
+    assert!(requests.try_iter().any(|request| matches!(request, Request::ArchiveSize)));
+    let text = |app: &App, cx: &Cx, id: &[LiveId]| app.ui.label(cx, id).text();
+
+    assert!(app.storage_response(&mut cx, &Response::ArchiveSize(Ok(2048))));
+    assert_eq!(text(&app, &cx, ids!(archive_size)), "2.0 КиБ из 5 ГиБ");
+    app.vacuum_storage(&mut cx);
+    assert!(matches!(requests.try_recv(), Ok(Request::Vacuum)));
+    // Signed out: the reason is on the page, wrapped like any Telegram answer.
+    let refusal = Response::Telegram(Box::new(Response::Vacuumed(Err("Telegram не подключён".into()))));
+    assert!(app.storage_response(&mut cx, &refusal));
+    assert!(text(&app, &cx, ids!(vacuum_status)).contains("Telegram не подключён"));
+
+    // The cache answer goes on to its own label, and the page asks anew.
+    assert!(!app.storage_response(&mut cx, &Response::Cache(Ok(0))));
+    assert!(matches!(requests.try_recv(), Ok(Request::ArchiveSize)));
 }

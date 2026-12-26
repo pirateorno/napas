@@ -106,10 +106,11 @@ pub fn user(id: i64) -> T {
     match id {
         ME => user(&[0, 1, 4, 6, 10]).s("Я").s("380000000000").t(t(0xedb93949).i(now() + 300)),
         BOT => user(&[0, 1, 3, 14]).s("Бот").s("gif").i(1),
-        _ => user(&[0, 1, 2, 3, 5, 6, 11, 12])
+        _ => user(&[0, 1, 2, 3, 4, 5, 6, 11, 12])
             .s("Оля")
             .s("Коваль")
             .s("olya")
+            .s("380501234567")
             .t(t(0x82d1f706).i(0).l(900).i(2))
             .t(t(0x008c703f).i(now() - 60)),
     }
@@ -171,6 +172,11 @@ pub fn sticker(id: i64) -> T {
     document(id, "image/webp", 4, vec![t(0x6c37c15c).i(512).i(512), attribute, file_name("sticker.webp")])
 }
 
+fn custom_emoji(id: i64) -> T {
+    let attribute = t(0xfd149899).i(0).s("😀").t(t(0x9de7a269).l(70).l(1));
+    document(id, "image/webp", 4, vec![t(0x6c37c15c).i(100).i(100), attribute, file_name("sticker.webp")])
+}
+
 pub fn gif(id: i64) -> T {
     document(id, "video/mp4", 4, vec![t(0x11b58939), video(false), file_name("cat.mp4")])
 }
@@ -181,6 +187,13 @@ fn with_document(document: T) -> T {
 
 fn words(text: &str) -> T {
     t(0x751f3146).s(text).v([])
+}
+
+/// A photo with a caption and a video.
+fn stories() -> Vec<T> {
+    let story = |id, bits: &[u32]| t(0x16a4b93c).i(flags(bits)).i(id).i(now()).i(now() + 3600);
+    let video = with_document(document(921, "video/mp4", 4, vec![video(false), file_name("story.mp4")]));
+    vec![story(1, &[0]).s("на море").t(t(0xe216eb63).i(1).t(photo(920))), story(2, &[]).t(video)]
 }
 
 fn poll() -> T {
@@ -218,13 +231,17 @@ pub fn message(id: i32, from: i64, peer: T, text: &str) -> T {
     raw_message(id, from, peer, &[], None, text, T::default())
 }
 
+pub fn keyboard_message(id: i32, peer: T, text: &str, keyboard: T) -> T {
+    raw_message(id, FRIEND, peer, &[6], None, text, keyboard)
+}
+
 /// Every kind of content the client draws, newest last.
 pub fn history(peer: impl Fn() -> T) -> Vec<(i32, T)> {
     let media = |id, media: T| (id, raw_message(id, FRIEND, peer(), &[9], None, "", media));
     let bold = t(0xbd610bc9).i(0).i(6);
     let reactions = t(0x0a339f0b)
         .i(0)
-        .v([t(0xa3d1cb80).i(1).i(0).t(t(0x1b2286b8).s("👍")).i(2), t(0xa3d1cb80).i(0).t(t(0x1b2286b8).s("❤")).i(1)]);
+        .v([t(0xa3d1cb80).i(1).i(0).t(t(0x1b2286b8).s("👍")).i(2), t(0xa3d1cb80).i(0).t(t(0x1b2286b8).s("❤")).i(1), t(0xa3d1cb80).i(0).t(t(0x8935fc73).l(913)).i(2)]);
     let more = t(0x2955bc38).i(0).b(b"more");
     let buttons = [t(0x11c1a322).i(0).s("Ещё").t(more)];
     let voice = t(0x9852f9c6).i(flags(&[2, 10])).i(3).b(&[1, 2, 3]);
@@ -468,7 +485,7 @@ fn answer(name: &str, body: &[u8], shared: &Shared) -> Option<T> {
             .v([sticker(910)]),
         "messages.getStickers" => t(0x30a6ec7e).l(1).v([sticker(911)]),
         "messages.getSavedGifs" => t(0x84a02a0d).l(1).v([gif(912)]),
-        "messages.getCustomEmojiDocuments" => T::default().v([sticker(913)]),
+        "messages.getCustomEmojiDocuments" => T::default().v([custom_emoji(913)]),
         "messages.checkChatInvite" => t(0x5c9d3702).i(0).s("Закрытый").t(t(0x2331b22d).l(0)).i(4).i(0),
         "messages.getFullChat" => {
             let member = |id: i64| t(0x38e79fde).i(0).l(id).l(ME).i(now());
@@ -487,10 +504,28 @@ fn answer(name: &str, body: &[u8], shared: &Shared) -> Option<T> {
         "channels.getParticipant" => t(0xdfb80317).t(t(0x2fe601d3).i(0).l(ME).t(all_rights())).v(chats()).v(users()),
         "users.getFullUser" => {
             let settings = t(0xf47741f7).i(0);
-            let full = t(0xb90c2afd).i(flags(&[1])).i(flags(&[5])).l(FRIEND).s("о себе").t(settings);
-            let full = full.t(notify(0)).i(1).t(t(0x6c8e1e06).i(flags(&[0])).i(2).i(11).i(2000));
+            let full = t(0xb90c2afd).i(flags(&[1, 25])).i(flags(&[5])).l(FRIEND).s("о себе").t(settings);
+            // The second story comes as a bare id.
+            let bare = t(0xffadc913).i(0).i(2).i(now()).i(now() + 3600);
+            let stories = t(0x9a35e999).i(0).t(person(FRIEND)).v([stories().remove(0), bare]);
+            let full = full.t(notify(0)).i(1).t(stories).t(t(0x6c8e1e06).i(flags(&[0])).i(2).i(11).i(2000));
             t(0x3b6d152e).t(full).v(chats()).v(users())
         }
+        "stories.getAllStories" => {
+            let theirs = t(0x9a35e999).i(0).t(person(FRIEND)).v(stories());
+            t(0x6efc5e81).i(0).i(1).s("state").v([theirs]).v(chats()).v(users()).t(t(0x712e27fd).i(0))
+        }
+        "stories.getPeerStories" => {
+            // The first one is already seen.
+            let theirs = t(0x9a35e999).i(1).t(person(FRIEND)).i(1).v(stories());
+            t(0xcae68768).t(theirs).v(chats()).v(users())
+        }
+        "messages.getSearchCounters" => {
+            let count = |filter: u32, count: i32| t(0xe844ebff).i(0).t(t(filter)).i(count);
+            t(0x1cb5c415).i(2).t(count(0x9609a51c, 3)).t(count(0x7ef0dd87, 21))
+        }
+        "stories.readStories" => t(0x1cb5c415).i(0),
+        "stories.getStoriesByID" => t(0x63c3dd0a).i(0).i(2).v(stories()).v(chats()).v(users()),
         "photos.getUserPhotos" => t(0x8dca6aa5).v([photo(914), photo(915)]).v(users()),
         "photos.uploadProfilePhoto" | "photos.updateProfilePhoto" => t(0x20212ca8).t(photo(916)).v(users()),
         "contacts.getContacts" => t(0xeae87e42).v([t(0x145ade0b).l(FRIEND).t(yes())]).i(0).v([user(FRIEND)]),

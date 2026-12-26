@@ -159,12 +159,26 @@ pub struct MessageExtras {
     pub quote: Option<(String, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
-    /// Inline keyboard rows under the message.
+    /// Button rows: under the message, or under the composer when `keyboard` is set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<Vec<MessageButton>>,
     /// Where a forwarded message came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded: Option<Forwarded>,
+    /// Only reactions or buttons changed: `edited_at_ms` is set, but nobody edited the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edit_hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<Keyboard>,
+}
+
+/// What a message does to the bot's keyboard under the composer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Keyboard {
+    Stay,
+    /// Goes away after the first answer.
+    Once,
+    Hide,
 }
 
 /// The «Переслано от» header: a name when the origin hides its account, otherwise its peer.
@@ -183,6 +197,19 @@ impl MessageExtras {
             && self.poll.is_none()
             && self.buttons.is_empty()
             && self.forwarded.is_none()
+            && !self.edit_hidden
+            && self.keyboard.is_none()
+    }
+
+    pub fn keyboard(&self) -> Option<Keyboard> {
+        // Rows stored before `keyboard` existed tell by their buttons.
+        let old = matches!(self.buttons.first().and_then(|row| row.first()), Some(MessageButton { action: ButtonAction::Text(_), .. }));
+        self.keyboard.or(old.then_some(Keyboard::Stay))
+    }
+
+    /// The buttons drawn under the message itself.
+    pub fn inline_buttons(&self) -> &[Vec<MessageButton>] {
+        if self.keyboard().is_some() { &[] } else { &self.buttons }
     }
 }
 
@@ -238,6 +265,16 @@ pub struct MessageReaction {
 }
 
 impl MessageReaction {
+    /// The `emoji` of a premium reaction, which has a picture instead of a character.
+    pub fn custom(document: i64) -> String {
+        format!("custom:{document}")
+    }
+
+    /// The picture's document, if this `emoji` is a premium one.
+    pub fn document(emoji: &str) -> Option<i64> {
+        emoji.strip_prefix("custom:")?.parse().ok()
+    }
+
     pub fn preserve_chosen(reactions: &mut [Self], previous: &[Self]) {
         for reaction in reactions {
             let emoji = reaction.emoji.trim_end_matches('\u{fe0f}');

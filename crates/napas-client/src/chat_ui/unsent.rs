@@ -25,6 +25,8 @@ pub(crate) struct Unsent {
 pub(crate) struct Media {
     staged: HashMap<EntityId, MediaDraft>,
     waiting: HashMap<EntityId, Vec<MediaDraft>>,
+    /// Edited texts the server has not confirmed, by message.
+    pub(super) edits: HashMap<EntityId, String>,
 }
 
 #[cfg(feature = "telegram")]
@@ -110,6 +112,13 @@ impl Unsent {
             }
             return true;
         }
+        #[cfg(feature = "telegram")]
+        if let Some(text) = self.media.edits.remove(id) {
+            if failed {
+                add_text(self.drafts.entry(channel.clone()).or_default(), &text);
+            }
+            return true;
+        }
         let Some(row) = self.pending.remove(id) else { return false };
         #[cfg(feature = "telegram")]
         if self.polls.settle(id, channel, failed) {
@@ -170,6 +179,18 @@ impl ChatUi {
             self.pending_media = unsent.pending_media;
             self.scheduled = unsent.scheduled;
             self.polls = unsent.polls;
+            // Drafts settled while the other service was open: the worker could not take them then.
+            if self.is_telegram() {
+                let channels: HashSet<_> = self.drafts.keys().chain(self.stored_drafts.keys()).cloned().collect();
+                for channel in channels {
+                    let text = self.drafts.get(&channel).cloned().unwrap_or_default();
+                    if self.stored_drafts.get(&channel).map_or("", String::as_str) != text
+                        && self.send(Request::SaveDraft(channel.clone(), text.clone()))
+                    {
+                        self.stored_drafts.insert(channel, text);
+                    }
+                }
+            }
         }
     }
 }
@@ -191,6 +212,10 @@ impl App {
     /// A Telegram answer that arrived while Discord is open.
     #[cfg(feature = "telegram")]
     pub(super) fn away_response(&mut self, cx: &mut Cx, response: Response) {
+        let response = match response {
+            Response::Unread(unread) => return self.show_away_unread(cx, unread),
+            response => response,
+        };
         if self.settle_unsent(cx, &response) {
             return;
         }
@@ -210,14 +235,18 @@ impl App {
     }
 
     /// Puts undelivered text into the chat's draft.
-    #[cfg(feature = "telegram")]
     pub(super) fn return_text(&mut self, cx: &mut Cx, channel: &EntityId, text: &str) {
         if self.chat.channel.as_ref() != Some(channel) {
             let draft = self.chat.drafts.entry(channel.clone()).or_default();
             add_text(draft, text);
-            let draft = draft.clone();
-            self.store_draft(channel, &draft);
-        } else if matches!(self.chat.compose, Some(Compose::Edit(_))) {
+            #[cfg(feature = "telegram")]
+            {
+                let draft = draft.clone();
+                self.store_draft(channel, &draft);
+            }
+            return;
+        }
+        if matches!(self.chat.compose, Some(Compose::Edit(_))) {
             add_text(&mut self.chat.draft_before_edit, text);
         } else {
             let input = self.ui.text_input(cx, ids!(draft));
@@ -225,6 +254,8 @@ impl App {
             add_text(&mut draft, text);
             input.set_text(cx, &draft);
         }
+        #[cfg(feature = "telegram")]
+        self.save_open_draft(cx);
     }
 }
 
@@ -360,6 +391,132 @@ mod tests {
         app.chat.drafts.insert(channel.clone(), "второе".into());
         app.chat_response(&mut cx, Response::Saved(sent.message.id, channel.clone(), Err("нет сети".into())));
         assert_eq!(app.chat.drafts.get(&channel).map(String::as_str), Some("второе\nпервое"));
+    }
+
+    /// Telegram with the chat "c" open and a queue to read requests from.
+    fn open_app(cx: &mut Cx) -> (App, std::sync::mpsc::Receiver<Request>, EntityId) {
+        let mut app = crate::test_app(cx);
+        app.chat.service = Service::Telegram;
+        app.chat_response(cx, state("telegram", "me"));
+        let (send, receive) = std::sync::mpsc::sync_channel(32);
+        app.chat.outgoing = Some(send);
+        let channel = id("telegram", "c");
+        app.chat.channel = Some(channel.clone());
+        (app, receive, channel)
+    }
+
+    #[test]
+    fn every_failed_message_comes_back_in_the_open_chat() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, _receive, channel) = open_app(&mut cx);
+        for text in ["один", "два", "три"] {
+            let sent = row(&channel, text, text);
+            app.chat.pending.insert(sent.message.id.clone(), sent.clone());
+            app.chat_response(&mut cx, Response::Saved(sent.message.id, channel.clone(), Err("нет сети".into())));
+        }
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "один\nдва\nтри");
+    }
+
+    #[test]
+    fn a_failed_file_returns_its_caption_once() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, _receive, _) = open_app(&mut cx);
+        let closed = id("telegram", "closed");
+        let sent = row(&closed, "m", "подпись");
+        app.chat.pending.insert(sent.message.id.clone(), sent.clone());
+        app.chat.pending_media.insert(sent.message.id.clone(), file("a"));
+        app.chat_response(&mut cx, Response::Saved(sent.message.id, closed.clone(), Err("нет сети".into())));
+        assert_eq!(app.chat.drafts.get(&closed).map(String::as_str), Some("подпись"));
+        assert!(app.chat.attachment_drafts.contains_key(&closed));
+    }
+
+    #[test]
+    fn a_refused_edit_goes_to_its_own_chat() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, _receive, channel) = open_app(&mut cx);
+        let message = id("telegram", "m");
+        app.begin_edit(&mut cx, message.clone(), "старое");
+        app.submit(&mut cx, "новое");
+        // Still being edited here: the composer has the text already.
+        app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "новое");
+        app.chat_response(&mut cx, Response::Saved(message.clone(), channel.clone(), Err("отказ".into())));
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "новое");
+        assert!(app.chat.draft_before_edit.is_empty());
+
+        app.submit(&mut cx, "новое");
+        app.cancel_compose(&mut cx);
+        app.switch_draft(&mut cx, Some(&id("telegram", "other")));
+        app.chat.channel = Some(id("telegram", "other"));
+        app.chat_response(&mut cx, Response::Saved(message, channel.clone(), Err("отказ".into())));
+        assert_eq!(app.chat.drafts.get(&channel).map(String::as_str), Some("новое"));
+        assert!(app.ui.text_input(&cx, ids!(draft)).text().is_empty());
+    }
+
+    #[test]
+    fn a_bot_button_leaves_the_composer_alone() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, receive, channel) = open_app(&mut cx);
+        app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "черновик");
+        app.chat.attachment_drafts.insert(channel.clone(), file("a"));
+        let target = id("telegram", "m");
+        for edit in [false, true] {
+            app.chat.compose = Some(if edit { Compose::Edit(target.clone()) } else { Compose::Reply(target.clone()) });
+            app.send_button_text(&mut cx, channel.clone(), "Меню");
+            let sent: Vec<_> = receive.try_iter().collect();
+            assert!(matches!(&sent[..], [Request::Send(row)] if row.message.body == "Меню" && row.reply_to.is_none()));
+            assert_eq!(matches!(&app.chat.compose, Some(Compose::Edit(id)) if *id == target), edit);
+            assert_eq!(matches!(&app.chat.compose, Some(Compose::Reply(id)) if *id == target), !edit);
+        }
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "черновик");
+        assert!(app.chat.attachment_drafts.contains_key(&channel));
+    }
+
+    #[test]
+    fn sending_clears_the_stored_draft() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, receive, channel) = open_app(&mut cx);
+        app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "привет");
+        app.save_open_draft(&mut cx);
+        app.submit(&mut cx, "привет");
+        assert!(receive.try_iter().any(|request| matches!(request, Request::SaveDraft(at, body) if at == channel && body.is_empty())));
+    }
+
+    #[test]
+    fn a_jump_keeps_the_edit_and_another_chat_ends_it() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, _receive, channel) = open_app(&mut cx);
+        let other = id("telegram", "other");
+        for id in [&channel, &other] {
+            app.chat.snapshot.channels.push(napas_core::model::UnifiedChannel {
+                id: id.clone(),
+                guild: None,
+                parent: None,
+                name: id.remote.clone(),
+                kind: ChannelKind::Direct,
+                participants: Vec::new(),
+                position: None,
+                topic: None,
+            });
+        }
+        app.ui.text_input(&cx, ids!(draft)).set_text(&mut cx, "черновик");
+        app.begin_edit(&mut cx, id("telegram", "m"), "правка");
+        app.open_chat(&mut cx, channel.clone(), Some(id("telegram", "old")));
+        assert!(matches!(app.chat.compose, Some(Compose::Edit(_))));
+        assert_eq!(app.ui.text_input(&cx, ids!(draft)).text(), "правка");
+        app.open_chat(&mut cx, other, None);
+        assert!(app.chat.compose.is_none());
+        assert_eq!(app.chat.drafts.get(&channel).map(String::as_str), Some("черновик"));
+    }
+
+    #[test]
+    fn a_text_scheduled_before_leaving_telegram_leaves_the_stored_draft() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, receive, channel) = open_app(&mut cx);
+        app.chat.stored_drafts.insert(channel.clone(), "завтра".into());
+        // What is left after `settle` took the confirmed text out of the drafts.
+        app.chat.stash_unsent();
+        app.chat.restore_unsent();
+        assert!(receive.try_iter().any(|request| matches!(request, Request::SaveDraft(at, body) if at == channel && body.is_empty())));
     }
 
     #[test]

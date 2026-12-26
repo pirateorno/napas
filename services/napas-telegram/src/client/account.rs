@@ -14,6 +14,10 @@ use crate::{Result, UserPresence, convert::peer_channel};
 #[derive(Clone, Debug)]
 pub struct Contact {
     pub channel: UnifiedChannel,
+    pub first_name: String,
+    pub last_name: String,
+    /// With a plus; `None` when Telegram does not show it.
+    pub phone: Option<String>,
     pub presence: UserPresence,
 }
 
@@ -49,11 +53,17 @@ impl TelegramClient {
                     continue;
                 }
                 let presence = UserPresence::from(user.status());
+                let first_name = user.first_name().unwrap_or_default().to_owned();
+                let last_name = user.last_name().unwrap_or_default().to_owned();
+                let phone = user.phone().filter(|phone| !phone.is_empty()).map(|phone| format!("+{phone}"));
                 let peer = Peer::User(user);
                 // Opening the chat needs the access hash.
                 cache(&session, &peer).await;
                 contacts.push(Contact {
                     presence,
+                    first_name,
+                    last_name,
+                    phone,
                     channel: peer_channel(&peer, None),
                 });
             }

@@ -1,5 +1,6 @@
 use std::{
     fs::{File, OpenOptions, TryLockError},
+    ops::ControlFlow,
     path::Path,
     sync::Arc,
     time::Duration,
@@ -11,7 +12,9 @@ use grammers_client::{
     peer::User,
     tl,
 };
-use grammers_mtsender::{ConnectionParams, SenderPool, UpdatesConfiguration};
+use grammers_mtsender::{
+    AutoSleep, ConnectionParams, RetryContext, RetryPolicy, SenderPool, UpdatesConfiguration,
+};
 use grammers_session::{
     Session,
     types::{PeerInfo, UpdateState, UpdatesState},
@@ -39,6 +42,55 @@ pub enum LoginState {
 pub struct QrLogin {
     pub url: String,
     pub expires: i64,
+}
+
+/// Requests the user waits for while the worker handles nothing else.
+const INTERACTIVE: [u32; 7] = {
+    use tl::{Identifiable, functions::*};
+    [
+        messages::SendMessage::CONSTRUCTOR_ID,
+        messages::EditMessage::CONSTRUCTOR_ID,
+        messages::SendReaction::CONSTRUCTOR_ID,
+        messages::ForwardMessages::CONSTRUCTOR_ID,
+        messages::DeleteMessages::CONSTRUCTOR_ID,
+        channels::DeleteMessages::CONSTRUCTOR_ID,
+        messages::UpdatePinnedMessage::CONSTRUCTOR_ID,
+    ]
+};
+
+/// Reports a flood or slow mode wait over 3 s for interactive requests at once. Updates, history
+/// and file transfers share this policy and keep the default sleep of up to 60 s.
+struct Retry;
+
+impl RetryPolicy for Retry {
+    fn should_retry(&self, ctx: &RetryContext) -> ControlFlow<(), Duration> {
+        let mut policy = AutoSleep::default();
+        if let InvocationError::Rpc(error) = &ctx.error
+            && error.caused_by.is_some_and(|id| INTERACTIVE.contains(&id))
+        {
+            policy.threshold = Duration::from_secs(3);
+        }
+        policy.should_retry(ctx)
+    }
+}
+
+/// Caches the account's own peer, as grammers does on sign-in.
+async fn remember_self(session: &FileSession, user: &User) -> Result<()> {
+    let auth = user
+        .to_ref()
+        .await
+        .map_err(TelegramError::SessionStorage)?
+        .ok_or(TelegramError::UnknownPeer)?
+        .auth;
+    session
+        .cache_peer(PeerInfo::User {
+            id: user.id().bare_id_unchecked(),
+            auth: Some(auth),
+            bot: Some(user.is_bot()),
+            is_self: Some(true),
+        })
+        .await?;
+    Ok(())
 }
 
 /// `tg://login?token=<base64url>`, unpadded like TDLib's `base64url_encode`.
@@ -145,7 +197,11 @@ impl TelegramSession {
         } = SenderPool::with_configuration(
             Arc::clone(&session),
             api_id,
-            ConnectionParams { proxy_url: proxy.map(str::to_owned), ..Default::default() },
+            ConnectionParams {
+                proxy_url: proxy.map(str::to_owned),
+                retry_policy: Box::new(Retry),
+                ..Default::default()
+            },
         );
         let connection = Connection {
             client: Client::new(handle),
@@ -155,7 +211,12 @@ impl TelegramSession {
             }),
         };
         let login = match connection.client.get_me().await {
-            Ok(account) => Login::Authorized(Box::new(account)),
+            Ok(account) => {
+                // Sessions saved before this lack the own peer that «Избранное» needs.
+                // A failure here must not stop a signed-in account from opening.
+                let _ = remember_self(&session, &account).await;
+                Login::Authorized(Box::new(account))
+            }
             Err(InvocationError::Rpc(error)) if error.code == 401 => {
                 session
                     .clear_account()
@@ -337,20 +398,7 @@ impl TelegramSession {
         let client = &self.connection.client;
         let state = client.invoke(&tl::functions::updates::GetState {}).await.ok();
         let user = User::from_raw(client, authorization.user);
-        let auth = user
-            .to_ref()
-            .await
-            .map_err(TelegramError::SessionStorage)?
-            .ok_or(TelegramError::UnknownPeer)?
-            .auth;
-        self.session
-            .cache_peer(PeerInfo::User {
-                id: user.id().bare_id_unchecked(),
-                auth: Some(auth),
-                bot: Some(user.is_bot()),
-                is_self: Some(true),
-            })
-            .await?;
+        remember_self(&self.session, &user).await?;
         if let Some(tl::enums::updates::State::State(state)) = state {
             self.session
                 .set_update_state(UpdateState::All(UpdatesState {
@@ -442,6 +490,31 @@ fn has_login_token(updates: &tl::enums::Updates) -> bool {
 #[cfg(test)]
 mod tests {
     use grammers_session::{Session, types::PeerId};
+
+    #[test]
+    fn only_interactive_requests_report_long_waits_at_once() {
+        use grammers_client::tl::{Identifiable, functions};
+        let wait = |request: u32, seconds: u32| {
+            super::RetryPolicy::should_retry(
+                &super::Retry,
+                &super::RetryContext {
+                    fail_count: std::num::NonZeroU32::MIN,
+                    slept_so_far: super::Duration::ZERO,
+                    error: super::InvocationError::Rpc(grammers_mtsender::RpcError {
+                        code: 420,
+                        name: "SLOWMODE_WAIT".into(),
+                        value: Some(seconds),
+                        caused_by: Some(request),
+                    }),
+                },
+            )
+            .is_continue()
+        };
+        let send = functions::messages::SendMessage::CONSTRUCTOR_ID;
+        assert!(wait(send, 3) && !wait(send, 4));
+        assert!(wait(functions::upload::SaveFilePart::CONSTRUCTOR_ID, 60));
+        assert!(wait(functions::updates::GetDifference::CONSTRUCTOR_ID, 60));
+    }
 
     use super::*;
 

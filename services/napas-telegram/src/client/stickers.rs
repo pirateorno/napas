@@ -87,6 +87,24 @@ impl PackSticker {
     }
 }
 
+/// A premium emoji is a sticker in all but the attribute that says so.
+fn as_sticker(mut document: tl::enums::Document) -> tl::enums::Document {
+    if let tl::enums::Document::Document(document) = &mut document {
+        for attribute in &mut document.attributes {
+            if let tl::enums::DocumentAttribute::CustomEmoji(emoji) = attribute {
+                *attribute = tl::types::DocumentAttributeSticker {
+                    mask: false,
+                    alt: std::mem::take(&mut emoji.alt),
+                    stickerset: emoji.stickerset.clone(),
+                    mask_coords: None,
+                }
+                .into();
+            }
+        }
+    }
+    document
+}
+
 async fn sticker_set(
     client: &Client,
     short_name: String,
@@ -221,8 +239,7 @@ impl TelegramClient {
         }
     }
 
-    /// Premium emoji pictures by document id. Animated ones (Lottie, video) fail to decode later
-    /// and keep their fallback emoji.
+    /// Premium emoji pictures by document id.
     pub fn custom_emoji(
         &self,
         ids: Vec<i64>,
@@ -233,7 +250,7 @@ impl TelegramClient {
                 .invoke(&tl::functions::messages::GetCustomEmojiDocuments { document_id: ids })
                 .await?;
             let mut pictures = Vec::new();
-            for sticker in documents.into_iter().filter_map(PackSticker::from_document) {
+            for sticker in documents.into_iter().map(as_sticker).filter_map(PackSticker::from_document) {
                 if let Ok(bytes) = download_photo_bytes(&client, sticker.document(), MAX_STICKER_BYTES).await {
                     pictures.push((sticker.id(), bytes));
                 }
@@ -249,7 +266,7 @@ impl TelegramClient {
         let client = self.client.clone();
         async move {
             if sticker.is_gif() {
-                return media_thumb(&client, sticker.document().thumbs())
+                return media_thumb(&client, super::Thumbs::from(sticker.document()))
                     .await
                     .ok_or(TelegramError::MediaUnavailable);
             }
@@ -267,7 +284,7 @@ impl TelegramClient {
     pub fn pack_still(&self, sticker: PackSticker) -> impl Future<Output = Result<Vec<u8>>> + use<> {
         let client = self.client.clone();
         async move {
-            media_thumb(&client, sticker.document().thumbs()).await.ok_or(TelegramError::MediaUnavailable)
+            media_thumb(&client, super::Thumbs::from(sticker.document())).await.ok_or(TelegramError::MediaUnavailable)
         }
     }
 

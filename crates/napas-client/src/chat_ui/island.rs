@@ -248,6 +248,17 @@ impl App {
         self.apply_island_size(cx);
     }
 
+    /// A chat was read, here or on another device: its messages are not news any more.
+    pub(super) fn chat_was_read(&mut self, cx: &mut Cx, channel: &EntityId) {
+        #[cfg(windows)]
+        self.chat.notifications.dismiss(channel);
+        if self.chat.island.chat.as_ref() == Some(channel) && self.chat.island.reminder.is_none() {
+            cx.stop_timer(self.chat.island.message_timer);
+            self.chat.island.chat = None;
+            self.update_island(cx);
+        }
+    }
+
     fn hide_faces(&mut self, cx: &mut Cx) {
         self.ui.widget(cx, ids!(island)).set_visible(cx, false);
         #[cfg(windows)]
@@ -416,7 +427,7 @@ impl App {
         if let Some(chat) = self.chat.island.chat.take() {
             cx.stop_timer(self.chat.island.message_timer);
             if let Some(id) = self.chat.island.reminder.take() {
-                self.open_reminder(cx, chat, id);
+                self.open_in_service(cx, chat, Some(id));
             } else {
                 if self.chat.home {
                     self.show_home(cx, false);

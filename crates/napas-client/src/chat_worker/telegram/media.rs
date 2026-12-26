@@ -5,6 +5,34 @@ use super::*;
 /// Uploads, downloads, votes and video jobs running at once.
 const MAX_ACTIVE_MEDIA: usize = 16;
 
+// Media cache keys: one place, because the archive looks up what the loaders stored.
+fn media_key(tag: u128, parts: impl Hash) -> u128 {
+    let mut hash = DefaultHasher::new();
+    parts.hash(&mut hash);
+    (tag << 64) | u128::from(hash.finish())
+}
+
+pub(super) fn photo_key(channel: &EntityId, id: &EntityId, edited_at: Option<i64>) -> u128 {
+    media_key(0x7467_7068_6f74_6f00, (channel, id, edited_at))
+}
+
+pub(super) fn voice_key(channel: &EntityId, id: &EntityId) -> u128 {
+    media_key(0x7467_766f_6963_6500, (channel, id))
+}
+
+pub(super) fn video_key(channel: &EntityId, id: &EntityId, edited_at: Option<i64>) -> u128 {
+    media_key(0x7467_7669_6465_6f00, (channel, id, edited_at, "video"))
+}
+
+/// The still picture and link card of a message, see `decode_post_preview`.
+pub(super) fn preview_key(channel: &EntityId, id: &EntityId, edited_at: Option<i64>) -> u128 {
+    media_key(u128::from(u64::from_be_bytes(*b"tgpostpv")), (channel, id, edited_at))
+}
+
+pub(super) fn avatar_key(photo: i64) -> u128 {
+    (0x7467_6176_6174_6172 << 64) | u128::from(photo as u64)
+}
+
 impl Actor {
     pub(super) fn start_media(&mut self, request: Request) {
         // Each task may hold a whole file in RAM for up to 15 minutes: cap how many run.
@@ -114,9 +142,7 @@ impl Actor {
                     .ok()
                     .flatten()
                     .and_then(|row| row.edited_at_ms);
-                let mut hash = DefaultHasher::new();
-                (&channel, &id, edited_at).hash(&mut hash);
-                let key = (0x7467_7068_6f74_6f00_u128 << 64) | u128::from(hash.finish());
+                let key = photo_key(&channel, &id, edited_at);
                 let cached = if revealed.is_none() {
                     live.store.media().get(key).ok().flatten()
                 } else {
@@ -136,9 +162,7 @@ impl Actor {
                 self.full_photo = Some((revision, task));
             }
             Request::Voice(channel, id) => {
-                let mut hash = DefaultHasher::new();
-                (&channel, &id).hash(&mut hash);
-                let key = (0x7467_766f_6963_6500_u128 << 64) | u128::from(hash.finish());
+                let key = voice_key(&channel, &id);
                 let cached = live.store.media().get(key).ok().flatten();
                 let remote = live.client.voice_bytes(&channel, &id);
                 let slots = self.photo_slots.clone();
@@ -171,9 +195,9 @@ impl Actor {
                 });
             }
             Request::Video(revision, channel, id, revealed) => {
-                let mut hash = DefaultHasher::new();
-                (&channel, &id, "video").hash(&mut hash);
-                let key = (0x7467_7669_6465_6f00_u128 << 64) | u128::from(hash.finish());
+                // An edit can replace the file, so it changes the key.
+                let edited_at = live.store.chat_message(&id).ok().flatten().and_then(|row| row.edited_at_ms);
+                let key = video_key(&channel, &id, edited_at);
                 let cached = if revealed.is_none() {
                     live.store.media().get(key).ok().flatten()
                 } else {
@@ -183,6 +207,28 @@ impl Actor {
                 self.cancel_full_photo();
                 let task = self.media.spawn(async move {
                     MediaResult::Video(revision, key, load_video(cached, video, revealed).await)
+                });
+                self.full_photo = Some((revision, task));
+            }
+            Request::Story(revision, channel, id, video) => {
+                let seen = (!live.ghost).then(|| live.client.read_story(&channel, id));
+                let story = live.client.story_bytes(&channel, id);
+                let story = async move {
+                    let bytes = story.await?;
+                    // Apart from this task: closing the viewer must not lose the mark.
+                    seen.map(tokio::spawn);
+                    Ok(bytes)
+                };
+                self.cancel_full_photo();
+                let slots = self.photo_slots.clone();
+                // Stories are gone in a day: nothing is cached, so the key is never used.
+                let key = photo_key(&channel, &channel, None);
+                let task = self.media.spawn(async move {
+                    if video {
+                        return MediaResult::Video(revision, key, transfer(story).await.map(|bytes| (bytes, false)));
+                    }
+                    let photo = load_cached_image(None::<std::io::Empty>, story, slots, MAX_PHOTO_BYTES, full_photo_buffer);
+                    MediaResult::Photo(revision, key, photo.await.map(|(image, _)| (image, None)))
                 });
                 self.full_photo = Some((revision, task));
             }

@@ -191,6 +191,10 @@ async fn websocket_identifies_heartbeats_and_resumes_after_losing_tcp() {
         let server = tokio::spawn(async move {
             let hello = br#"{"op":10,"d":{"heartbeat_interval":300}}"#;
             let ack = br#"{"op":11,"d":null}"#;
+            // Closed before HELLO: the client has to come back.
+            let mut early = accept_async(listener.accept().await.unwrap().0).await.unwrap();
+            early.close(None).await.unwrap();
+            drop(early);
             let mut first = accept_async(listener.accept().await.unwrap().0)
                 .await
                 .unwrap();

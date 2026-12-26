@@ -23,6 +23,11 @@ pub(super) fn reply_disconnected(
     reply_unavailable(request, live, output, "Telegram переподключается");
 }
 
+/// The answer when no Telegram account is running at all.
+pub(in crate::chat_worker) fn refuse(request: Request, output: &ToUISender<Response>) {
+    reply_unavailable(request, None, output, "Telegram не подключён");
+}
+
 pub(super) fn reply_unavailable(
     request: Request,
     live: Option<&mut Live>,
@@ -49,10 +54,7 @@ pub(super) fn reply_unavailable(
         Request::Search(revision, query, channel) => Response::Search(
             revision,
             match live {
-                Some(live) => live
-                    .store
-                    .search_messages(&query, PAGE as u32, false, channel.as_ref())
-                    .map_err(Into::into),
+                Some(live) => live.search_cached(&query, false, channel.as_ref()),
                 None => Err(reason.into()),
             },
         ),
@@ -113,9 +115,19 @@ pub(super) fn reply_unavailable(
         | Request::MarkFolderRead(..)
         | Request::Presence(..)
         | Request::ArchiveChat(..) => Response::Status(reason.into()),
+        Request::PersonLogs(..) => Response::PersonLogs(Err(reason.into())),
+        Request::Intersections(_) => Response::Intersections(Err(reason.into())),
+        Request::Timeline(..) => Response::Timeline(Err(reason.into())),
+        Request::ArchiveFile(_) | Request::ArchiveMedia(_) => Response::Archived(Err(reason.into())),
+        Request::ArchiveRead(blob) => Response::ArchiveRead(blob, Err(reason.into())),
+        Request::Vacuum => Response::Vacuumed(Err(reason.into())),
+        Request::ArchiveSize => Response::ArchiveSize(Err(reason.into())),
         Request::FullPhoto(revision, ..) => Response::FullPhoto(revision, Err(reason.into())),
         Request::Remind(..) => Response::Status(reason.into()),
-        Request::Video(revision, ..) => Response::Video(revision, Err(reason.into())),
+        Request::Video(revision, ..) | Request::Story(revision, .., true) => Response::Video(revision, Err(reason.into())),
+        Request::Story(revision, .., false) => Response::FullPhoto(revision, Err(reason.into())),
+        Request::StoryFeed => Response::StoryFeed(Err(reason.into())),
+        Request::PeerStories(channel) => Response::PeerStories(channel, Err(reason.into())),
         Request::Voice(_, id) => Response::Voice(id, Err(reason.into())),
         // Kept here and sent with the next dialog refresh.
         Request::SaveDraft(channel, body) => {

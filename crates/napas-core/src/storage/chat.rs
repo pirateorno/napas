@@ -166,6 +166,7 @@ impl StorageEngine {
     }
 
     /// Loads a bounded page in display order. An anchor loads history through that message.
+    /// Services count IDs up, so messages of one moment (Telegram's is a second) go by ID.
     pub fn chat_page(
         &self,
         channel: &EntityId,
@@ -178,11 +179,11 @@ impl StorageEngine {
              FROM messages m LEFT JOIN messages o ON o.service = m.service AND o.id = m.reply_to
                 AND o.channel_service = m.channel_service AND o.channel_id = m.channel_id
              WHERE m.channel_service = ?1 AND m.channel_id = ?2
-                AND (?3 IS NULL OR (m.sent_at_ms, m.rowid) <= (
-                    SELECT sent_at_ms, rowid FROM messages
+                AND (?3 IS NULL OR (m.sent_at_ms, length(m.id), m.id) <= (
+                    SELECT sent_at_ms, length(id), id FROM messages
                     WHERE service = ?4 AND id = ?3 AND channel_service = ?1 AND channel_id = ?2
                 ))
-             ORDER BY m.sent_at_ms DESC, m.rowid DESC LIMIT 100",
+             ORDER BY m.sent_at_ms DESC, length(m.id) DESC, m.id DESC LIMIT 100",
         )?;
         let mut rows = statement.query(params![
             channel.service.0,
@@ -196,6 +197,34 @@ impl StorageEngine {
         }
         page.reverse();
         Ok(page)
+    }
+
+    /// Messages deleted by others that the service no longer lists, between `after` (`None`: from
+    /// the start) and `before`, both excluded, in display order.
+    // shortcut: the newest 1000 per call; page through them if one gap ever holds more.
+    pub fn deleted_between(
+        &self,
+        channel: &EntityId,
+        after: Option<&EntityId>,
+        before: &EntityId,
+    ) -> Result<Vec<ChatMessage>, StorageError> {
+        // The plain `sent_at_ms` bounds let the index skip the rest of the chat.
+        let mut statement = self.messages.prepare_cached(
+            "SELECT id FROM messages
+             WHERE channel_service = ?1 AND channel_id = ?2 AND deleted_at_ms IS NOT NULL
+                AND sent_at_ms <= (SELECT sent_at_ms FROM messages WHERE service = ?1 AND id = ?3)
+                AND sent_at_ms >= coalesce((SELECT sent_at_ms FROM messages WHERE service = ?1 AND id = ?4), -9223372036854775808)
+                AND (sent_at_ms, length(id), id) < (SELECT sent_at_ms, length(id), id FROM messages WHERE service = ?1 AND id = ?3)
+                AND (?4 IS NULL OR (sent_at_ms, length(id), id) > (SELECT sent_at_ms, length(id), id FROM messages WHERE service = ?1 AND id = ?4))
+             ORDER BY sent_at_ms DESC, length(id) DESC, id DESC LIMIT 1000",
+        )?;
+        let ids = statement.query_map(
+            params![channel.service.0, channel.remote, before.remote, after.map(|id| &id.remote)],
+            |row| Ok(EntityId { service: channel.service.clone(), remote: row.get(0)? }),
+        )?;
+        let mut ids: Vec<_> = ids.collect::<Result<_, _>>()?;
+        ids.reverse();
+        self.chat_messages(&ids)
     }
 
     pub fn latest_service_messages(

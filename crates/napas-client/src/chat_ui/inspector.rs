@@ -64,6 +64,14 @@ impl App {
             open_link(cx, &link);
             return true;
         }
+        if self.ui.button(cx, ids!(link_board)).clicked(actions) {
+            // Without its answer the report is only a hint about the button of this window.
+            let known = matches!(self.chat.link_hops, Some(Ok(_)));
+            let report = if known { self.link_report(&link) } else { String::new() };
+            self.close_modal(cx);
+            self.pin_link(cx, &link, &links::clean(&target), report.trim());
+            return true;
+        }
         if self.ui.button(cx, ids!(link_copy)).clicked(actions) {
             cx.copy_to_clipboard(&links::clean(&target));
             self.status(cx, "Очищенная ссылка скопирована");

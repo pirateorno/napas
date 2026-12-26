@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Drops the rows before `oldest`, the start of the page Telegram just returned: whatever the
+/// cache holds there may have a hole after it, and scrolling up loads it properly.
+fn hide_gap(rows: &mut Vec<ChatMessage>, oldest: &EntityId) {
+    if let Some(start) = rows.iter().position(|row| &row.message.id == oldest) {
+        rows.drain(..start);
+    }
+}
+
 impl Actor {
     pub(super) fn cancel_history(&mut self) {
         if let Some(history) = self.history.take() {
@@ -144,7 +152,8 @@ impl Actor {
         }
     }
 
-    pub(super) fn finish_pinned(&self, result: ChatResult<Option<ChatMessage>>) {
+    pub(super) fn finish_pinned(&mut self, result: ChatResult<Option<ChatMessage>>) {
+        let failed_before = std::mem::replace(&mut self.pinned_failed, result.is_err());
         let Some((revision, channel)) = &self.pinned_chat else {
             return;
         };
@@ -164,7 +173,12 @@ impl Actor {
                         .is_none_or(|cached| cached.deleted_at_ms.is_none())
                 });
                 self.emit(Response::Pinned(*revision, channel.clone(), row));
+                if failed_before {
+                    self.emit(Response::Status(String::new()));
+                }
             }
+            // The refresh under way tries again.
+            Err(_) if self.refresh.is_some() => {}
             Err(error) => self.emit(Response::Status(format!(
                 "Не удалось загрузить закреп: {error}"
             ))),
@@ -252,9 +266,9 @@ impl Actor {
             }
             HistoryResult::Older {
                 revision,
+                channel,
                 before,
                 result,
-                ..
             } => {
                 let page = result.and_then(|(mut messages, has_more)| {
                     let mut seen = HashSet::new();
@@ -268,7 +282,21 @@ impl Actor {
                         .map(|message| message.chat.message.id.clone())
                         .collect();
                     live.cache_history(messages, Some(&self.output))?;
-                    Ok((live.store.chat_messages(&ids)?, has_more))
+                    let mut rows = live.store.chat_messages(&ids)?;
+                    // Telegram no longer lists deleted messages: those of this stretch come from
+                    // the cache. The last page reaches back to the start of the chat.
+                    let oldest = ids.first().filter(|_| has_more);
+                    if oldest.is_some() || !has_more {
+                        let known: HashSet<_> = ids.iter().collect();
+                        let mut deleted = live.store.deleted_between(&channel, oldest, &before)?;
+                        deleted.retain(|row| !known.contains(&row.message.id));
+                        rows.append(&mut deleted);
+                        rows.sort_by(|a, b| {
+                            let key = |row: &ChatMessage| (row.message.sent_at_unix_ms, row.message.id.remote.len());
+                            key(a).cmp(&key(b)).then_with(|| a.message.id.remote.cmp(&b.message.id.remote))
+                        });
+                    }
+                    Ok((rows, has_more))
                 });
                 self.emit(Response::OlderHistory(revision, before, page));
             }
@@ -287,7 +315,14 @@ impl Actor {
         result: ChatResult<(Vec<TelegramMessage>, bool)>,
     ) {
         let Some(live) = &mut self.live else { return };
+        let mut oldest = None;
         let fresh = result.and_then(|(messages, marked)| {
+            // Newest first. A short page is the whole chat: nothing is missing before it. A topic's
+            // page can be short anyway, its empty messages are not made up for.
+            if messages.len() >= PAGE || napas_telegram::split_topic(&channel).is_some() {
+                let mut ids = messages.iter().rev().map(|message| &message.chat.message.id);
+                oldest = ids.find(|id| !deleted.contains(id)).cloned();
+            }
             let messages = messages
                 .into_iter()
                 .rev()
@@ -315,8 +350,13 @@ impl Actor {
             .chat_page(&channel, anchor.as_ref())
             .map_err(Into::into);
         let (response, warning) = match page {
-            Ok(rows) => match fresh {
-                Ok(()) => (Ok((rows, live.read_state(&channel))), None),
+            Ok(mut rows) => match fresh {
+                Ok(()) => {
+                    if let Some(oldest) = &oldest {
+                        hide_gap(&mut rows, oldest);
+                    }
+                    (Ok((rows, live.read_state(&channel))), None)
+                }
                 Err(error) if rows.is_empty() => (Err(error), None),
                 Err(error) => (
                     Ok((rows, live.read_state(&channel))),
@@ -340,4 +380,28 @@ pub(super) async fn wait_for_history(
         Some(history) => (&mut history.task).await,
         None => future::pending().await,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_opened_page_hides_only_what_may_follow_a_gap() {
+    let id = |remote: &str| EntityId { service: service(), remote: remote.into() };
+    let page = ["old hit", "50", "51"].map(|remote| {
+        ChatMessage::from(napas_core::model::UnifiedMessage {
+            id: id(remote),
+            channel: id("chat"),
+            author: id("author"),
+            body: String::new(),
+            sent_at_unix_ms: 1,
+            attachments: Vec::new(),
+        })
+    });
+    let left = |oldest: &str| {
+        let mut rows = page.to_vec();
+        hide_gap(&mut rows, &id(oldest));
+        rows.len()
+    };
+    assert_eq!(left("50"), 2);
+    // The page is older than everything cached here: there is no gap to hide.
+    assert_eq!(left("10"), 3);
 }

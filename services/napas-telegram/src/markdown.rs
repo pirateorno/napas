@@ -354,10 +354,128 @@ pub fn entities_to_composer(text: &str, entities: &[MessageEntity]) -> String {
 
 /// The message to send for composer text, with its formatting as entities.
 pub(crate) fn input_message(source: &str) -> grammers_client::message::InputMessage {
-    let (text, entities) = parse_composer(source);
+    message_with(parse_composer(source))
+}
+
+fn message_with((text, entities): (String, Vec<MessageEntity>)) -> grammers_client::message::InputMessage {
     grammers_client::message::InputMessage::new()
         .text(text)
         .fmt_entities(entities)
+        .link_preview(true)
+}
+
+/// The edited message, or `None` when formatting the composer cannot show would be lost.
+pub(crate) fn edited_message(
+    old: &str,
+    old_entities: &[MessageEntity],
+    source: &str,
+) -> Option<grammers_client::message::InputMessage> {
+    edited_entities(old, old_entities, source).map(message_with)
+}
+
+/// Parses an edit and puts back the entities the composer has no marker for: they move with
+/// the text around the one changed stretch, or with their own text inside it.
+fn edited_entities(
+    old: &str,
+    old_entities: &[MessageEntity],
+    source: &str,
+) -> Option<(String, Vec<MessageEntity>)> {
+    let block = |entity: &MessageEntity| {
+        matches!(entity, MessageEntity::Pre(_) | MessageEntity::Blockquote(_))
+    };
+    let hidden: Vec<_> = old_entities
+        .iter()
+        .filter(|entity| {
+            block(entity)
+                || matches!(
+                    entity,
+                    MessageEntity::CustomEmoji(_)
+                        | MessageEntity::MentionName(_)
+                        | MessageEntity::FormattedDate(_)
+                )
+        })
+        .collect();
+    let (text, mut entities) = parse_composer(source);
+    if hidden.is_empty() {
+        return Some((text, entities));
+    }
+    // Code such as `__init__` reads as markers, so even an untouched block would change.
+    if parse_composer(&entities_to_composer(old, old_entities)).0 != old {
+        return None;
+    }
+    let old: Vec<u16> = old.encode_utf16().collect();
+    let new: Vec<u16> = text.encode_utf16().collect();
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (old_tail, new_tail) = (old.len() - suffix, new.len() - suffix);
+    let mut searched = prefix;
+    for entity in hidden {
+        let (Ok(start), Ok(length)) =
+            (usize::try_from(entity.offset()), usize::try_from(entity.length()))
+        else {
+            continue;
+        };
+        let end = start + length;
+        let Some(covered) = old.get(start..end).filter(|covered| !covered.is_empty()) else {
+            continue;
+        };
+        let from = if start >= old_tail {
+            start - old_tail + new_tail
+        } else if start <= prefix {
+            start
+        } else {
+            new_tail
+        };
+        let to = if end <= prefix {
+            end
+        } else if end >= old_tail {
+            end - old_tail + new_tail
+        } else {
+            prefix
+        };
+        // A custom emoji belongs to its exact fallback emoji.
+        let resizable = !matches!(entity, MessageEntity::CustomEmoji(_));
+        let mut range = (from < to && (resizable || new[from..to] == *covered)).then_some(from..to);
+        if range.is_none() {
+            let search = if block(entity) { prefix } else { searched };
+            range = new[search..new_tail.max(search)]
+                .windows(length)
+                .position(|window| window == covered)
+                .map(|at| search + at..search + at + length);
+            if let Some(found) = range.as_ref().filter(|_| !block(entity)) {
+                searched = found.end;
+            }
+        }
+        match range {
+            Some(range) => {
+                let mut entity = entity.clone();
+                place(&mut entity, range);
+                entities.push(entity);
+            }
+            None if block(entity) && prefix < new_tail => return None,
+            // Its text was deleted.
+            None => {}
+        }
+    }
+    entities.sort_by_key(MessageEntity::offset);
+    Some((text, entities))
+}
+
+fn place(entity: &mut MessageEntity, range: Range<usize>) {
+    let (offset, length) = match entity {
+        MessageEntity::Pre(e) => (&mut e.offset, &mut e.length),
+        MessageEntity::Blockquote(e) => (&mut e.offset, &mut e.length),
+        MessageEntity::CustomEmoji(e) => (&mut e.offset, &mut e.length),
+        MessageEntity::MentionName(e) => (&mut e.offset, &mut e.length),
+        MessageEntity::FormattedDate(e) => (&mut e.offset, &mut e.length),
+        _ => return,
+    };
+    (*offset, *length) = (range.start as i32, range.len() as i32);
 }
 
 fn span<'a>(
@@ -476,6 +594,35 @@ mod tests {
     use napas_core::markdown::render;
 
     use super::*;
+
+    #[test]
+    fn an_edit_keeps_formatting_the_composer_cannot_show() {
+        // 😀 is two UTF-16 units: code 3..7, emoji 8..10, name 11..14.
+        let old = "aa code 😀 Bob end";
+        let entities: Vec<MessageEntity> = vec![
+            MessageEntityPre { offset: 3, length: 4, language: "rust".into() }.into(),
+            MessageEntityCustomEmoji { offset: 8, length: 2, document_id: 7 }.into(),
+            MessageEntityMentionName { offset: 11, length: 3, user_id: 5 }.into(),
+        ];
+        let edit = |source: &str| {
+            super::edited_entities(old, &entities, source).map(|(_, entities)| {
+                entities.iter().map(|e| (e.offset(), e.length())).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(edit(old), Some(vec![(3, 4), (8, 2), (11, 3)]));
+        assert_eq!(edit("aaa code 😀 Bob end"), Some(vec![(4, 4), (9, 2), (12, 3)]));
+        assert_eq!(edit("aa coode 😀 Bob end"), Some(vec![(3, 5), (9, 2), (12, 3)]));
+        assert_eq!(edit("**aa** code 😀 Bob end"), Some(vec![(0, 2), (3, 4), (8, 2), (11, 3)]));
+        // Changes on both sides: found by their own text.
+        assert_eq!(edit("bb code 😀 Bob END"), Some(vec![(3, 4), (8, 2), (11, 3)]));
+        // The emoji was deleted.
+        assert_eq!(edit("aa code Bob end"), Some(vec![(3, 4), (8, 3)]));
+        // The code changed together with both ends.
+        assert_eq!(edit("bb cxde 😀 Bob END"), None);
+
+        let literal: [MessageEntity; 1] = [MessageEntityPre { offset: 0, length: 8, language: String::new() }.into()];
+        assert_eq!(super::edited_entities("__init__", &literal, "x"), None);
+    }
 
     #[test]
     fn custom_emoji_becomes_a_widget_tag_around_its_fallback() {

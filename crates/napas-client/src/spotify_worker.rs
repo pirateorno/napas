@@ -15,6 +15,8 @@ use napas_spotify::{Command, Lyrics, NowPlaying, Spotify, SpotifyError};
 const POLL: Duration = Duration::from_secs(1);
 /// Cover side in pixels after decoding.
 const COVER_SIDE: u32 = 160;
+/// A cover or lyrics lost to a network failure are asked for again after this long.
+const RETRY: Duration = Duration::from_secs(30);
 
 pub(crate) enum SpotifyRequest {
     Login,
@@ -95,6 +97,9 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
     let mut last: Option<NowPlaying> = None;
     let mut cover: Option<String> = None;
     let mut lyrics_for: Option<(String, String)> = None;
+    // What failed last, and when to ask for it again; another track does not wait.
+    let mut cover_retry: Option<(String, Instant)> = None;
+    let mut lyrics_retry: Option<((String, String), Instant)> = None;
     let mut last_error: Option<String> = None;
     // Set by a failure: the next poll waits this long instead.
     let mut backoff: Option<Duration> = None;
@@ -179,6 +184,7 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
                 save_flag(LYRICS_OFF, on);
                 lyrics_on = on;
                 lyrics_for = None;
+                lyrics_retry = None;
             }
             None => {}
         }
@@ -193,27 +199,34 @@ fn run(requests: &Receiver<SpotifyRequest>, output: &ToUISender<SpotifyUpdate>) 
         match runtime.block_on(spotify.now_playing()) {
             Ok(now) => {
                 last_error = None;
+                // First, so a slow cover or lyrics server does not hold the new track back.
+                if now != last {
+                    send(SpotifyUpdate::Playing(now.clone()));
+                    last = now.clone();
+                }
                 let url = now.as_ref().and_then(|now| now.cover.clone());
-                if let Some(url) = url.filter(|url| cover.as_ref() != Some(url)) {
-                    let image = runtime
-                        .block_on(spotify.cover(&url))
-                        .ok()
-                        .and_then(|bytes| crate::telegram_media::image_buffer(&bytes, COVER_SIDE));
-                    send(SpotifyUpdate::Cover(url.clone(), image));
-                    cover = Some(url);
+                if let Some(url) = url.filter(|url| cover.as_ref() != Some(url) && !waits(&cover_retry, url, Instant::now())) {
+                    match runtime.block_on(spotify.cover(&url)) {
+                        Ok(bytes) => {
+                            let image = crate::telegram_media::image_buffer(&bytes, COVER_SIDE);
+                            send(SpotifyUpdate::Cover(url.clone(), image));
+                            cover = Some(url);
+                        }
+                        Err(_) => cover_retry = Some((url, Instant::now() + RETRY)),
+                    }
                 }
                 if let Some(now) = now.as_ref().filter(|_| lyrics_on) {
                     let key = (now.track.clone(), now.artist.clone());
-                    if lyrics_for.as_ref() != Some(&key) {
-                        // No lyrics is not an error worth showing: the line just stays empty.
-                        let lines = runtime.block_on(spotify.lyrics(now)).ok().flatten();
-                        send(SpotifyUpdate::Lyrics(key.0.clone(), key.1.clone(), lines));
-                        lyrics_for = Some(key);
+                    if lyrics_for.as_ref() != Some(&key) && !waits(&lyrics_retry, &key, Instant::now()) {
+                        match runtime.block_on(spotify.lyrics(now)) {
+                            Ok(lines) => {
+                                send(SpotifyUpdate::Lyrics(key.0.clone(), key.1.clone(), lines));
+                                lyrics_for = Some(key);
+                            }
+                            // Not worth showing: the line just stays empty until the next try.
+                            Err(_) => lyrics_retry = Some((key, Instant::now() + RETRY)),
+                        }
                     }
-                }
-                if now != last {
-                    send(SpotifyUpdate::Playing(now.clone()));
-                    last = now;
                 }
             }
             Err(SpotifyError::NotSignedIn) => {
@@ -275,6 +288,22 @@ fn a_logout_or_a_lock_stops_the_sign_in() {
     assert!(matches!(while_signing_in(&requests, &lyrics, |_, _| ()), Some(Stop::Cancelled)));
     drop(send);
     assert!(matches!(while_signing_in(&requests, &lyrics, |_, _| ()), Some(Stop::Closed)));
+}
+
+/// Whether `key` failed a moment ago and is not asked for yet.
+fn waits<K: PartialEq>(retry: &Option<(K, Instant)>, key: &K, now: Instant) -> bool {
+    retry.as_ref().is_some_and(|(failed, until)| failed == key && now < *until)
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_lookup_waits_but_another_track_does_not() {
+    let now = Instant::now();
+    let retry = Some(("a", now + RETRY));
+    assert!(waits(&retry, &"a", now));
+    assert!(!waits(&retry, &"a", now + RETRY));
+    assert!(!waits(&retry, &"b", now));
+    assert!(!waits(&None, &"a", now));
 }
 
 /// What is left of a Retry-After pause.

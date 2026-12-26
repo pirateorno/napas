@@ -52,16 +52,20 @@ pub(super) struct AccountUi {
     confirmed: (Option<[NotifyDefault; 3]>, Option<napas_core::storage::Autoload>),
 }
 
+/// The type of chat a mute default belongs to.
+pub(super) fn scope(kind: Option<&ChannelKind>) -> NotifyScope {
+    match kind {
+        Some(ChannelKind::Direct) => NotifyScope::Users,
+        Some(ChannelKind::Announcement) => NotifyScope::Broadcasts,
+        _ => NotifyScope::Chats,
+    }
+}
+
 impl ChatUi {
     /// The account default of the chat's type; Telegram's own until loaded.
     pub(super) fn notify_default(&self, channel: &EntityId) -> NotifyDefault {
         let kind = self.snapshot.channels.iter().find(|item| &item.id == channel).map(|item| &item.kind);
-        let scope = match kind {
-            Some(ChannelKind::Direct) => NotifyScope::Users,
-            Some(ChannelKind::Announcement) => NotifyScope::Broadcasts,
-            _ => NotifyScope::Chats,
-        };
-        self.account.notify.map_or_else(NotifyDefault::default, |all| all[scope as usize])
+        self.account.notify.map_or_else(NotifyDefault::default, |all| all[scope(kind) as usize])
     }
 
     /// Muted by the chat's own setting, or by its type's default when it has none.

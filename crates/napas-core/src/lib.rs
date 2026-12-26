@@ -1,4 +1,8 @@
 pub mod adapter;
+pub mod board;
+pub mod board_export;
+pub mod board_graph;
+pub mod entities;
 pub mod events;
 pub mod extensions;
 pub mod markdown;

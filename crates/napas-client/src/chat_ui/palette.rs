@@ -13,6 +13,8 @@ const ROWS: [&[LiveId]; 12] = [
 #[derive(Clone)]
 enum Target {
     Chat(EntityId),
+    /// The board and the card.
+    Card(usize, u64),
     Persona(String),
     Lock,
     Home,
@@ -26,6 +28,8 @@ enum Target {
 #[derive(Default)]
 pub(crate) struct Palette {
     open: bool,
+    /// Only cards of the board, for Ctrl+F there.
+    cards: bool,
     found: Vec<(String, Target)>,
     selected: usize,
     focus: NextFrame,
@@ -147,7 +151,15 @@ impl App {
         }
     }
 
+    /// The search of the board.
+    pub(super) fn find_card(&mut self, cx: &mut Cx) {
+        self.open_palette(cx);
+        self.chat.palette.cards = true;
+        self.filter_palette(cx, "");
+    }
+
     fn open_palette(&mut self, cx: &mut Cx) {
+        self.chat.palette.cards = false;
         self.chat.palette.open = true;
         self.chat.palette.focus = cx.new_next_frame();
         self.ui.text_input(cx, ids!(palette_query)).set_text(cx, "");
@@ -195,6 +207,11 @@ impl App {
             }
             items.push((label, Target::Chat(channel.id.clone())));
         }
+        if self.chat.palette.cards {
+            items.clear();
+        }
+        let cards = self.chat.board.cards().into_iter().filter(|(.., text)| !text.is_empty());
+        items.extend(cards.map(|(board, card, text)| (text, Target::Card(board, card))));
         self.chat.palette.found = best(items, query);
         self.chat.palette.selected = 0;
         self.show_palette_rows(cx);
@@ -208,6 +225,8 @@ impl App {
             button.set_visible(cx, item.is_some());
             if let Some((label, _)) = item {
                 let mark = if index == palette.selected { "›  " } else { "    " };
+                // A card may hold a whole message.
+                let label: String = label.chars().take(70).collect();
                 button.set_text(cx, &format!("{mark}{label}"));
             }
         }
@@ -225,6 +244,7 @@ impl App {
                 }
                 self.open_chat(cx, id, None);
             }
+            Target::Card(board, card) => self.show_board_card(cx, board, card),
             Target::Persona(id) => self.switch_persona(cx, id),
             Target::Lock => self.lock_vault(cx),
             Target::Home => self.show_home(cx, true),

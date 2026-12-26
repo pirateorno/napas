@@ -460,8 +460,15 @@ impl DiscordClient {
         let hello = time::timeout(CONNECT_TIMEOUT, gateway.receive())
             .await
             .map_err(|_| DiscordError::GatewayTimeout)??;
-        let Some(GatewayEvent::Hello(hello)) = hello else {
-            return Err(DiscordError::UnexpectedPayload);
+        let hello = match hello {
+            Some(GatewayEvent::Hello(hello)) => hello,
+            // Closed before HELLO: the caller connects again.
+            None => return Ok(()),
+            Some(event @ GatewayEvent::InvalidSession { .. }) => {
+                session.observe(&event);
+                return Ok(());
+            }
+            Some(_) => return Err(DiscordError::UnexpectedPayload),
         };
         let interval = Duration::from_millis(hello.heartbeat_interval);
         let mut timer = time::interval_at(Instant::now() + interval / 2, interval);

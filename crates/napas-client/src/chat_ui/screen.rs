@@ -13,6 +13,9 @@ impl App {
     pub(crate) fn show_home(&mut self, cx: &mut Cx, visible: bool) {
         self.chat.home = visible;
         self.chat.settings = None;
+        self.finish_note(cx);
+        self.close_board_menu(cx);
+        self.chat.board.open = false;
         #[cfg(all(windows, feature = "spotify"))]
         {
             self.chat.music.open = false;
@@ -33,6 +36,7 @@ impl App {
         #[cfg(not(all(windows, feature = "spotify")))]
         let music = false;
         self.ui.view(cx, ids!(music_screen)).set_visible(cx, music);
+        let board = self.chat.home && self.chat.board.open;
         let home = self.chat.home;
         let settings = self.chat.settings.is_some();
         self.ui.view(cx, ids!(settings_screen)).set_visible(cx, settings);
@@ -45,7 +49,8 @@ impl App {
         if home || discord_login || telegram_login {
             self.clear_message_pointer(cx);
         }
-        self.ui.view(cx, ids!(home_screen)).set_visible(cx, home && !music && !settings);
+        self.ui.view(cx, ids!(home_screen)).set_visible(cx, home && !music && !board && !settings);
+        self.ui.view(cx, ids!(board_screen)).set_visible(cx, board && !settings);
         self.ui
             .view(cx, ids!(login_screen))
             .set_visible(cx, discord_login);
@@ -97,6 +102,8 @@ impl App {
     }
 
     pub(crate) fn refresh_chat(&mut self, cx: &mut Cx) {
+        #[cfg(feature = "telegram")]
+        self.render_stories(cx);
         if let Some(requested) = &mut self.chat.deferred_refresh {
             *requested = true;
             return;
@@ -241,6 +248,8 @@ impl App {
         let music = chat.home && chat.music.open;
         #[cfg(not(all(windows, feature = "spotify")))]
         let music = false;
+        let board = chat.home && chat.board.open;
+        set_selected(cx, self.ui.button(cx, ids!(board_service)), board && chat.settings.is_none(), Animate::Yes);
         self.ui
             .button(cx, ids!(music_service))
             .set_visible(cx, cfg!(all(windows, feature = "telegram")));
@@ -248,7 +257,7 @@ impl App {
         set_selected(
             cx,
             self.ui.button(cx, ids!(home_service)),
-            chat.home && !music && chat.settings.is_none(),
+            chat.home && !music && !board && chat.settings.is_none(),
             Animate::Yes,
         );
         self.ui.label(cx, ids!(profile_discord)).set_text(
@@ -424,8 +433,6 @@ impl App {
         } else {
             chat.window_width - 16.0
         };
-        #[cfg(feature = "telegram")]
-        let header_width = header_width - if chat.profile.is_some() && !chat.compact { profile::PANEL_WIDTH } else { 0.0 };
         let short_header = chat.window_width > 0.0 && header_width < 450.0;
         #[cfg(feature = "telegram")]
         {

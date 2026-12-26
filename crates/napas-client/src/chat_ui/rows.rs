@@ -30,6 +30,8 @@ impl App {
     }
 
     pub(crate) fn draw_chat(&mut self, cx: &mut Cx2d) {
+        #[cfg(feature = "telegram")]
+        self.sync_keyboard(cx);
         // A style reload resets the marks.
         if self.chat.settings.is_some() {
             self.mark_skin(cx);
@@ -75,6 +77,8 @@ impl App {
         #[cfg(feature = "telegram")]
         let new_chat_list = self.ui.portal_list(cx, ids!(new_chat_contacts));
         #[cfg(feature = "telegram")]
+        let (share_list, share_shown) = (self.ui.portal_list(cx, ids!(share_contacts)), self.share_contacts(cx));
+        #[cfg(feature = "telegram")]
         let emoji_grid = self.ui.portal_list(cx, ids!(emoji_grid));
         let count = if self.chat.searching_messages() {
             self.chat.hits.len()
@@ -94,6 +98,8 @@ impl App {
         #[cfg(feature = "telegram")]
         let gallery = self.ui.portal_list(cx, ids!(gallery_list));
         #[cfg(feature = "telegram")]
+        let (story_list, member_list) = (self.ui.portal_list(cx, ids!(story_list)), self.ui.flat_list(cx, ids!(member_list)));
+        #[cfg(feature = "telegram")]
         let tiles = self.ui.portal_list(cx, ids!(sticker_tiles));
         #[cfg(feature = "telegram")]
         let mut load_more_stickers = false;
@@ -104,6 +110,14 @@ impl App {
             }
             if self.draw_personas(cx, &next) {
                 continue;
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = story_list.borrow_mut_if_eq(&next) {
+                self.draw_stories(cx, &mut scope, &mut list);
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = member_list.borrow_mut_if_eq(&next) {
+                self.draw_members(cx, &mut scope, &mut list);
             }
             #[cfg(feature = "telegram")]
             if let Some(mut list) = folders.borrow_mut_if_eq(&next) {
@@ -273,17 +287,8 @@ impl App {
                 while let Some(index) = list.next_visible_item(cx) {
                     if let Some(contact) = self.chat.contacts.get(index) {
                         let item = list.item(cx, index, id!(ContactRow));
-                        let (name, peer, presence) = (contact.channel.name.clone(), contact.channel.id.clone(), contact.presence);
-                        let w = item.widget(cx, ids!(contact_name));
-                        set_content(cx, w, &name);
-                        let w = item.widget(cx, ids!(contact_presence));
-                        set_content(cx, w, presence_label(presence, now).as_deref().unwrap_or("не в сети"));
-                        let avatar = item.widget(cx, ids!(contact_avatar));
-                        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-                        let w = avatar.widget(cx, ids!(avatar));
-                        set_content(cx, w, &initial);
-                        let photo = self.chat.avatar_photo(&peer);
-                        bind_avatar_photo(cx, &avatar, photo);
+                        let presence = presence_label(contact.presence, now);
+                        self.chat.fill_contact(cx, &item, index, presence.as_deref().unwrap_or("не в сети"));
                         item.draw_all(cx, &mut scope);
                     }
                 }
@@ -303,6 +308,18 @@ impl App {
                         set_content(cx, w, &super::account::contact_text(contact, now));
                         let w = item.widget(cx, ids!(new_chat_mark));
                         set_visibility(cx, w, picked.contains(&contact.channel.id));
+                        item.draw_all(cx, &mut scope);
+                    }
+                }
+            }
+            #[cfg(feature = "telegram")]
+            if let Some(mut list) = share_list.borrow_mut_if_eq(&next) {
+                list.set_item_range(cx, 0, share_shown.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    if let Some((at, contact)) = share_shown.get(index).and_then(|&at| Some((at, self.chat.contacts.get(at)?))) {
+                        let item = list.item(cx, index, id!(ShareContactRow));
+                        let phone = contact.phone.clone();
+                        self.chat.fill_contact(cx, &item, at, phone.as_deref().unwrap_or("номер скрыт"));
                         item.draw_all(cx, &mut scope);
                     }
                 }
@@ -465,7 +482,9 @@ impl App {
             } else {
                 index..index + 1
             };
-            let mosaic = album.len() > 1;
+            let joined = album.len() > 1;
+            let files = joined && !albums::photo(row);
+            let mosaic = joined && !files;
             if album.start != index {
                 list.item(cx, index, id!(AlbumContinuation))
                     .draw_all(cx, scope);
@@ -478,8 +497,7 @@ impl App {
                     if self.chat.pending_previews.len() >= 6 {
                         break;
                     }
-                    if !self.chat.post_previews.contains_key(&m.id)
-                        && !self.chat.pending_previews.contains(&m.id)
+                    if self.chat.wants_preview(&m.id, true)
                         && self.chat.send(Request::PostPreview(
                             self.chat.photo_generation,
                             m.channel.clone(),
@@ -514,7 +532,7 @@ impl App {
             let local = mine && !broadcast;
             let right = local && (!telegram || crate::menu_prefs::on(crate::menu_prefs::OWN_RIGHT));
             let show_author = !direct && !local && (broadcast || !grouped);
-            let group_end = mosaic
+            let group_end = joined
                 || !self.chat.rows.get(index + 1).is_some_and(|next| {
                     grouped_rows(row, next)
                         && date == local_time(next.message.sent_at_unix_ms).map(|t| t.date())
@@ -599,14 +617,18 @@ impl App {
                 (lane_width - horizontal_gutters).clamp(1.0, if broadcast { 456.0 } else { 660.0 });
             let mut details =
                 time.map_or_else(String::new, |time| time.strftime("%H:%M").to_string());
-            if !mosaic && row.grouped_id.is_some() && !grouped {
+            if !joined && row.grouped_id.is_some() && !grouped {
                 details.insert_str(0, "Альбом · ");
             }
-            if row.edited_at_ms.is_some() {
+            if row.edited_at_ms.is_some() && !row.extras.edit_hidden {
                 details.push_str(" · ред.");
             }
             if row.deleted_at_ms.is_some() {
                 details.push_str(" · удалено");
+            }
+            #[cfg(feature = "telegram")]
+            if let Some((_, _, Some(why))) = self.chat.failed_previews.get(&message.id) {
+                details.push_str(&format!(" · не загрузилось: {}", why.chars().take(60).collect::<String>()));
             }
             if busy {
                 details.push_str(" · Сохраняю…");
@@ -665,9 +687,7 @@ impl App {
                     || previewable
                     || body.contains("https://")
                     || body.contains("http://"))
-                && !self.chat.post_previews.contains_key(&message.id)
-                && self.chat.pending_previews.len() < 6
-                && !self.chat.pending_previews.contains(&message.id)
+                && self.chat.wants_preview(&message.id, sticker.is_some() || previewable)
                 && self.chat.send(Request::PostPreview(
                     self.chat.photo_generation,
                     message.channel.clone(),
@@ -698,7 +718,7 @@ impl App {
                 });
             let plain = formatted.plain.as_str();
             let display_body = !((mosaic && (body == "[Фото]" || message.body.is_empty()))
-                || (hidden && matches!(body, "[Фото]" | "[Файл]" | "[Видео]"))
+                || ((hidden || retry) && matches!(body, "[Фото]" | "[Файл]" | "[Видео]" | "[Кружок]" | "[GIF]"))
                 || link.is_some_and(|link| {
                     markdown::is_web_link(&link.url) && plain.trim() == link.url
                 })
@@ -746,7 +766,7 @@ impl App {
                 && reply_preview.is_none()
                 // The «Переслано от» line sits above the text, not in its row.
                 && row.extras.forwarded.is_none()
-                && !hidden
+                && !(hidden || retry)
                 && post.is_none()
                 && document.is_none()
                 && display_body
@@ -804,9 +824,15 @@ impl App {
             let bubble_width = post_width
                 .max(heading_width)
                 .max(if comments.is_some() { 200.0 } else { 0.0 })
-                .max(if document.is_some() { 255.0 } else { 0.0 })
+                .max(if document.is_some() {
+                    let names = self.chat.rows[album.clone()].iter().filter_map(telegram_document);
+                    let widest = names.map(|file| label_width(&file.filename)).max().unwrap_or(0);
+                    if row.voice_waveform.is_some() { 255.0 } else { (f64::from(widest) * NAME_BOLD + FILE_ROOM).max(255.0) }
+                } else {
+                    0.0
+                })
                 .max(if row.extras.poll.is_some() { 300.0 } else { 0.0 })
-                .max(if row.extras.buttons.is_empty() { 0.0 } else { 260.0 })
+                .max(if row.extras.inline_buttons().is_empty() { 0.0 } else { 260.0 })
                 // A caption wraps to its photo's width, as in Telegram.
                 .max(if captioned { quote_width + 26.0 } else { text_width.max(quote_width).ceil() + 26.0 })
                 .max(if telegram && !row.reactions.is_empty() {
@@ -878,7 +904,6 @@ impl App {
                 && !overlay
                 && display_body
                 && row.reactions.is_empty()
-                && comments.is_none()
                 && text.borrow_mut().is_some_and(|html| {
                     let font_size = f64::from(html.font_size);
                     let last = match formatted.last_row {
@@ -968,12 +993,18 @@ impl App {
             );
             let target = item.widget(cx, ids!(reveal_media));
             set_visibility(cx, target, hidden || retry);
+            let film = (video.is_some() && !hidden).then(|| {
+                let size = message.attachments.iter().map(|file| file.size_bytes).sum();
+                format!("Смотреть видео · {}", file_size(size))
+            });
             if hidden || retry {
                 let target = item.widget(cx, ids!(reveal_media));
                 set_content(
                     cx,
                     target,
-                    if retry {
+                    if let Some(film) = &film {
+                        film
+                    } else if retry {
                         "Загрузить"
                     } else {
                         "Спойлер · Показать"
@@ -993,7 +1024,7 @@ impl App {
                     set_content(
                         cx,
                         target,
-                        &shorten_label(&file.filename, (bubble_width - 112.0).max(60.0) as u32),
+                        &shorten_label(&file.filename, ((bubble_width - FILE_ROOM) / NAME_BOLD).max(60.0) as u32),
                     );
                 }
                 let target = item.widget(cx, ids!(voice_wave));
@@ -1068,6 +1099,8 @@ impl App {
                         None => set_content(cx, target, &file_size(file.size_bytes)),
                     },
                 }
+                let target = item.widget(cx, ids!(file_slot));
+                set_visibility(cx, target, cfg!(not(target_os = "android")) && row.voice_waveform.is_none());
                 let target = item.widget(cx, ids!(document_save));
                 set_visibility(
                     cx,
@@ -1078,7 +1111,8 @@ impl App {
                         && row.deleted_at_ms.is_none(),
                 );
             }
-            albums::draw(cx, &item, &self.chat, album, bubble_width - media_padding);
+            albums::draw_files(cx, &item, &self.chat, if files { album.clone() } else { index..index + 1 }, bubble_width);
+            albums::draw(cx, &item, &self.chat, if mosaic { album } else { index..index + 1 }, bubble_width - media_padding);
             let inline_photo = photo.filter(|_| !mosaic && link.is_none());
             let frame = item.view(cx, ids!(post_photo_frame));
             frame.set_visible(cx, inline_photo.is_some());
@@ -1101,7 +1135,7 @@ impl App {
                 view.walk.height = Size::Fixed(size.y);
                 drop(view);
                 // Round videos are circles. A captioned photo takes the bubble's top
-                // corners when it is the first thing in it, square ones otherwise.
+                // corners when it is the first thing in it, the album's ones otherwise.
                 let round = video == Some(VideoKind::Round);
                 let first = reply_preview.is_none() && !(broadcast && show_author);
                 let (top, bottom) = if round {
@@ -1109,9 +1143,9 @@ impl App {
                 } else if compact {
                     (8.0, 8.0)
                 } else if captioned && first {
-                    (7.0, 0.0)
+                    (7.0, 6.0)
                 } else {
-                    (0.0, 0.0)
+                    (6.0, 6.0)
                 };
                 let mut target = item.widget(cx, ids!(post_photo));
                 if fresh(target.widget_uid(), &[top as f32, bottom as f32]) {
@@ -1268,6 +1302,11 @@ fn receipt_requires_a_visible_focused_unlocked_chat_without_ghost_mode() {
     assert!(matches!(rx.try_recv(), Ok(Request::ReadThrough(channel, last, 2))
         if channel == id("5") && last == id("message:2")));
     assert!(rx.try_recv().is_err());
+
+    // A chat opened with unread messages, not by the user.
+    app.chat_response(&mut cx, Response::HistorySynced(app.chat.page_revision));
+    app.read_visible_tail(true);
+    assert!(matches!(rx.try_recv(), Ok(Request::ReadThrough(_, last, 2)) if last == id("message:2")));
 }
 
 pub(crate) fn spoiler_id(message: &UnifiedMessage) -> Option<i64> {
@@ -1335,6 +1374,124 @@ pub(crate) fn inline_media_size(aspect: f64, max_width: f64, sticker: bool) -> D
     dvec2(width, width / aspect)
 }
 
+/// Telegram counts in whole seconds, so a quick answer may share one with the question.
+pub(super) fn row_order(row: &ChatMessage) -> (i64, i64) {
+    let number = row.message.id.remote.strip_prefix("message:").and_then(|id| id.rsplit(':').next()?.parse().ok());
+    (row.message.sent_at_unix_ms, number.unwrap_or(i64::MAX))
+}
+
+/// The row whose keyboard is under the composer now.
+#[cfg(feature = "telegram")]
+fn keyboard_row(rows: &[ChatMessage], own: impl Fn(&EntityId) -> bool) -> Option<&ChatMessage> {
+    use napas_core::model::Keyboard;
+    let mut answered = false;
+    for row in rows.iter().rev().filter(|row| row.deleted_at_ms.is_none()) {
+        match row.extras.keyboard() {
+            Some(Keyboard::Hide) => return None,
+            Some(Keyboard::Once) if answered => return None,
+            Some(_) => return Some(row),
+            None => answered |= own(&row.message.author),
+        }
+    }
+    None
+}
+
+// shortcut: shows at most 10 rows of 8 keys, and only a keyboard among the loaded messages;
+// ask the store for an older one if a bot sends it once and then talks for long.
+#[cfg(feature = "telegram")]
+const KEY_ROWS: [&[LiveId]; 10] = [
+    ids!(key_row0), ids!(key_row1), ids!(key_row2), ids!(key_row3), ids!(key_row4),
+    ids!(key_row5), ids!(key_row6), ids!(key_row7), ids!(key_row8), ids!(key_row9),
+];
+#[cfg(feature = "telegram")]
+const KEYS: [&[LiveId]; 8] =
+    [ids!(key0), ids!(key1), ids!(key2), ids!(key3), ids!(key4), ids!(key5), ids!(key6), ids!(key7)];
+
+#[cfg(feature = "telegram")]
+impl App {
+    pub(super) fn sync_keyboard(&mut self, cx: &mut Cx) {
+        let chat = &self.chat;
+        let kept = chat.keyboard.as_ref().is_some_and(|(channel, ..)| Some(channel) == chat.channel.as_ref());
+        // An old page says nothing about now, and an empty one is still loading.
+        if !(kept && (chat.anchor.is_some() || chat.rows.is_empty())) {
+            let row = chat.channel.as_ref().filter(|_| chat.is_telegram() && chat.anchor.is_none())
+                .and_then(|_| keyboard_row(&chat.rows, |author| chat.owned(author)));
+            let old = chat.keyboard.as_ref().map(|(_, message, rows)| (message, rows));
+            if row.map(|row| (&row.message.id, &row.extras.buttons)) != old {
+                let next = row.map(|row| (row.message.channel.clone(), row.message.id.clone(), row.extras.buttons.clone()));
+                let rows = next.as_ref().map_or(&[][..], |(.., rows)| rows);
+                let panel = self.ui.view(cx, ids!(bot_keys));
+                for (r, id) in KEY_ROWS.into_iter().enumerate() {
+                    let line = panel.view(cx, id);
+                    line.set_visible(cx, r < rows.len());
+                    for (c, id) in KEYS.into_iter().enumerate() {
+                        let key = rows.get(r).and_then(|row| row.get(c));
+                        let button = line.button(cx, id);
+                        button.set_visible(cx, key.is_some());
+                        if let Some(key) = key {
+                            button.set_text(cx, &key.text);
+                        }
+                    }
+                }
+                if let Some(mut panel) = panel.borrow_mut() {
+                    panel.walk.height = Size::Fixed((rows.len().min(5) * 42) as f64);
+                }
+                self.chat.keyboard = next;
+                self.ui.redraw(cx);
+            }
+        }
+        let panel = self.ui.widget(cx, ids!(bot_keys));
+        let show = self.chat.keyboard.is_some() && self.ui.view(cx, ids!(composer)).visible();
+        if panel.visible() != show {
+            panel.set_visible(cx, show);
+            self.ui.redraw(cx);
+        }
+    }
+
+    pub(super) fn keyboard_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        let Some((channel, message, rows)) = &self.chat.keyboard else { return false };
+        let panel = self.ui.view(cx, ids!(bot_keys));
+        let pressed = rows.iter().zip(KEY_ROWS).find_map(|(row, line)| {
+            let line = panel.view(cx, line);
+            row.iter().zip(KEYS).find(|(_, id)| line.button(cx, id).clicked(actions)).map(|(key, _)| key.action.clone())
+        });
+        let Some(action) = pressed else { return false };
+        let (channel, message) = (channel.clone(), message.clone());
+        self.press_bot_button(cx, channel, message, &action);
+        true
+    }
+}
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
+fn the_keyboard_is_the_newest_one_that_still_applies() {
+    use napas_core::model::{ButtonAction, Keyboard, MessageButton};
+    let row = |n: i32, author: &str, keyboard: Option<Keyboard>| {
+        let id = |remote: String| EntityId { service: napas_core::model::ServiceId("telegram".into()), remote };
+        let mut row = ChatMessage::from(UnifiedMessage {
+            id: id(format!("message:{n}")),
+            channel: id("bot".into()),
+            author: id(author.into()),
+            sent_at_unix_ms: 0,
+            body: String::new(),
+            attachments: vec![],
+        });
+        row.extras.keyboard = keyboard;
+        if keyboard.is_some_and(|keyboard| keyboard != Keyboard::Hide) {
+            row.extras.buttons = vec![vec![MessageButton { text: "1".into(), action: ButtonAction::Text("1".into()) }]];
+        }
+        row
+    };
+    let shown = |rows: &[ChatMessage]| keyboard_row(rows, |author| author.remote == "me").map(|row| row.message.id.remote.clone());
+    let stay = row(1, "bot", Some(Keyboard::Stay));
+    assert!(stay.extras.inline_buttons().is_empty());
+    assert_eq!(shown(&[stay.clone(), row(2, "me", None), row(3, "bot", None)]).as_deref(), Some("message:1"));
+    assert_eq!(shown(&[stay.clone(), row(2, "bot", Some(Keyboard::Hide))]), None);
+    let once = row(2, "bot", Some(Keyboard::Once));
+    assert_eq!(shown(&[stay.clone(), once.clone()]).as_deref(), Some("message:2"));
+    assert_eq!(shown(&[stay, once, row(3, "me", None)]), None);
+}
+
 pub(crate) fn telegram_document(
     row: &ChatMessage,
 ) -> Option<&napas_core::model::UnifiedAttachment> {
@@ -1359,6 +1516,69 @@ pub(crate) fn post_image(cx: &mut Cx, row: &WidgetRef, id: &[LiveId], texture: O
         image.set_texture(texture.cloned(), 0);
     }
     set_visibility(cx, row.widget(cx, id), texture.is_some());
+}
+
+#[cfg(feature = "telegram")]
+const PREVIEW_AGAIN: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 10 });
+/// Bubble padding, the round button and the space after it.
+pub(super) const FILE_ROOM: f64 = 74.0;
+/// How much wider a bold file name is than `label_width` says.
+pub(super) const NAME_BOLD: f64 = 1.15;
+
+#[cfg(feature = "telegram")]
+const PREVIEW_TRIES: u8 = 8;
+/// 10 s, 30 s, 90 s, then every 4.5 minutes: a bad connection may take a while to recover.
+#[cfg(feature = "telegram")]
+fn preview_pause(tries: u8) -> std::time::Duration {
+    PREVIEW_AGAIN * 3u32.pow(u32::from(tries.clamp(1, 4)) - 1)
+}
+
+#[cfg(feature = "telegram")]
+impl ChatUi {
+    /// `media`: the message is a picture, so a missing one is a failure worth a few more tries.
+    pub(super) fn wants_preview(&self, id: &EntityId, media: bool) -> bool {
+        self.pending_previews.len() < 6
+            && !self.pending_previews.contains(id)
+            && match self.post_previews.get(id) {
+                None => true,
+                Some(_) => {
+                    media
+                        && self.failed_previews.get(id).is_some_and(|(tries, at, _)| {
+                            *tries < PREVIEW_TRIES && at.elapsed() >= preview_pause(*tries)
+                        })
+                }
+            }
+    }
+
+    pub(super) fn preview_came(&mut self, cx: &mut Cx, id: &EntityId, loaded: bool, why: Option<String>) {
+        if loaded {
+            self.failed_previews.remove(id);
+            return;
+        }
+        let failed = self.failed_previews.entry(id.clone()).or_insert((0, std::time::Instant::now(), None));
+        *failed = (failed.0.saturating_add(1), std::time::Instant::now(), why);
+        let tries = failed.0;
+        if tries < PREVIEW_TRIES {
+            cx.stop_timer(self.preview_timer);
+            self.preview_timer = cx.start_timeout(preview_pause(tries).as_secs_f64() + 0.1);
+        }
+    }
+
+    /// The photo, the name and a line under it in a row of a contact list.
+    fn fill_contact(&mut self, cx: &mut Cx, row: &WidgetRef, at: usize, line: &str) {
+        let Some(contact) = self.contacts.get(at) else { return };
+        let (name, peer) = (contact.channel.name.clone(), contact.channel.id.clone());
+        let w = row.widget(cx, ids!(contact_name));
+        set_content(cx, w, &name);
+        let w = row.widget(cx, ids!(contact_presence));
+        set_content(cx, w, line);
+        let avatar = row.widget(cx, ids!(contact_avatar));
+        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        let w = avatar.widget(cx, ids!(avatar));
+        set_content(cx, w, &initial);
+        let photo = self.avatar_photo(&peer);
+        bind_avatar_photo(cx, &avatar, photo);
+    }
 }
 
 #[cfg(feature = "telegram")]
@@ -1575,7 +1795,7 @@ fn draw_extras(cx: &mut Cx, item: &WidgetRef, extras: &napas_core::model::Messag
         };
         set_content(cx, item.widget(cx, ids!(poll_footer)), &format!("{voters}{hint}"));
     }
-    let rows = &extras.buttons;
+    let rows = extras.inline_buttons();
     set_visibility(cx, item.widget(cx, ids!(bot_buttons)), !rows.is_empty());
     for (r, row_id) in BOT_ROWS.into_iter().enumerate() {
         let row = rows.get(r);
@@ -1596,7 +1816,7 @@ fn draw_extras(cx: &mut Cx, item: &WidgetRef, extras: &napas_core::model::Messag
     }
 }
 
-fn plural(n: u32, one: &'static str, few: &'static str, many: &'static str) -> &'static str {
+pub(super) fn plural(n: u32, one: &'static str, few: &'static str, many: &'static str) -> &'static str {
     match (n % 10, n % 100) {
         (1, r) if r != 11 => one,
         (2..=4, r) if !(12..=14).contains(&r) => few,
@@ -1625,7 +1845,7 @@ pub(super) fn forget_applied() {
 /// `script_apply_eval!` runs the script VM on each call, and rows draw every frame while a list
 /// scrolls: skip it when this widget already holds these values (PortalList reuses widgets, so
 /// a reused row with new values still gets them).
-fn fresh(widget: WidgetUid, values: &[f32]) -> bool {
+pub(super) fn fresh(widget: WidgetUid, values: &[f32]) -> bool {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     for value in values {

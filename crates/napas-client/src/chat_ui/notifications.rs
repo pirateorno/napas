@@ -10,7 +10,8 @@ use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct Notifications {
-    active: VecDeque<ToastNotification>,
+    /// The chat of a message; `None` for a reminder, which reading the chat does not settle.
+    active: VecDeque<(Option<EntityId>, ToastNotification)>,
     actions: ToUIReceiver<(EntityId, EntityId, Option<String>, bool)>,
 }
 
@@ -53,6 +54,7 @@ impl Notifications {
         let toast = ToastNotification::CreateToastNotification(&document(title, text, reply)?)?;
         toast.SetExpiresOnReboot(true)?;
         let sender = self.actions.sender();
+        let chat = (!reminder).then(|| channel.clone());
         toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
             move |_, args| {
                 let args = args.ok()?.cast::<ToastActivatedEventArgs>()?;
@@ -70,13 +72,28 @@ impl Notifications {
             },
         ))?;
         notifier.Show(&toast)?;
-        self.active.push_back(toast);
+        self.active.push_back((chat, toast));
         if self.active.len() > 20
-            && let Some(old) = self.active.pop_front()
+            && let Some((_, old)) = self.active.pop_front()
         {
             let _ = notifier.Hide(&old);
         }
         Ok(())
+    }
+
+    /// Takes back what was shown about a chat's messages.
+    pub(super) fn dismiss(&mut self, channel: &EntityId) {
+        let of_chat = |chat: &Option<EntityId>| chat.as_ref() == Some(channel);
+        if !self.active.iter().any(|(chat, _)| of_chat(chat)) {
+            return;
+        }
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&crate::tray::APP_ID.into());
+        self.active.retain(|(chat, toast)| {
+            if of_chat(chat) && let Ok(notifier) = &notifier {
+                let _ = notifier.Hide(toast);
+            }
+            !of_chat(chat)
+        });
     }
 }
 
@@ -87,7 +104,7 @@ impl Drop for Notifications {
         }
         let id = crate::tray::APP_ID.into();
         if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&id) {
-            for toast in &self.active {
+            for (_, toast) in &self.active {
                 let _ = notifier.Hide(toast);
             }
         }
@@ -151,7 +168,7 @@ impl App {
             if reminder {
                 self.ui.window(cx, ids!(main_window)).set_visible(cx, true);
                 crate::island_window::raise_main();
-                self.open_reminder(cx, channel, target);
+                self.open_in_service(cx, channel, Some(target));
                 continue;
             }
             if let Some(body) = body.filter(|s| !s.trim().is_empty())

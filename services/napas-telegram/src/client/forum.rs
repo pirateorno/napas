@@ -95,11 +95,11 @@ impl TelegramClient {
                 .map(|topic| topic.top_message)
                 .filter(|&id| id > 0)
                 .collect();
-            let latest = if latest_ids.is_empty() {
-                Vec::new()
-            } else {
-                client.get_messages_by_id(peer, &latest_ids).await?
-            };
+            let mut latest = Vec::with_capacity(latest_ids.len());
+            // Telegram takes at most 100 IDs in one request.
+            for ids in latest_ids.chunks(100) {
+                latest.extend(client.get_messages_by_id(peer, ids).await?);
+            }
             let mut users = Vec::new();
             let mut topics = Vec::with_capacity(raw.len());
             let mut pinned_rank = 0;

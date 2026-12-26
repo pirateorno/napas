@@ -21,7 +21,7 @@ impl TelegramClient {
         let session = self.session.clone();
         let channel = row.message.channel.clone();
         let reply = row.reply_to.clone();
-        let caption = row.message.body.clone();
+        let (caption, entities) = crate::markdown::parse_composer(&row.message.body);
         let own_id = self.account.id();
         async move {
             let count = files.len();
@@ -39,7 +39,10 @@ impl TelegramClient {
                     .map_err(TelegramError::File)?;
                 let mut item = InputMedia::new();
                 if items.is_empty() {
-                    item = item.caption(&caption).reply_to(reply);
+                    item = item
+                        .caption(caption.as_str())
+                        .fmt_entities(entities.iter().cloned())
+                        .reply_to(reply);
                 }
                 items.push(if photos {
                     item.photo(uploaded)

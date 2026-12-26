@@ -211,10 +211,6 @@ impl App {
                     self.clear_selection(cx);
                     return true;
                 }
-                #[cfg(feature = "telegram")]
-                if !self.chat.home && self.chat.compose.is_none() && self.close_profile(cx) {
-                    return true;
-                }
                 false
             }
             Event::MouseUp(_) | Event::MouseMove(_) if self.composer_menu(cx).is_some() =>
@@ -320,6 +316,7 @@ impl App {
             (ids!(menu_copy), main),
             (ids!(menu_debug), main && menu_prefs::on(menu_prefs::DEBUG)),
             (ids!(menu_forward), main && telegram),
+            (ids!(menu_board), main && !busy),
             (ids!(menu_select), main && !deleted),
             (ids!(menu_remind), main && telegram && !busy && !deleted && menu_prefs::on(menu_prefs::REMIND)),
             (ids!(remind_20), !main),
@@ -613,6 +610,7 @@ impl App {
         let pin = self.ui.button(cx, ids!(menu_pin)).clicked(actions);
         let forward = self.ui.button(cx, ids!(menu_forward)).clicked(actions);
         let select = self.ui.button(cx, ids!(menu_select)).clicked(actions);
+        let board = self.ui.button(cx, ids!(menu_board)).clicked(actions);
         #[cfg(feature = "telegram")]
         let reaction = QUICK_REACTIONS
             .into_iter()
@@ -631,6 +629,7 @@ impl App {
             || pin
             || forward
             || select
+            || board
             || reaction.is_some())
         {
             return false;
@@ -643,6 +642,10 @@ impl App {
             .cloned();
         self.dismiss_message_menu(cx);
         let Some(row) = row else { return true };
+        if board {
+            self.pin_message(cx, &row);
+            return true;
+        }
         #[cfg(feature = "telegram")]
         if let Some(emoji) = reaction {
             self.toggle_reaction(cx, &row, emoji);

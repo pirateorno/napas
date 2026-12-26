@@ -171,7 +171,7 @@ impl Spotify {
     pub fn logout(&mut self) -> Result<()> {
         self.access = None;
         self.refresh = None;
-        if let Some(file) = vault_file() {
+        if let Some(file) = vault_file()? {
             napas_core::vault::remove_secret(&file).map_err(|_| SpotifyError::Keyring)?;
         }
         match keyring_entry()?.delete_credential() {
@@ -295,11 +295,14 @@ impl Spotify {
         let until = Instant::now() + Duration::from_secs(reply.expires_in.saturating_sub(60));
         self.access = Some((Zeroizing::new(reply.access_token), until));
         if let Some(refresh) = reply.refresh_token {
-            match vault_file() {
+            // Kept before saving: Spotify has already revoked the old one, so a failed save must
+            // not leave this session with it.
+            let refresh = Zeroizing::new(refresh);
+            self.refresh = Some(refresh.clone());
+            match vault_file()? {
                 Some(file) => napas_core::vault::save_secret(&file, refresh.as_bytes()).map_err(|_| SpotifyError::Keyring)?,
                 None => keyring_entry()?.set_password(&refresh).map_err(|_| SpotifyError::Keyring)?,
             }
-            self.refresh = Some(Zeroizing::new(refresh));
         }
         Ok(())
     }
@@ -400,7 +403,7 @@ fn random_text(len: usize) -> String {
 }
 
 /// Where the refresh token lives while the vault is open: set by the app (the profile root, as
-/// Spotify is shared by every Persona). Unset, or with the vault closed, the OS keyring is used.
+/// Spotify is shared by every Persona). Unset, or in a process without a vault, the OS keyring is used.
 static VAULT_FILE: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
 
 /// Keeps the refresh token sealed at `file` inside the vault from now on.
@@ -408,13 +411,15 @@ pub fn seal_tokens_at(file: PathBuf) {
     *VAULT_FILE.write().unwrap_or_else(|poison| poison.into_inner()) = Some(file);
 }
 
-fn vault_file() -> Option<PathBuf> {
-    VAULT_FILE.read().unwrap_or_else(|poison| poison.into_inner()).clone().filter(|_| napas_core::vault::is_open())
+/// An error once the vault is locked: the token then has nowhere safe to go.
+fn vault_file() -> Result<Option<PathBuf>> {
+    let file = VAULT_FILE.read().unwrap_or_else(|poison| poison.into_inner());
+    Ok(napas_core::vault::secret_file(file.as_deref()).map_err(|_| SpotifyError::Keyring)?.map(Into::into))
 }
 
 /// The saved refresh token; one left in the OS keyring moves into the vault.
 fn load_refresh() -> Option<Zeroizing<String>> {
-    let file = vault_file();
+    let file = vault_file().ok()?;
     if let Some(file) = &file
         && let Some(secret) = napas_core::vault::load_secret(file).ok().flatten()
     {

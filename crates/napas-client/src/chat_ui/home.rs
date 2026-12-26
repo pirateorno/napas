@@ -1,8 +1,9 @@
-//! «Главная»: unread chats of the open service, reminders to come and the current track.
+//! «Главная»: unread chats of both services, reminders to come and the current track.
 
 use super::*;
+use crate::chat_worker::Unread;
 
-const UNREAD: [&[LiveId]; 6] =
+pub(super) const UNREAD: [&[LiveId]; 6] =
     [ids!(unread_0), ids!(unread_1), ids!(unread_2), ids!(unread_3), ids!(unread_4), ids!(unread_5)];
 #[cfg(feature = "telegram")]
 const REMINDERS: [&[LiveId]; 4] = [ids!(reminder_0), ids!(reminder_1), ids!(reminder_2), ids!(reminder_3)];
@@ -11,59 +12,70 @@ const REMINDERS: [&[LiveId]; 4] = [ids!(reminder_0), ids!(reminder_1), ids!(remi
 #[cfg(feature = "telegram")]
 pub(crate) type Reminder = (i64, EntityId, EntityId, String);
 
-struct Unread {
-    channel: EntityId,
-    name: String,
-    preview: String,
-    count: u32,
-    at: i64,
+/// What the page knows about the service that is not open.
+#[cfg(feature = "telegram")]
+#[derive(Default)]
+pub(super) struct Away {
+    unread: Vec<Unread>,
+    /// Telegram's mute defaults by chat type, kept from when it was open.
+    /// shortcut: unknown until Telegram was opened once; load them in the worker if that matters.
+    notify: Option<[napas_telegram::NotifyDefault; 3]>,
 }
 
 impl ChatUi {
-    /// Chats with unread messages, newest first. Muted chats and topics (their forum counts them) stay out.
+    /// Chats with unread messages of both services, newest first. Muted chats stay out.
     fn unread_chats(&self) -> Vec<Unread> {
-        let mut unread: Vec<Unread> = self
-            .snapshot
-            .read_states
-            .iter()
-            .filter_map(|read| {
-                let count = read.unread_count.unwrap_or(0).max(read.mention_count);
-                #[cfg(feature = "telegram")]
-                if self.is_telegram()
-                    && (napas_telegram::split_topic(&read.channel).is_some()
-                        || self.chat_muted(&read.channel, unix_millis() / 1000))
-                {
-                    return None;
-                }
-                let channel = self.snapshot.channels.iter().find(|channel| count > 0 && channel.id == read.channel)?;
-                let last = self
-                    .snapshot
-                    .recent_messages
-                    .iter()
-                    .filter(|message| message.channel == channel.id)
-                    .max_by_key(|message| message.sent_at_unix_ms);
-                Some(Unread {
-                    channel: channel.id.clone(),
-                    name: channel.name.clone(),
-                    preview: last.map(|message| preview(&message.body)).unwrap_or_default(),
-                    count,
-                    at: last.map_or(0, |message| message.sent_at_unix_ms),
-                })
-            })
-            .collect();
+        let mut unread = chat_worker::unread_chats(&self.snapshot);
+        #[cfg(feature = "telegram")]
+        {
+            let now = unix_millis() / 1000;
+            let telegram = self.is_telegram();
+            unread.retain(|chat| !telegram || !self.chat_muted(&chat.channel, now));
+            if self.enabled(if telegram { Service::Discord } else { Service::Telegram }) {
+                unread.extend(self.away.unread.iter().filter(|chat| telegram || !self.away.muted(chat, now)).cloned());
+            }
+        }
         unread.sort_by_key(|chat| std::cmp::Reverse(chat.at));
         unread
+    }
+
+    /// Before another service opens: its list replaces this one, the worker of the closed one sends its own.
+    #[cfg(feature = "telegram")]
+    pub(crate) fn leave_service(&mut self) {
+        self.away.unread.clear();
+        if self.is_telegram() {
+            self.away.notify = self.account.notify;
+        }
+    }
+}
+
+#[cfg(feature = "telegram")]
+impl Away {
+    fn muted(&self, chat: &Unread, now: i64) -> bool {
+        match chat.mute_until {
+            Some(until) if until != napas_telegram::DialogState::MUTE_DEFAULT => i64::from(until) > now,
+            _ => self.notify.is_some_and(|all| all[account_settings::scope(Some(&chat.kind)) as usize].muted),
+        }
     }
 }
 
 impl App {
+    #[cfg(feature = "telegram")]
+    pub(super) fn show_away_unread(&mut self, cx: &mut Cx, unread: Vec<Unread>) {
+        self.chat.away.unread = unread;
+        if self.chat.home {
+            self.render_home(cx);
+            self.ui.redraw(cx);
+        }
+    }
+
     pub(super) fn render_home(&mut self, cx: &mut Cx) {
         let mut unread = self.chat.unread_chats();
-        let service = if self.chat.is_telegram() { "TELEGRAM" } else { "DISCORD" };
-        self.ui.label(cx, ids!(unread_title)).set_text(cx, &format!("НЕПРОЧИТАННОЕ · {service}"));
+        // The service is worth a word only when the list mixes both.
+        let mixed = unread.iter().any(|chat| chat.channel.service != unread[0].channel.service);
         let more = unread.len().saturating_sub(UNREAD.len());
         let note = match (unread.is_empty(), more) {
-            _ if self.chat.snapshot.channels.is_empty() => "Чаты ещё не загружены".to_owned(),
+            (true, _) if self.chat.snapshot.channels.is_empty() => "Чаты ещё не загружены".to_owned(),
             (true, _) => "Всё прочитано".to_owned(),
             (_, 0) => String::new(),
             (_, more) => format!("И ещё чатов: {more}"),
@@ -78,8 +90,10 @@ impl App {
             let Some(chat) = unread.get(index) else { continue };
             let initial: String = chat.name.chars().next().map_or("?".into(), |ch| ch.to_uppercase().collect());
             row.label(cx, ids!(avatar)).set_text(cx, &initial);
-            row.label(cx, ids!(home_title)).set_text(cx, &chat.name);
-            row.label(cx, ids!(home_preview)).set_text(cx, &chat.preview);
+            let service = if chat.channel.service.0 == "telegram" { "Telegram" } else { "Discord" };
+            let title = if mixed { format!("{} · {service}", chat.name) } else { chat.name.clone() };
+            row.label(cx, ids!(home_title)).set_text(cx, &title);
+            row.label(cx, ids!(home_preview)).set_text(cx, &preview(&chat.body));
             row.label(cx, ids!(home_count)).set_text(cx, &chat.count.to_string());
         }
         self.chat.home_unread = unread.into_iter().map(|chat| chat.channel).collect();
@@ -115,8 +129,13 @@ impl App {
         for (index, channel) in self.chat.home_unread.iter().enumerate() {
             if self.ui.view(cx, UNREAD[index]).button(cx, ids!(home_pick)).clicked(actions) {
                 let channel = channel.clone();
-                self.show_home(cx, false);
-                self.open_chat(cx, channel, None);
+                #[cfg(feature = "telegram")]
+                self.open_in_service(cx, channel, None);
+                #[cfg(not(feature = "telegram"))]
+                {
+                    self.show_home(cx, false);
+                    self.open_chat(cx, channel, None);
+                }
                 return true;
             }
         }
@@ -124,7 +143,7 @@ impl App {
         for (id, (_, channel, message, _)) in REMINDERS.into_iter().zip(&self.chat.reminders) {
             if self.ui.view(cx, id).button(cx, ids!(home_pick)).clicked(actions) {
                 let (channel, message) = (channel.clone(), message.clone());
-                self.open_reminder(cx, channel, message);
+                self.open_in_service(cx, channel, Some(message));
                 return true;
             }
         }
@@ -166,4 +185,31 @@ fn unread_chats_are_newest_first_without_read_ones() {
     }
     let unread: Vec<_> = chat.unread_chats().into_iter().map(|chat| (chat.channel, chat.count)).collect();
     assert_eq!(unread, [(id(3), 5), (id(1), 2)]);
+}
+
+#[cfg(all(test, feature = "telegram"))]
+#[test]
+fn the_closed_service_adds_its_unread_chats_without_muted_ones() {
+    use napas_core::model::ServiceId;
+    let chat = |n: i64, mute_until| Unread {
+        channel: EntityId { service: ServiceId("telegram".into()), remote: format!("user:{n}") },
+        name: n.to_string(),
+        body: String::new(),
+        count: 1,
+        at: n,
+        kind: ChannelKind::Direct,
+        mute_until,
+    };
+    let muted = napas_telegram::NotifyDefault { muted: true, ..Default::default() };
+    let mut ui = ChatUi { service: Service::Discord, ..Default::default() };
+    ui.away.unread = vec![chat(1, None), chat(2, Some(0)), chat(3, Some(i32::MAX))];
+    let names = |ui: &ChatUi| ui.unread_chats().into_iter().map(|chat| chat.name).collect::<Vec<_>>();
+    assert_eq!(names(&ui), ["2", "1"], "a chat muted by itself stays out");
+    ui.away.notify = Some([muted; 3]);
+    assert_eq!(names(&ui), ["2"], "the default mutes chats without their own setting");
+    ui.disabled[Service::Telegram.index()] = true;
+    assert!(names(&ui).is_empty(), "a switched-off module shows nothing");
+    ui.disabled = Default::default();
+    ui.leave_service();
+    assert!(names(&ui).is_empty(), "the opened service must not list its chats twice");
 }

@@ -69,6 +69,8 @@ pub(crate) use video::round_document;
 pub use video::{MAX_VIDEO_BYTES, RoundVideo};
 mod share;
 pub use share::SharedMedia;
+mod stories;
+pub use stories::{Story, StoryPeer};
 mod voice;
 pub use voice::{MAX_VOICE_BYTES, VoiceNote};
 mod privacy;
@@ -131,6 +133,8 @@ pub struct LinkPreview {
 pub struct PostPreview {
     pub image: Option<Vec<u8>>,
     pub link: Option<LinkPreview>,
+    /// Why `image` is only the blurred one from the message itself.
+    pub failed: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +153,12 @@ pub enum TelegramEvent {
         user: EntityId,
         active: bool,
     },
+    /// This account read a chat elsewhere, up to `last_read`; `unread` messages remain.
+    InboxRead {
+        channel: EntityId,
+        last_read: EntityId,
+        unread: u32,
+    },
     UserStatus(EntityId, UserPresence),
     /// A person renamed themselves or changed @username; both are empty if unset.
     UserName {
@@ -163,9 +173,42 @@ pub enum TelegramEvent {
         partial: bool,
     },
     DialogsChanged,
+    /// Someone posted a story, or stories were seen on another device.
+    StoriesChanged,
     /// A chat's cloud draft changed on another device.
     Draft(napas_core::storage::Draft),
     UpdateStreamFailed(Arc<InvocationError>),
+}
+
+/// Dialogs that carry the manual «unread» mark, as far as this session knows.
+type UnreadMarks = Arc<std::sync::Mutex<HashSet<EntityId>>>;
+
+fn set_unread_mark(marks: &UnreadMarks, channel: EntityId, unread: bool) {
+    if let Ok(mut marks) = marks.lock() {
+        if unread {
+            marks.insert(channel);
+        } else {
+            marks.remove(&channel);
+        }
+    }
+}
+
+/// Reading does not take the manual mark off; official clients send this too, and only when
+/// the mark is there. The messages are read by now, so a failure only leaves the mark.
+async fn clear_unread_mark(client: &Client, marks: &UnreadMarks, peer: PeerRef, channel: &EntityId) {
+    if !marks.lock().is_ok_and(|marks| marks.contains(channel)) {
+        return;
+    }
+    let cleared = client
+        .invoke(&tl::functions::messages::MarkDialogUnread {
+            unread: false,
+            parent_peer: None,
+            peer: tl::types::InputDialogPeer { peer: peer.into() }.into(),
+        })
+        .await;
+    if let Ok(true) = cleared {
+        set_unread_mark(marks, channel.clone(), false);
+    }
 }
 
 /// An authorized client with a background update stream.
@@ -174,6 +217,7 @@ pub struct TelegramClient {
     client: Client,
     session: Arc<FileSession>,
     account: User,
+    unread_marks: UnreadMarks,
     events: broadcast::WeakSender<TelegramEvent>,
     stop_updates: oneshot::Sender<()>,
     update_task: JoinHandle<Result<()>>,
@@ -183,25 +227,61 @@ pub struct TelegramClient {
 // and fall back to a fresh message when the file reference has expired.
 #[derive(Default)]
 struct HistoryThumbs {
-    entries: std::collections::VecDeque<(EntityId, EntityId, std::time::Instant, Vec<PhotoSize>)>,
+    entries: std::collections::VecDeque<(EntityId, EntityId, std::time::Instant, Thumbs)>,
+}
+
+/// The pictures of a photo or a file, and the server that holds them: a size alone does not know it.
+#[derive(Default)]
+struct Thumbs {
+    sizes: Vec<PhotoSize>,
+    dc: Option<i32>,
+}
+
+impl From<&Photo> for Thumbs {
+    fn from(photo: &Photo) -> Self {
+        Self { sizes: photo.thumbs(), dc: photo.dc_id() }
+    }
+}
+
+impl From<&grammers_client::media::Document> for Thumbs {
+    fn from(document: &grammers_client::media::Document) -> Self {
+        Self { sizes: document.thumbs(), dc: document.dc_id() }
+    }
+}
+
+struct Thumb<'a>(&'a PhotoSize, Option<i32>);
+
+impl Downloadable for Thumb<'_> {
+    fn to_raw_input_location(&self) -> Option<tl::enums::InputFileLocation> {
+        self.0.to_raw_input_location()
+    }
+    fn to_data(&self) -> Option<Vec<u8>> {
+        self.0.to_data()
+    }
+    fn size(&self) -> Option<usize> {
+        Some(self.0.size())
+    }
+    fn dc_id(&self) -> Option<i32> {
+        self.1
+    }
 }
 
 impl HistoryThumbs {
     fn remember(&mut self, channel: &EntityId, id: &EntityId, media: Option<Media>) {
         self.entries.retain(|(c, m, _, _)| c != channel || m != id);
         let thumbs = match media {
-            Some(Media::Photo(photo)) if photo_access(&photo, None) => photo.thumbs(),
+            Some(Media::Photo(photo)) if photo_access(&photo, None) => Thumbs::from(&photo),
             Some(Media::Document(doc))
                 if document_access(&doc, None)
                     && (doc.is_animated()
                         || doc.mime_type() == Some("image/gif")
                         || video::video_document(&doc)) =>
             {
-                doc.thumbs()
+                Thumbs::from(&doc)
             }
             _ => return,
         };
-        if !thumbs.is_empty() {
+        if !thumbs.sizes.is_empty() {
             if self.entries.len() >= 128 {
                 self.entries.pop_front();
             }
@@ -214,7 +294,7 @@ impl HistoryThumbs {
         }
     }
 
-    fn take(&mut self, channel: &EntityId, id: &EntityId) -> Option<Vec<PhotoSize>> {
+    fn take(&mut self, channel: &EntityId, id: &EntityId) -> Option<Thumbs> {
         let index = self
             .entries
             .iter()
@@ -236,6 +316,8 @@ impl TelegramClient {
         let (stop_updates, mut stop) = oneshot::channel();
         let client = connection.client.clone();
         let own_id = account.id();
+        let unread_marks = UnreadMarks::default();
+        let marks = unread_marks.clone();
         let update_task = tokio::spawn(async move {
             let result = loop {
                 let update = tokio::select! {
@@ -245,6 +327,13 @@ impl TelegramClient {
                 };
                 match update {
                     Ok(update) => {
+                        if let Update::Raw(raw) = &update
+                            && let tl::enums::Update::DialogUnreadMark(mark) = &raw.raw
+                            && let tl::enums::DialogPeer::Peer(dialog) = &mark.peer
+                        {
+                            let peer = PeerId::from(dialog.peer.clone());
+                            set_unread_mark(&marks, peer_id(peer), mark.unread);
+                        }
                         if let Some(event) = convert_update(update, own_id) {
                             let _ = events.send(event);
                         }
@@ -265,6 +354,7 @@ impl TelegramClient {
                 client,
                 session,
                 account,
+                unread_marks,
                 history_thumbs: Default::default(),
                 events: event_handle,
                 stop_updates,
@@ -463,12 +553,19 @@ impl TelegramClient {
             self.account(),
             self.account.id(),
             false,
+            self.unread_marks.clone(),
         );
         async move { Ok(request.await?.snapshot) }
     }
 
     pub fn load_dialogs(&self) -> impl Future<Output = Result<TelegramDialogs>> + use<> {
-        load_dialogs(self.client.clone(), self.account(), self.account.id(), true)
+        load_dialogs(
+            self.client.clone(),
+            self.account(),
+            self.account.id(),
+            true,
+            self.unread_marks.clone(),
+        )
     }
 
     /// Returns up to `limit` messages newest first. Pass the last ID as `before` for the next page.
@@ -761,43 +858,47 @@ impl TelegramClient {
             let Some(Media::Sticker(sticker)) = find_message(&client, peer, &id).await?.media() else {
                 return Err(TelegramError::MediaUnavailable);
             };
-            media_thumb(&client, sticker.document.thumbs()).await.ok_or(TelegramError::MediaUnavailable)
+            media_thumb(&client, Thumbs::from(&sticker.document)).await.ok_or(TelegramError::MediaUnavailable)
         }
     }
 
     /// Uses Telegram's message media and cached link metadata, without visiting the linked site.
+    /// Without `download` only what is inside the message itself: the blurred picture.
     pub fn post_preview(
         &self,
         channel: EntityId,
         id: EntityId,
         revealed: Option<i64>,
+        download: bool,
     ) -> impl Future<Output = Result<Option<PostPreview>>> + use<> {
         let client = self.client.clone();
         let session = self.session.clone();
         let thumbs = self.history_thumbs.clone();
         async move {
+            let mut blurred = None;
             if revealed.is_none() {
                 let sizes = thumbs
                     .lock()
                     .ok()
                     .and_then(|mut cache| cache.take(&channel, &id));
+                // A failure is tried once more with a fresh message below.
                 if let Some(sizes) = sizes
-                    && let Some(bytes) = media_thumb(&client, sizes).await
+                    && let Ok(picture) = picture(&client, sizes, download).await
                 {
-                    return Ok(Some(PostPreview {
-                        image: Some(bytes),
-                        link: None,
-                    }));
+                    if picture.failed.is_none() || !download {
+                        return Ok(Some(picture));
+                    }
+                    blurred = picture.image.is_some().then_some(picture);
                 }
             }
             let peer = peer_ref(&session, &channel).await?;
-            let message = find_message(&client, peer, &id).await?;
+            let message = match find_message(&client, peer, &id).await {
+                Ok(message) => message,
+                Err(error) => return blurred.map(Some).ok_or(error),
+            };
             match message.media() {
                 Some(Media::Photo(photo)) if photo_access(&photo, revealed) => {
-                    Ok(post_photo(&client, &photo).await.map(|image| PostPreview {
-                        image: Some(image),
-                        link: None,
-                    }))
+                    picture(&client, Thumbs::from(&photo), download).await.map(Some)
                 }
                 Some(Media::Document(document))
                     if document_access(&document, revealed)
@@ -805,25 +906,20 @@ impl TelegramClient {
                             || document.mime_type() == Some("image/gif")
                             || video::video_document(&document)) =>
                 {
-                    Ok(media_thumb(&client, document.thumbs())
-                        .await
-                        .map(|image| PostPreview {
-                            image: Some(image),
-                            link: None,
-                        }))
+                    picture(&client, Thumbs::from(&document), download).await.map(Some)
                 }
                 Some(Media::Document(document))
                     if document_access(&document, revealed) && image_document(&document) =>
                 {
-                    let image = download_photo_bytes(&client, &document, 2 * 1024 * 1024)
-                        .await
-                        .ok();
-                    Ok(image.map(|image| PostPreview {
-                        image: Some(image),
-                        link: None,
-                    }))
+                    if download
+                        && let Ok(image) = download_photo_bytes(&client, &document, 2 * 1024 * 1024).await
+                    {
+                        return Ok(Some(PostPreview { image: Some(image), link: None, failed: None }));
+                    }
+                    // Too large for a preview: Telegram has a small one.
+                    picture(&client, Thumbs::from(&document), download).await.map(Some)
                 }
-                Some(Media::WebPage(page)) => {
+                Some(Media::WebPage(page)) if download => {
                     let tl::enums::WebPage::Page(page) = page.raw.webpage else {
                         return Ok(None);
                     };
@@ -858,8 +954,10 @@ impl TelegramClient {
                     Ok(Some(PostPreview {
                         image,
                         link: Some(link),
+                        failed: None,
                     }))
                 }
+                Some(Media::Photo(_) | Media::Document(_)) => Err(TelegramError::MediaUnavailable),
                 _ => Ok(None),
             }
         }
@@ -881,12 +979,14 @@ impl TelegramClient {
                 peer: peer.into(), max_id,
             }).await?;
         }
+        clear_unread_mark(&self.client, &self.unread_marks, peer, channel).await;
         Ok(())
     }
 
     pub fn mark_as_read(&self, channel: &EntityId) -> impl Future<Output = Result<()>> + use<> {
         let client = self.client.clone();
         let session = self.session.clone();
+        let marks = self.unread_marks.clone();
         let channel = channel.clone();
         async move {
             let peer = peer_ref(&session, &channel).await?;
@@ -894,6 +994,7 @@ impl TelegramClient {
                 Some(topic) => forum::read_topic(&client, peer, topic).await?,
                 None => client.mark_as_read(peer).await?,
             }
+            clear_unread_mark(&client, &marks, peer, &channel).await;
             Ok(())
         }
     }
@@ -943,6 +1044,7 @@ impl TelegramClient {
         if !updated {
             return Err(TelegramError::SettingsRejected);
         }
+        set_unread_mark(&self.unread_marks, channel.clone(), true);
         Ok(())
     }
 
@@ -1263,9 +1365,13 @@ impl TelegramClient {
     ) -> Result<()> {
         let peer = self.peer_ref(channel).await?;
         let message = self.own_message(peer, message).await?;
-        self.client
-            .edit_message(peer, message.id(), crate::markdown::input_message(text))
-            .await?;
+        let edited = crate::markdown::edited_message(
+            message.text(),
+            message.fmt_entities().map_or(&[], Vec::as_slice),
+            text,
+        )
+        .ok_or(TelegramError::EditFormatting)?;
+        self.client.edit_message(peer, message.id(), edited).await?;
         Ok(())
     }
 
@@ -1469,9 +1575,10 @@ impl TelegramClient {
             .iter()
             .position(|reaction| emoji_matches(reaction, emoji));
         match (add, index) {
-            (true, None) => chosen.push(tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
-                emoticon: emoji.to_owned(),
-            })),
+            (true, None) => chosen.push(match MessageReaction::document(emoji) {
+                Some(document_id) => tl::types::ReactionCustomEmoji { document_id }.into(),
+                None => tl::types::ReactionEmoji { emoticon: emoji.to_owned() }.into(),
+            }),
             (false, Some(index)) => {
                 chosen.remove(index);
             }
@@ -1615,35 +1722,48 @@ async fn download_photo_bytes(
 }
 
 async fn post_photo(client: &Client, photo: &Photo) -> Option<Vec<u8>> {
-    media_thumb(client, photo.thumbs()).await
+    media_thumb(client, Thumbs::from(photo)).await
 }
 
-async fn media_thumb(client: &Client, thumbs: Vec<PhotoSize>) -> Option<Vec<u8>> {
-    const MAX_BYTES: usize = 256 * 1024;
-    let thumb = thumbs
-        .into_iter()
-        .filter(|thumb| {
-            let dimensions = match thumb {
-                PhotoSize::Size(size) => (size.width, size.height),
-                PhotoSize::Progressive(size) => (size.width, size.height),
-                PhotoSize::Cached(size) => (size.width, size.height),
-                PhotoSize::Stripped(_) => (40, 40),
-                _ => return false,
-            };
-            (1..=640).contains(&dimensions.0)
-                && (1..=640).contains(&dimensions.1)
-                && (1..=MAX_BYTES).contains(&thumb.size())
-        })
-        .max_by_key(PhotoSize::size)?;
-    let mut download = client.iter_download(&thumb).chunk_size(32 * 1024);
-    let mut bytes = Vec::new();
-    while let Some(chunk) = download.next().await.ok()? {
-        if bytes.len() + chunk.len() > MAX_BYTES {
-            return None;
+async fn media_thumb(client: &Client, thumbs: Thumbs) -> Option<Vec<u8>> {
+    picture(client, thumbs, true).await.ok()?.image
+}
+
+/// A small picture of the media. When it cannot be had, the blurred one that came inside the
+/// message stands in for it.
+async fn picture(client: &Client, thumbs: Thumbs, download: bool) -> Result<PostPreview> {
+    const MAX_BYTES: usize = 1024 * 1024;
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+    let fits = |thumb: &PhotoSize, side: i32, bytes: usize| {
+        let dimensions = match thumb {
+            PhotoSize::Size(size) => (size.width, size.height),
+            PhotoSize::Progressive(size) => (size.width, size.height),
+            PhotoSize::Cached(size) => (size.width, size.height),
+            _ => return false,
+        };
+        (1..=side).contains(&dimensions.0) && (1..=side).contains(&dimensions.1) && (1..=bytes).contains(&thumb.size())
+    };
+    let largest = |side, bytes| thumbs.sizes.iter().filter(|thumb| fits(thumb, side, bytes)).max_by_key(|thumb| thumb.size());
+    // Some senders attach only a large picture.
+    let failed = match largest(640, 256 * 1024).or_else(|| largest(1280, MAX_BYTES)) {
+        None => None,
+        Some(_) if !download => Some("автозагрузка выключена".to_owned()),
+        Some(thumb) => {
+            let thumb = Thumb(thumb, thumbs.dc);
+            match tokio::time::timeout(PATIENCE, download_photo_bytes(client, &thumb, MAX_BYTES)).await {
+                Ok(Ok(bytes)) => return Ok(PostPreview { image: Some(bytes), link: None, failed: None }),
+                Ok(Err(TelegramError::Request(InvocationError::Rpc(error)))) => Some(error.name),
+                Ok(Err(error)) => Some(error.to_string()),
+                Err(_) => Some("Telegram не ответил".to_owned()),
+            }
         }
-        bytes.extend(chunk);
+    };
+    let blurred = thumbs.sizes.iter().filter(|thumb| matches!(thumb, PhotoSize::Stripped(_)));
+    let image = blurred.filter_map(Downloadable::to_data).find(|bytes| !bytes.is_empty());
+    if image.is_none() && failed.is_none() {
+        return Err(TelegramError::MediaUnavailable);
     }
-    (!bytes.is_empty()).then_some(bytes)
+    Ok(PostPreview { image, link: None, failed })
 }
 
 async fn find_message(client: &Client, peer: PeerRef, message: &EntityId) -> Result<Message> {
@@ -1662,6 +1782,7 @@ async fn load_dialogs(
     account: UnifiedUser,
     own_id: PeerId,
     fetch_folders: bool,
+    unread_marks: UnreadMarks,
 ) -> Result<TelegramDialogs> {
     let mut filters = if fetch_folders {
         match tokio::time::timeout(
@@ -1704,6 +1825,7 @@ async fn load_dialogs(
         }
         if let tl::enums::Dialog::Dialog(raw) = &dialog.raw {
             let tl::enums::PeerNotifySettings::Settings(notify) = &raw.notify_settings;
+            set_unread_mark(&unread_marks, channel.id.clone(), raw.unread_mark);
             states.insert(
                 channel.id.clone(),
                 DialogState {
@@ -2045,6 +2167,12 @@ fn convert_raw_update(update: tl::enums::Update) -> Option<TelegramEvent> {
         )),
         tl::enums::Update::ReadChannelOutbox(update) => PeerId::channel(update.channel_id)
             .map(|peer| dialog_change(peer, DialogChange::Outbox(update.max_id))),
+        // A bot's topics are not listed as chats of their own.
+        tl::enums::Update::ReadHistoryInbox(update) if update.top_msg_id.is_none() => {
+            Some(inbox_read(PeerId::from(update.peer), update.max_id, update.still_unread_count))
+        }
+        tl::enums::Update::ReadChannelInbox(update) => PeerId::channel(update.channel_id)
+            .map(|peer| inbox_read(peer, update.max_id, update.still_unread_count)),
         tl::enums::Update::UserTyping(update) => {
             let user = PeerId::user(update.user_id)?;
             typing_event(user, user, update.action)
@@ -2074,6 +2202,7 @@ fn convert_raw_update(update: tl::enums::Update) -> Option<TelegramEvent> {
                 username: username.unwrap_or_default(),
             })
         }
+        tl::enums::Update::Story(_) | tl::enums::Update::ReadStories(_) => Some(TelegramEvent::StoriesChanged),
         tl::enums::Update::UserStatus(update) => Some(TelegramEvent::UserStatus(
             peer_id(PeerId::user(update.user_id)?),
             UserPresence::from(&update.status),
@@ -2117,13 +2246,24 @@ fn convert_raw_update(update: tl::enums::Update) -> Option<TelegramEvent> {
             PeerId::channel(update.channel_id).map(|id| TelegramEvent::PinnedChanged(peer_id(id)))
         }
         tl::enums::Update::DraftMessage(update) => drafts::draft_event(update),
-        tl::enums::Update::DialogFilter(_)
+        // A topic's read carries no unread count, so the list is loaded again.
+        tl::enums::Update::ReadHistoryInbox(_)
+        | tl::enums::Update::ReadChannelDiscussionInbox(_)
+        | tl::enums::Update::DialogFilter(_)
         | tl::enums::Update::DialogFilterOrder(_)
         | tl::enums::Update::DialogPinned(_)
         | tl::enums::Update::PinnedDialogs(_)
         | tl::enums::Update::DialogFilters
         | tl::enums::Update::DialogUnreadMark(_) => Some(TelegramEvent::DialogsChanged),
         _ => None,
+    }
+}
+
+fn inbox_read(peer: PeerId, max_id: i32, unread: i32) -> TelegramEvent {
+    TelegramEvent::InboxRead {
+        channel: peer_id(peer),
+        last_read: message_id(Some(peer), max_id),
+        unread: unread.max(0) as u32,
     }
 }
 
@@ -2175,7 +2315,11 @@ fn same_emoji(a: &str, b: &str) -> bool {
 }
 
 fn emoji_matches(reaction: &tl::enums::Reaction, emoji: &str) -> bool {
-    matches!(reaction, tl::enums::Reaction::Emoji(value) if same_emoji(&value.emoticon, emoji))
+    match reaction {
+        tl::enums::Reaction::Emoji(value) => same_emoji(&value.emoticon, emoji),
+        tl::enums::Reaction::CustomEmoji(value) => MessageReaction::document(emoji) == Some(value.document_id),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -2209,7 +2353,7 @@ mod tests {
         let now = std::time::Instant::now();
         cache
             .entries
-            .push_back((channel.clone(), id.clone(), now, vec![]));
+            .push_back((channel.clone(), id.clone(), now, Thumbs::default()));
         assert!(cache.take(&other, &id).is_none());
         assert!(cache.take(&channel, &id).is_some());
         assert!(cache.take(&channel, &id).is_none());
@@ -2217,7 +2361,7 @@ mod tests {
             channel.clone(),
             id.clone(),
             now - std::time::Duration::from_secs(61),
-            vec![],
+            Thumbs::default(),
         ));
         assert!(cache.take(&channel, &id).is_none());
     }
@@ -2281,6 +2425,18 @@ mod tests {
         assert!(
             matches!(convert_raw_update(read), Some(TelegramEvent::DialogStateChanged(changes))
             if changes == [(peer_id(user), DialogChange::Outbox(10))])
+        );
+        let inbox = tl::enums::Update::ReadChannelInbox(tl::types::UpdateReadChannelInbox {
+            folder_id: None,
+            channel_id: 42,
+            max_id: 10,
+            still_unread_count: 3,
+            pts: 1,
+        });
+        let channel = PeerId::channel(42).unwrap();
+        assert!(
+            matches!(convert_raw_update(inbox), Some(TelegramEvent::InboxRead { channel: id, last_read, unread: 3 })
+            if id == peer_id(channel) && last_read == message_id(Some(channel), 10))
         );
         let archive = tl::enums::Update::FolderPeers(tl::types::UpdateFolderPeers {
             folder_peers: vec![tl::enums::FolderPeer::Peer(tl::types::FolderPeer {
@@ -2395,11 +2551,11 @@ mod tests {
         assert!(partial);
         assert_eq!(
             reactions,
-            [MessageReaction {
-                emoji: "👍".into(),
-                chosen: true,
-                count: 3
-            }]
+            [
+                MessageReaction { emoji: "👍".into(), chosen: true, count: 3 },
+                MessageReaction { emoji: "custom:10".into(), chosen: true, count: 2 },
+            ],
+            "a paid reaction is not shown"
         );
     }
 

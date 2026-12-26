@@ -11,6 +11,11 @@ use crate::{App, chat_worker};
 const MIN_PASSWORD: usize = 12;
 /// Locks after 10 minutes without any keyboard or mouse input in Windows.
 const AUTO_LOCK_MS: u32 = 10 * 60 * 1000;
+/// Set only by `run_stage`: no lock for being idle.
+pub(crate) static KEEP_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this build has a file dialog.
+const CAN_PICK: bool = cfg!(all(feature = "telegram", not(target_os = "android")));
 
 impl App {
     /// Shows the lock screen while the vault is closed; returns whether the session may start.
@@ -23,8 +28,10 @@ impl App {
         self.ui.widget(cx, ids!(message_overlay)).set_visible(cx, open);
         if !open {
             // A running session never offers a new vault: its key is fixed until restart.
-            let create = !self.session && !vault::exists(&chat_worker::profile());
+            let missing = vault::missing(&chat_worker::profile());
+            let create = !self.session && !missing && !vault::exists(&chat_worker::profile());
             self.ui.view(cx, ids!(vault_confirm)).set_visible(cx, create);
+            self.ui.button(cx, ids!(vault_restore)).set_visible(cx, CAN_PICK && missing);
             self.ui
                 .button(cx, ids!(vault_submit))
                 .set_text(cx, if create { "Создать сейф" } else { "Открыть" });
@@ -36,6 +43,8 @@ impl App {
                 cx,
                 if create {
                     "Придумайте мастер-пароль. Его нельзя восстановить."
+                } else if missing {
+                    "Файл сейфа vault.bin пропал, а зашифрованные данные есть. Введите мастер-пароль и верните файл из копии: новый сейф эти данные не откроет."
                 } else if has_pin() {
                     "Введите мастер-пароль или PIN"
                 } else {
@@ -61,9 +70,15 @@ impl App {
             return;
         }
         self.end_session(cx);
+        // Names and proxy logins leave RAM too; the unlock reads them again. Not when the last
+        // write failed: the copy here is then the only one.
+        if napas_core::personas::Registry::load(&chat_worker::profile()).is_ok_and(|saved| saved == self.personas) {
+            self.personas = Default::default();
+            self.personas_loaded = false;
+        }
         // Workers still shutting down cannot write anything now: sealing fails while locked.
         vault::deactivate();
-        for field in [ids!(vault_old), ids!(vault_new), ids!(vault_new_2)] {
+        for field in [ids!(vault_pin), ids!(vault_old), ids!(vault_new), ids!(vault_new_2), ids!(vault_backup_password), ids!(group_password)] {
             self.ui.text_input(cx, field).set_text(cx, "");
         }
         self.vault_ready(cx);
@@ -105,7 +120,10 @@ impl App {
                 self.ui.text_input(cx, ids!(vault_pin)).set_text(cx, "");
                 let pin = pin.clone();
                 self.spawn_vault_job(id!(vault_pin_status), move || match vault::enable_pin(&profile, &key, &pin) {
-                    Ok(()) => "PIN включён: вход на этом ПК по PIN, пароль тоже работает".to_owned(),
+                    Ok(()) => {
+                        forget_pin_failures(&profile);
+                        "PIN включён: вход на этом ПК по PIN, пароль тоже работает".to_owned()
+                    }
                     Err(error) => error.to_string(),
                 });
                 "Создаём ключ в TPM…".to_owned()
@@ -152,7 +170,7 @@ impl App {
             }
             #[cfg(windows)]
             {
-                if self.vault.is_some() && crate::guard::should_lock(AUTO_LOCK_MS) {
+                if self.vault.is_some() && crate::guard::should_lock(if KEEP_OPEN.load(std::sync::atomic::Ordering::Relaxed) { u32::MAX } else { AUTO_LOCK_MS }) {
                     self.lock_vault(cx);
                 }
             }
@@ -197,6 +215,31 @@ impl App {
                     self.toggle_pin(cx);
                     return true;
                 }
+                #[cfg(all(feature = "telegram", not(target_os = "android")))]
+                if self.ui.button(cx, ids!(vault_backup)).clicked(actions) {
+                    if self.pin_job.is_some() {
+                        return true;
+                    }
+                    let field = self.ui.text_input(cx, ids!(vault_backup_password));
+                    let password = Zeroizing::new(field.text());
+                    field.set_text(cx, "");
+                    let status = if password.is_empty() {
+                        "Введите мастер-пароль: он нужен, чтобы проверить копию"
+                    } else {
+                        self.spawn_vault_job(id!(vault_backup_status), move || {
+                            let Some(to) = rfd::FileDialog::new().set_file_name("napas-vault.bin").save_file() else {
+                                return String::new();
+                            };
+                            match vault::backup(&chat_worker::profile(), &to, password.as_bytes()) {
+                                Ok(()) => format!("Копия сохранена: {}", to.display()),
+                                Err(error) => format!("Копия не сохранена: {error}"),
+                            }
+                        });
+                        "Выберите, куда сохранить…"
+                    };
+                    self.ui.label(cx, ids!(vault_backup_status)).set_text(cx, status);
+                    return true;
+                }
                 if self.ui.button(cx, ids!(vault_change)).clicked(actions) {
                     if self.pin_job.is_some() {
                         return true;
@@ -222,6 +265,27 @@ impl App {
             Event::Actions(actions) => {
                 let password = self.ui.text_input(cx, ids!(vault_password));
                 let confirm = self.ui.text_input(cx, ids!(vault_password_2));
+                #[cfg(all(feature = "telegram", not(target_os = "android")))]
+                if self.ui.button(cx, ids!(vault_restore)).clicked(actions) {
+                    if self.unlock_job.is_some() {
+                        return false;
+                    }
+                    let secret = Zeroizing::new(password.text());
+                    let status = if secret.is_empty() {
+                        "Введите пароль, который был при создании копии"
+                    } else {
+                        self.unlock_job = Some(std::thread::spawn(move || {
+                            let from = rfd::FileDialog::new().add_filter("Копия сейфа", &["bin"]).pick_file();
+                            let from = from.ok_or("Файл не выбран")?;
+                            let key = vault::restore(&chat_worker::profile(), &from, secret.as_bytes())
+                                .map_err(|error| error.to_string())?;
+                            if key.matches_active() { Ok(key) } else { Err("Это другой сейф: перезапустите приложение".to_owned()) }
+                        }));
+                        "Выберите файл копии…"
+                    };
+                    self.ui.label(cx, ids!(vault_status)).set_text(cx, status);
+                    return false;
+                }
                 if self.ui.button(cx, ids!(vault_submit)).clicked(actions)
                     || password.returned(actions).is_some()
                     || confirm.returned(actions).is_some()
@@ -278,7 +342,13 @@ impl App {
                 #[cfg(feature = "telegram")]
                 self.update_island(cx);
             }
-            Err(error) => self.ui.label(cx, ids!(vault_status)).set_text(cx, &error),
+            Err(error) => {
+                self.ui.label(cx, ids!(vault_status)).set_text(cx, &error);
+                // A damaged `vault.bin` looks like a wrong password, so the way out is offered here too.
+                let profile = chat_worker::profile();
+                let lost = vault::exists(&profile) || vault::missing(&profile);
+                self.ui.button(cx, ids!(vault_restore)).set_visible(cx, CAN_PICK && lost);
+            }
         }
     }
 }
@@ -295,7 +365,13 @@ fn open_vault(password: &str, confirm: &str, open_only: bool) -> Result<vault::K
         if is_pin(password) && vault::has_pin(&profile) {
             return unlock_with_pin(&profile, password);
         }
-        return vault::unlock(&profile, password.as_bytes()).map_err(|error| error.to_string());
+        let key = vault::unlock(&profile, password.as_bytes()).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        forget_pin_failures(&profile);
+        return Ok(key);
+    }
+    if vault::missing(&profile) {
+        return Err(VaultError::Missing.to_string());
     }
     let (strong, hint) = strength(password);
     if !strong {
@@ -326,6 +402,15 @@ const PIN_ATTEMPTS: u32 = 5;
 /// Wrong PINs in a row, kept in the profile so a restart does not reset them.
 #[cfg(windows)]
 const PIN_FAILURES: &str = "pin-failures";
+
+/// The right password or a new PIN ends the row of wrong PINs.
+#[cfg(windows)]
+fn forget_pin_failures(profile: &std::path::Path) {
+    let counter = profile.join(PIN_FAILURES);
+    if counter.is_file() {
+        let _ = std::fs::write(counter, "0");
+    }
+}
 
 #[cfg(windows)]
 fn unlock_with_pin(profile: &std::path::Path, pin: &str) -> Result<vault::Key, String> {

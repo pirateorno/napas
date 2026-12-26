@@ -10,6 +10,12 @@ use super::*;
 /// unless they changed this recently (a save may still be on its way).
 const CLEARED_AFTER_MS: i64 = 60_000;
 
+/// The cloud drafts of a refresh, without the chats whose draft changed while it was loading: a
+/// message sent meanwhile would bring its text back into the input.
+fn still_current<'a>(remote: &'a [Draft], changed: &'a HashSet<EntityId>) -> impl Iterator<Item = &'a Draft> {
+    remote.iter().filter(|draft| !changed.contains(&draft.channel))
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -17,6 +23,10 @@ fn now_ms() -> i64 {
 }
 
 impl Live {
+    fn draft_changed(&self, channel: &EntityId) {
+        self.drafts_during_refresh.lock().unwrap_or_else(|poison| poison.into_inner()).insert(channel.clone());
+    }
+
     pub(super) fn drafts_response(&self) -> Response {
         match self.store.drafts(&service()) {
             Ok(drafts) => Response::Drafts(drafts),
@@ -34,6 +44,7 @@ impl Live {
             synced: false,
         };
         self.store.save_draft(&draft)?;
+        self.draft_changed(&draft.channel);
         Ok(draft)
     }
 
@@ -52,7 +63,9 @@ impl Live {
 
     /// A draft changed on another device. Returns whether the UI should hear of it.
     pub(super) fn remote_draft(&self, draft: Draft) -> ChatResult<bool> {
-        Ok(self.store.save_draft(&draft)?)
+        let changed = self.store.save_draft(&draft)?;
+        self.draft_changed(&draft.channel);
+        Ok(changed)
     }
 }
 
@@ -63,8 +76,9 @@ impl Actor {
         let Some(live) = self.live.as_ref().filter(|live| live.events.is_some()) else {
             return;
         };
+        let changed = std::mem::take(&mut *live.drafts_during_refresh.lock().unwrap_or_else(|poison| poison.into_inner()));
         let result: ChatResult<()> = async {
-            for draft in &remote {
+            for draft in still_current(&remote, &changed) {
                 live.store.save_draft(draft)?;
             }
             let now = now_ms();
@@ -105,4 +119,19 @@ impl Actor {
             self.emit(drafts);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_draft_sent_during_a_refresh_does_not_come_back() {
+    let draft = |chat: &str| Draft {
+        channel: EntityId { service: service(), remote: chat.into() },
+        body: "text".into(),
+        updated_at_ms: 1,
+        synced: true,
+    };
+    let remote = [draft("sent"), draft("other")];
+    let changed = HashSet::from([remote[0].channel.clone()]);
+    assert_eq!(still_current(&remote, &changed).collect::<Vec<_>>(), [&remote[1]]);
+    assert_eq!(still_current(&remote, &HashSet::new()).count(), 2);
 }

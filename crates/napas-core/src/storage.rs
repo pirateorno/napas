@@ -1,8 +1,10 @@
+mod archive;
 mod chat;
 mod client_state;
 mod drafts;
 mod events;
 mod media;
+mod people;
 mod presence;
 
 use std::{
@@ -12,10 +14,12 @@ use std::{
     time::Duration,
 };
 
+pub use archive::ARCHIVE_LIMIT;
 pub use client_state::{Autoload, MediaKind, MediaRule};
 pub use drafts::Draft;
 pub use events::LoggedEvent;
 pub use media::MediaCache;
+pub use people::{Meeting, MeetingKind, TimelineEvent, TimelineKind};
 pub use presence::OnlineSpan;
 use rkyv::{rancor, util::AlignedVec};
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -24,6 +28,8 @@ use crate::model::{ArchivedStateSnapshot, EntityId, ServiceId, StateSnapshot, Un
 
 const SNAPSHOT_HEADER: &[u8; 16] = b"NAPAS-SNAPSHOT\0\x02";
 const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
+/// VACUUM builds its copy in RAM (`temp_store=MEMORY`): a larger database is not compacted.
+const MAX_VACUUM_BYTES: u64 = 512 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -74,7 +80,7 @@ impl StorageEngine {
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => migration.execute_batch(include_str!("storage/schema.sql"))?,
-            1..=15 => {}
+            1..=17 => {}
             other => return Err(StorageError::DatabaseVersion(other)),
         }
         if version < 3 {
@@ -122,6 +128,14 @@ impl StorageEngine {
         }
         if version < 15 {
             migration.execute_batch(include_str!("storage/events.sql"))?;
+        }
+        if version < 16 {
+            migration.execute_batch(include_str!("storage/events_index.sql"))?;
+        }
+        if version < 17 {
+            migration.execute_batch("ALTER TABLE messages ADD COLUMN author_id TEXT;")?;
+            people::fill_authors(&migration)?;
+            migration.execute_batch(include_str!("storage/people.sql"))?;
         }
         migration.commit()?;
         Ok(Self {
@@ -172,11 +186,12 @@ impl StorageEngine {
     pub fn upsert_message(&self, message: &UnifiedMessage) -> Result<(), StorageError> {
         let record = rkyv::to_bytes::<rancor::Error>(message)?;
         self.messages.prepare_cached(
-            "INSERT INTO messages(service, id, channel_service, channel_id, sent_at_ms, body, record)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO messages(service, id, channel_service, channel_id, sent_at_ms, body, record, author_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(service, id) DO UPDATE SET
                 channel_service=excluded.channel_service, channel_id=excluded.channel_id,
-                sent_at_ms=excluded.sent_at_ms, body=excluded.body, record=excluded.record",
+                sent_at_ms=excluded.sent_at_ms, body=excluded.body, record=excluded.record,
+                author_id=excluded.author_id",
         )?.execute(params![
                 message.id.service.0,
                 message.id.remote,
@@ -185,6 +200,7 @@ impl StorageEngine {
                 message.sent_at_unix_ms,
                 message.body,
                 record.as_slice(),
+                message.author.remote,
             ],
         )?;
         Ok(())
@@ -196,8 +212,8 @@ impl StorageEngine {
         let transaction = self.messages.transaction()?;
         {
             let mut insert = transaction.prepare_cached(
-                "INSERT INTO messages(service, id, channel_service, channel_id, sent_at_ms, body, record)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(service, id) DO NOTHING",
+                "INSERT INTO messages(service, id, channel_service, channel_id, sent_at_ms, body, record, author_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(service, id) DO NOTHING",
             )?;
             for message in messages {
                 let record = rkyv::to_bytes::<rancor::Error>(message)?;
@@ -209,6 +225,7 @@ impl StorageEngine {
                     message.sent_at_unix_ms,
                     message.body,
                     record.as_slice(),
+                    message.author.remote,
                 ])?;
             }
         }
@@ -233,7 +250,7 @@ impl StorageEngine {
         let mut statement = self.messages.prepare_cached(
             "SELECT record FROM messages
              WHERE channel_service = ?1 AND channel_id = ?2
-             ORDER BY sent_at_ms DESC, rowid DESC LIMIT ?3",
+             ORDER BY sent_at_ms DESC, length(id) DESC, id DESC LIMIT ?3",
         )?;
         let mut rows =
             statement.query(params![channel.service.0, channel.remote, limit.min(100)])?;
@@ -262,11 +279,9 @@ impl StorageEngine {
         deleted_only: bool,
         channel: Option<&EntityId>,
     ) -> Result<Vec<MessageHit>, StorageError> {
-        if text.trim().is_empty() || limit == 0 {
+        let Some(query) = fts_query(text).filter(|_| limit > 0) else {
             return Ok(Vec::new());
-        }
-        // Quote the search as an FTS5 phrase so user input cannot change the query operators.
-        let phrase = format!("\"{}\"", text.trim().replace('"', "\"\""));
+        };
         let mut statement = self.messages.prepare_cached(
             "SELECT m.service, m.id, m.channel_service, m.channel_id, m.sent_at_ms,
                     snippet(messages_fts, 0, '', '', ' … ', 18)
@@ -277,7 +292,7 @@ impl StorageEngine {
         )?;
         let matches = statement.query_map(
             params![
-                phrase,
+                query,
                 limit.min(100),
                 deleted_only,
                 channel.map(|id| &id.service.0),
@@ -321,15 +336,101 @@ impl StorageEngine {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
-        self.messages
-            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        self.compact()?;
         self.media.clear()?;
         Ok(())
+    }
+
+    /// Gives the space of deleted rows back to the disk; refuses when that is pointless or unsafe.
+    pub fn vacuum(&self) -> Result<(), StorageError> {
+        let pragma = |name: &str| self.messages.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
+        let page = pragma("page_size")? as u64;
+        let free = pragma("freelist_count")? as u64 * page;
+        let live = (pragma("page_count")? as u64 * page).saturating_sub(free);
+        let folder = self.snapshot.parent().expect("storage paths have a directory");
+        if let Some(reason) = vacuum_refusal(live, free, disk_free(folder)?) {
+            return Err(io::Error::other(reason).into());
+        }
+        self.compact()
+    }
+
+    fn compact(&self) -> Result<(), StorageError> {
+        Ok(self.messages.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?)
     }
 
     pub fn media(&mut self) -> &mut MediaCache {
         &mut self.media
     }
+}
+
+/// `available` is the free disk space, None when the system does not tell.
+fn vacuum_refusal(live: u64, free: u64, available: Option<u64>) -> Option<String> {
+    const MIB: u64 = 1 << 20;
+    // The rewritten pages go through the WAL, beside the old file, until the checkpoint.
+    let needed = live + live / 5 + 100 * MIB;
+    if free < MIB {
+        Some("Сжимать нечего".into())
+    } else if live > MAX_VACUUM_BYTES {
+        Some(format!("База слишком большая для сжатия: {} МиБ, предел {} МиБ", live / MIB, MAX_VACUUM_BYTES / MIB))
+    } else if available.is_some_and(|available| available < needed) {
+        Some(format!("Мало места на диске: нужно {} МиБ", needed.div_ceil(MIB)))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn disk_free(folder: &Path) -> io::Result<Option<u64>> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(folder: *const u16, available: *mut u64, total: *mut u64, free: *mut u64) -> i32;
+    }
+    let folder: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut available = 0;
+    // SAFETY: the path ends with a zero, `available` outlives the call, the other two may be null.
+    if unsafe { GetDiskFreeSpaceExW(folder.as_ptr(), &mut available, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Some(available))
+}
+
+/// shortcut: std cannot tell the free space; a full disk then fails the VACUUM, which rolls back.
+#[cfg(not(windows))]
+fn disk_free(_: &Path) -> io::Result<Option<u64>> {
+    Ok(None)
+}
+
+/// Every word must occur, in any order; the last may still be half typed. Words are quoted, so
+/// input cannot add FTS5 operators. The index tells «ё» from «е», people often do not: each word
+/// is looked up in both spellings.
+fn fts_query(text: &str) -> Option<String> {
+    let words: Vec<String> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .take(32)
+        .map(str::to_lowercase)
+        .collect();
+    let last = words.len().checked_sub(1)?;
+    let terms: Vec<String> = words
+        .iter()
+        .enumerate()
+        .map(|(at, word)| {
+            let mut forms = vec![word.clone()];
+            if word.len() <= 64 {
+                let plain = word.replace('ё', "е");
+                // A word almost never has two «ё»; one with more is still found as typed.
+                forms.extend(plain.match_indices('е').map(|(i, e)| format!("{}ё{}", &plain[..i], &plain[i + e.len()..])));
+                forms.push(plain);
+                forms.sort_unstable();
+                forms.dedup();
+            }
+            let star = if at == last { "*" } else { "" };
+            let quoted: Vec<_> = forms.iter().map(|form| format!("\"{}\"{star}", form.replace('"', "\"\""))).collect();
+            format!("({})", quoted.join(" OR "))
+        })
+        .collect();
+    Some(terms.join(" AND "))
 }
 
 /// Opens a database, encrypted with SQLite3 Multiple Ciphers (ChaCha20-Poly1305 pages, WAL
@@ -635,12 +736,103 @@ mod tests {
         assert_eq!(engine.read_snapshot(|_| ()).unwrap(), None);
     }
 
+    /// Turns a new database back into what v16 left.
+    const UNDO_V17: &str = "DROP INDEX messages_by_author; ALTER TABLE messages DROP COLUMN author_id;
+        DROP TABLE group_members; DROP TABLE entity_snapshots; DROP TABLE entity_presence;
+        PRAGMA user_version=16;";
+
+    #[test]
+    fn a_v16_database_learns_its_authors_in_one_step() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        // More than one page of the backfill.
+        let rows: Vec<ChatMessage> = (0..2100)
+            .map(|at| {
+                let mut row = ChatMessage::from(sample());
+                row.message.id.remote = format!("m{at}");
+                row.message.author.remote = format!("author{}", at % 2);
+                row
+            })
+            .collect();
+        engine.save_chat_messages(&rows).unwrap();
+        let mut edited = rows[1].clone();
+        edited.message.body = "green".into();
+        engine.save_chat_message(&edited).unwrap();
+        engine.mark_message_deleted(&rows[2].message.id, 5).unwrap();
+        engine.messages.execute("UPDATE messages SET record = x'00' WHERE id = 'm0'", []).unwrap();
+        engine.messages.execute_batch(UNDO_V17).unwrap();
+        // Something in the way of the last step: the whole migration must be undone.
+        engine.messages.execute_batch("CREATE TABLE entity_presence(x);").unwrap();
+        drop(engine);
+
+        assert!(StorageEngine::open(directory.path(), 64).is_err());
+        let connection = Connection::open(directory.path().join("messages.sqlite3")).unwrap();
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 16);
+        assert!(connection.prepare("SELECT author_id FROM messages").is_err());
+        connection.execute_batch("DROP TABLE entity_presence;").unwrap();
+        drop(connection);
+
+        for _ in 0..2 {
+            let engine = StorageEngine::open(directory.path(), 64).unwrap();
+            let count = |sql: &str| engine.messages.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+            assert_eq!(count("PRAGMA user_version"), 17);
+            assert_eq!(count("SELECT count(*) FROM messages"), 2100);
+            // The unreadable record stays unknown.
+            assert_eq!(count("SELECT count(*) FROM messages WHERE author_id IS NULL AND id = 'm0'"), 1);
+            assert_eq!(count("SELECT count(*) FROM messages WHERE author_id = 'author0'"), 1049);
+            assert_eq!(count("SELECT count(*) FROM messages WHERE author_id = 'author1'"), 1050);
+            assert_eq!(engine.search("green", 5).unwrap().len(), 1);
+            assert_eq!(engine.message_edits(&rows[1].message.id).unwrap().len(), 1);
+            assert_eq!(engine.chat_message(&rows[2].message.id).unwrap().unwrap().deleted_at_ms, Some(5));
+        }
+    }
+
+    #[test]
+    fn both_ways_of_storing_a_message_keep_its_author() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut engine = StorageEngine::open(directory.path(), 64).unwrap();
+        let mut other = sample();
+        other.id.remote = "other".into();
+        engine.insert_missing_messages(&[other]).unwrap();
+        engine.upsert_message(&sample()).unwrap();
+        let known: i64 = engine
+            .messages
+            .query_row("SELECT count(*) FROM messages WHERE author_id = 'author'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(known, 2);
+    }
+
+    #[test]
+    fn vacuum_refuses_what_is_pointless_or_unsafe() {
+        const MIB: u64 = 1 << 20;
+        assert!(vacuum_refusal(10 * MIB, MIB - 1, None).unwrap().contains("нечего"));
+        assert!(vacuum_refusal(513 * MIB, 9 * MIB, None).unwrap().contains("слишком большая"));
+        assert!(vacuum_refusal(100 * MIB, 9 * MIB, Some(219 * MIB)).unwrap().contains("Мало места"));
+        assert_eq!(vacuum_refusal(100 * MIB, 9 * MIB, Some(220 * MIB)), None);
+
+        let directory = tempfile::tempdir().unwrap();
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        assert!(engine.vacuum().is_err());
+        engine.upsert_message(&sample()).unwrap();
+        engine
+            .messages
+            .execute_batch("CREATE TABLE junk(x); INSERT INTO junk VALUES(zeroblob(3000000)); DROP TABLE junk;")
+            .unwrap();
+        let pages = || engine.messages.pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0)).unwrap();
+        let before = pages();
+        engine.vacuum().unwrap();
+        assert!(pages() < before);
+        assert_eq!(engine.search("violet", 5).unwrap().len(), 1);
+    }
+
     #[test]
     fn a_v14_database_gets_the_events_log() {
         let directory = tempfile::tempdir().unwrap();
         drop(StorageEngine::open(directory.path(), 64).unwrap());
         let connection = Connection::open(directory.path().join("messages.sqlite3")).unwrap();
         // As a build before events_log left it.
+        connection.execute_batch(UNDO_V17).unwrap();
         connection
             .execute_batch("DROP TABLE events_log; DROP TABLE profile_seen; PRAGMA user_version=14;")
             .unwrap();
@@ -650,7 +842,40 @@ mod tests {
         engine.log_event(&ServiceId("telegram".into()), 1, "start", None, "").unwrap();
         assert_eq!(engine.events("start", 0).unwrap().len(), 1);
         let version: i64 = engine.messages.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 15);
+        assert_eq!(version, 17);
+    }
+
+    #[test]
+    fn a_v15_database_keeps_its_events_and_gets_their_indexes() {
+        let directory = tempfile::tempdir().unwrap();
+        let service = ServiceId("telegram".into());
+        let user = EntityId { service: service.clone(), remote: "7".into() };
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        engine.log_event(&service, 1, "bio", Some("7"), "").unwrap();
+        engine.presence_online(&user, 1).unwrap();
+        // As a build before the indexes left it.
+        engine.messages.execute_batch(UNDO_V17).unwrap();
+        engine
+            .messages
+            .execute_batch(
+                "DROP INDEX events_log_profile; DROP INDEX events_log_typing; DROP INDEX presence_log_seen;
+                 PRAGMA user_version=15;",
+            )
+            .unwrap();
+        drop(engine);
+
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        let count = |sql: &str| engine.messages.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("PRAGMA user_version"), 17);
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index'
+                 AND name IN ('events_log_profile', 'events_log_typing', 'presence_log_seen')"
+            ),
+            3
+        );
+        assert_eq!(count("SELECT count(*) FROM presence_log"), 1);
+        assert_eq!(engine.person_events(&user).unwrap().len(), 1);
     }
 
     #[test]
@@ -688,7 +913,7 @@ mod tests {
             .messages
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 15);
+        assert_eq!(version, 17);
         engine.log_event(&ServiceId("telegram".into()), 1, "start", None, "").unwrap();
         let mut expected = ChatMessage::from(message.clone());
         expected.edited_at_ms = Some(43);
@@ -812,6 +1037,84 @@ mod tests {
         let mut other = channel;
         other.service.0.push('2');
         assert!(search(false, &other).is_empty());
+    }
+
+    #[test]
+    fn search_finds_unfinished_and_separate_words_and_ignores_operators() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        let mut message = sample();
+        message.body = "Привет, как дела? Ещё трёхколёсный".into();
+        engine.upsert_message(&message).unwrap();
+        let found = |text: &str| engine.search(text, 5).unwrap().len();
+        for text in ["прив", "дела привет", "ещ", "еще", "ЕЩЁ", "трёхколёсный", "привет !!!", "\"привет\" (дела)", "при\0"] {
+            assert_eq!(found(text), 1, "{text}");
+        }
+        // Only the last word may be unfinished, and operators are plain words.
+        for text in ["прив дела", "привет OR нет", "NOT привет", "body:нет", "ривет", "\"", "*", "", " ? "] {
+            assert_eq!(found(text), 0, "{text}");
+        }
+    }
+
+    #[test]
+    fn messages_of_one_second_are_ordered_by_number_not_by_arrival() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        for prefix in ["message:", "message:-100:", ""] {
+            let mut row = ChatMessage::from(sample());
+            row.message.channel.remote = format!("chat{prefix}");
+            let id = |number: i32| EntityId { remote: format!("{prefix}{number}"), ..row.message.id.clone() };
+            // The chat list brings the last one first, history the others later.
+            for number in [11, 9, 10] {
+                let mut row = row.clone();
+                row.message.id = id(number);
+                engine.save_chat_message(&row).unwrap();
+            }
+            let page = |through: Option<&EntityId>| -> Vec<EntityId> {
+                engine.chat_page(&row.message.channel, through).unwrap().into_iter().map(|row| row.message.id).collect()
+            };
+            assert_eq!(page(None), [id(9), id(10), id(11)]);
+            assert_eq!(page(Some(&id(10))), [id(9), id(10)]);
+            assert_eq!(engine.recent_messages(&row.message.channel, 1).unwrap()[0].id, id(11));
+        }
+        let plan: String = engine
+            .messages
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT record FROM messages WHERE channel_service = '' AND channel_id = ''
+                 ORDER BY sent_at_ms DESC, length(id) DESC, id DESC LIMIT 1",
+            )
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(|line| line.unwrap() + "\n")
+            .collect();
+        // Only messages of one moment are sorted, not the whole chat.
+        assert!(plan.contains("messages_by_channel") && !plan.contains("FOR ORDER BY"), "{plan}");
+    }
+
+    #[test]
+    fn deleted_messages_are_found_between_two_others() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = StorageEngine::open(directory.path(), 64).unwrap();
+        let mut row = ChatMessage::from(sample());
+        let id = |number: i64| EntityId { remote: format!("message:{number}"), ..row.message.id.clone() };
+        let channel = row.message.channel.clone();
+        let ids: Vec<_> = (8..=12).map(id).collect();
+        for (at, id) in ids.iter().enumerate() {
+            row.message.id = id.clone();
+            // 9 and 10 share a moment.
+            row.message.sent_at_unix_ms = [80, 90, 90, 110, 120][at];
+            engine.save_chat_message(&row).unwrap();
+        }
+        for at in [0, 2, 4] {
+            engine.mark_message_deleted(&ids[at], 500).unwrap();
+        }
+        let found = |after: Option<&EntityId>, before: &EntityId| -> Vec<EntityId> {
+            engine.deleted_between(&channel, after, before).unwrap().into_iter().map(|row| row.message.id).collect()
+        };
+        assert_eq!(found(Some(&ids[1]), &ids[3]), [ids[2].clone()]);
+        assert_eq!(found(None, &ids[3]), [ids[0].clone(), ids[2].clone()]);
+        assert!(found(Some(&ids[2]), &ids[4]).is_empty(), "both ends stay out");
     }
 
     #[test]

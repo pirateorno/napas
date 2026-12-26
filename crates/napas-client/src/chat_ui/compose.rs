@@ -347,6 +347,8 @@ impl App {
                 self.status(cx, "Не удалось поставить изменение в очередь");
                 return;
             }
+            #[cfg(feature = "telegram")]
+            self.chat.attachment_drafts.edits.insert(id.clone(), body.into());
             self.chat.saving.insert(id);
             self.stop_typing(cx);
             self.ui.redraw(cx);
@@ -443,6 +445,9 @@ impl App {
             self.close_stickers(cx);
             if suggestion {
                 self.ui.text_input(cx, ids!(draft)).set_text(cx, "");
+            }
+            if suggestion || !sending_sticker {
+                // The stored copy goes too, or the sent text comes back after a restart.
                 self.save_open_draft(cx);
             }
             self.sync_suggestions(cx);
@@ -451,6 +456,17 @@ impl App {
             self.refresh_chat(cx);
         } else {
             self.ui.redraw(cx);
+        }
+        self.leave_anchor(cx);
+    }
+
+    /// Writing in a chat opened at an old message returns to its end, or the answer stays unseen.
+    pub(super) fn leave_anchor(&mut self, cx: &mut Cx) {
+        if self.chat.anchor.is_some()
+            && !self.chat.pending.is_empty()
+            && let Some(channel) = self.chat.channel.clone()
+        {
+            self.open_latest(cx, channel);
         }
     }
 

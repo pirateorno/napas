@@ -210,6 +210,15 @@ pub enum Request {
     /// Download a video for the Lightbox player: revision, channel, message, spoiler.
     #[cfg(feature = "telegram")]
     Video(u64, EntityId, EntityId, Option<i64>),
+    /// A story for the Lightbox: revision, whose, its id, whether it is a video.
+    #[cfg(feature = "telegram")]
+    Story(u64, EntityId, i32, bool),
+    /// Who has active stories, for the row above the chats.
+    #[cfg(feature = "telegram")]
+    StoryFeed,
+    /// The stories of one of them, to open.
+    #[cfg(feature = "telegram")]
+    PeerStories(EntityId),
     /// Download and decode a voice note: channel, message.
     #[cfg(feature = "telegram")]
     Voice(EntityId, EntityId),
@@ -338,6 +347,28 @@ pub enum Request {
     /// Presence tracker: start/stop watching a person (None only asks), answered with the log.
     #[cfg(feature = "telegram")]
     Presence(EntityId, Option<bool>),
+    /// What is known of these people, for the board; also starts or stops watching them (None only asks).
+    #[cfg(feature = "telegram")]
+    PersonLogs(Vec<EntityId>, Option<bool>),
+    /// What at least two of these people share in the stored messages and member lists.
+    #[cfg(feature = "telegram")]
+    Intersections(Vec<EntityId>),
+    /// What these people did since a time in ms.
+    #[cfg(feature = "telegram")]
+    Timeline(Vec<EntityId>, i64),
+    /// Keeps a file from disk in the archive.
+    #[cfg(feature = "telegram")]
+    ArchiveFile(PathBuf),
+    /// Keeps the media of a stored message in the archive, downloading it if needed.
+    #[cfg(feature = "telegram")]
+    ArchiveMedia(EntityId),
+    /// Reads a file of the archive by its blob.
+    #[cfg(feature = "telegram")]
+    ArchiveRead(String),
+    #[cfg(feature = "telegram")]
+    Vacuum,
+    #[cfg(feature = "telegram")]
+    ArchiveSize,
     #[cfg(feature = "telegram")]
     /// Mutes until a unix time: 0 unmutes, `i32::MAX` is forever.
     MuteChat(EntityId, i32),
@@ -345,7 +376,34 @@ pub enum Request {
     ArchiveChat(EntityId, bool),
 }
 
+/// All of one person that Napas has kept: nothing here is asked from the network.
+#[cfg(feature = "telegram")]
+pub(crate) struct PersonLog {
+    pub(crate) user: EntityId,
+    pub(crate) watched: bool,
+    /// The last 90 days.
+    pub(crate) spans: Vec<napas_core::storage::OnlineSpan>,
+    /// Profile changes and typing, up to 90 days, oldest first.
+    pub(crate) events: Vec<napas_core::storage::LoggedEvent>,
+}
+
+/// A file the archive has just taken in.
+#[cfg(feature = "telegram")]
+pub(crate) struct ArchivedFile {
+    /// The message it belongs to; `None` for a file from disk.
+    pub(crate) message: Option<EntityId>,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) image: bool,
+    pub(crate) blob: String,
+    /// The Telegram account whose archive holds it.
+    pub(crate) account: String,
+}
+
 pub enum Response {
+    /// Unread chats of the service that is not open, for the home page.
+    #[cfg(feature = "telegram")]
+    Unread(Vec<Unread>),
     Cache(ChatResult<u64>),
     ModuleStatus(String),
     #[cfg(feature = "telegram")]
@@ -354,6 +412,9 @@ pub enum Response {
     /// Every stored reminder as (due in ms, chat, message, text), soonest first.
     #[cfg(feature = "telegram")]
     Reminders(Vec<(i64, EntityId, EntityId, String)>),
+    /// Messages Telegram says are deleted, stored here or not, whichever service is open.
+    #[cfg(feature = "telegram")]
+    Deleted(Vec<EntityId>),
     Ready(Box<StateSnapshot>),
     Opened(
         u64,
@@ -428,9 +489,30 @@ pub enum Response {
     /// A chat's profile card, or why it could not be loaded.
     #[cfg(feature = "telegram")]
     Profile(EntityId, Result<Box<napas_telegram::ProfileCard>, String>),
-    /// Whether the person is watched and their online sessions in the last 24 hours.
+    /// Whether the person is watched and their online sessions in the last 14 days.
     #[cfg(feature = "telegram")]
     Presence(EntityId, bool, Vec<napas_core::storage::OnlineSpan>),
+    /// Also when Napas itself was closed or offline in the last 90 days.
+    #[cfg(feature = "telegram")]
+    PersonLogs(ChatResult<(Vec<PersonLog>, Vec<napas_core::storage::OnlineSpan>)>),
+    #[cfg(feature = "telegram")]
+    Intersections(ChatResult<Vec<napas_core::storage::Meeting>>),
+    #[cfg(feature = "telegram")]
+    Timeline(ChatResult<Vec<(EntityId, Vec<napas_core::storage::TimelineEvent>)>>),
+    #[cfg(feature = "telegram")]
+    Archived(ChatResult<ArchivedFile>),
+    #[cfg(feature = "telegram")]
+    ArchiveRead(String, ChatResult<Vec<u8>>),
+    #[cfg(feature = "telegram")]
+    Vacuumed(ChatResult<()>),
+    #[cfg(feature = "telegram")]
+    ArchiveSize(ChatResult<u64>),
+    /// The log noticed a new name, @username, bio or photo of this person.
+    #[cfg(feature = "telegram")]
+    PersonChanged(EntityId),
+    /// The id of the signed-in account, each time Telegram goes live.
+    #[cfg(feature = "telegram")]
+    TelegramAccount(String),
     /// Profile photos of a chat, newest first, for the profile header.
     #[cfg(feature = "telegram")]
     ProfilePhotos(EntityId, Vec<makepad_widgets::image_cache::ImageBuffer>),
@@ -475,6 +557,13 @@ pub enum Response {
     Voice(EntityId, ChatResult<std::sync::Arc<[f32]>>),
     #[cfg(feature = "telegram")]
     Gallery(u64, ChatResult<napas_telegram::GalleryPage>),
+    #[cfg(feature = "telegram")]
+    StoryFeed(ChatResult<Vec<napas_telegram::StoryPeer>>),
+    #[cfg(feature = "telegram")]
+    StoriesChanged,
+    /// Whose stories, the stories and the first unseen one.
+    #[cfg(feature = "telegram")]
+    PeerStories(EntityId, ChatResult<(Vec<napas_telegram::Story>, usize)>),
     #[cfg(feature = "telegram")]
     Suggested(String, ChatResult<Vec<napas_telegram::PackSticker>>),
     #[cfg(feature = "telegram")]
@@ -525,6 +614,55 @@ pub enum Response {
 pub(super) struct DecodedPostPreview {
     pub image: Option<makepad_widgets::image_cache::ImageBuffer>,
     pub link: Option<napas_telegram::LinkPreview>,
+    /// Why there is no sharp picture; `image` is then the blurred one or none.
+    pub failed: Option<String>,
+}
+
+/// A chat with unread messages, for the home page.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Unread {
+    pub channel: EntityId,
+    pub name: String,
+    pub body: String,
+    pub count: u32,
+    pub at: i64,
+    /// The chat's type and its own mute, sent by the Telegram worker: the UI has no dialogs then.
+    #[cfg(feature = "telegram")]
+    pub kind: napas_core::model::ChannelKind,
+    #[cfg(feature = "telegram")]
+    pub mute_until: Option<i32>,
+}
+
+/// Unread chats without topics: their forum counts them.
+pub(crate) fn unread_chats(snapshot: &StateSnapshot) -> Vec<Unread> {
+    snapshot
+        .read_states
+        .iter()
+        .filter_map(|read| {
+            let count = read.unread_count.unwrap_or(0).max(read.mention_count);
+            #[cfg(feature = "telegram")]
+            if read.channel.service.0 == "telegram" && napas_telegram::split_topic(&read.channel).is_some() {
+                return None;
+            }
+            let channel = snapshot.channels.iter().find(|channel| count > 0 && channel.id == read.channel)?;
+            let last = snapshot
+                .recent_messages
+                .iter()
+                .filter(|message| message.channel == channel.id)
+                .max_by_key(|message| message.sent_at_unix_ms);
+            Some(Unread {
+                channel: channel.id.clone(),
+                name: channel.name.clone(),
+                body: last.map(|message| message.body.clone()).unwrap_or_default(),
+                count,
+                at: last.map_or(0, |message| message.sent_at_unix_ms),
+                #[cfg(feature = "telegram")]
+                kind: channel.kind.clone(),
+                #[cfg(feature = "telegram")]
+                mute_until: None,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn modules(profile: &Path) -> [bool; 2] {
@@ -612,10 +750,24 @@ fn start_worker(
                 worker.send(telegram::Command::WarmUp);
                 worker
             });
+        // What the home page last got about Discord while Telegram is open, and when that was checked.
+        #[cfg(all(feature = "telegram", feature = "discord-login"))]
+        let mut away: (Option<Vec<Unread>>, Option<std::time::Instant>) = (None, None);
         loop {
             #[cfg(feature = "discord-login")]
             let request = if let Some(live) = &mut live {
                 live.drain(&output);
+                #[cfg(feature = "telegram")]
+                if active == Service::Discord {
+                    away = (None, None);
+                } else if away.1.is_none_or(|checked| checked.elapsed() >= telegram::WAKE_POLL) {
+                    away.1 = Some(std::time::Instant::now());
+                    let unread = unread_chats(live.cache.state());
+                    if away.0.as_ref() != Some(&unread) {
+                        away.0 = Some(unread.clone());
+                        let _ = output.send(Response::Unread(unread));
+                    }
+                }
                 match recv.recv_timeout(std::time::Duration::from_millis(20)) {
                     Ok(request) => request,
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -748,10 +900,20 @@ fn start_worker(
                     continue;
                 }
                 Request::Select(_) => continue,
-                // Whichever service is open: reminders belong to the Telegram store.
-                request @ Request::ReminderShown(..) => {
-                    if let Some(worker) = &tg {
-                        worker.send_chat(request);
+                // Whichever service is open: these belong to the Telegram store.
+                request @ (Request::ReminderShown(..)
+                | Request::PersonLogs(..)
+                | Request::Intersections(..)
+                | Request::Timeline(..)
+                | Request::ArchiveFile(..)
+                | Request::ArchiveMedia(..)
+                | Request::ArchiveRead(..)
+                | Request::Vacuum
+                | Request::ArchiveSize
+                | Request::DialogPhoto(..)) => {
+                    match &tg {
+                        Some(worker) => worker.send_chat(request),
+                        None => telegram::refuse(request, &output),
                     }
                     continue;
                 }
@@ -773,7 +935,6 @@ fn start_worker(
                 | Request::Voice(..)
                 | Request::SendVoice(..)
                 | Request::SendRound(..)
-                | Request::DialogPhoto(..)
                 | Request::Translate(..)
                 | Request::OpenLink(..)
                 | Request::JoinLink(..)
@@ -784,6 +945,8 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::StoryFeed
+                | Request::PeerStories(_)
                 | Request::OwnProfile(_)
                 | Request::Account(_)
                 | Request::AccountSettings(_)
@@ -816,7 +979,7 @@ fn start_worker(
                 | Request::SendMedia(..)
                 | Request::CancelUpload(_)
                 | Request::FullPhoto(..)
-                | Request::Video(..)
+                | Request::Video(..) | Request::Story(..)
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
@@ -844,6 +1007,11 @@ fn start_worker(
                     let Some(local) = &local else { continue };
                     live = None;
                     last_warning = None;
+                    #[cfg(feature = "telegram")]
+                    if active == Service::Telegram {
+                        away = (None, None);
+                        let _ = output.send(Response::Unread(Vec::new()));
+                    }
                     if let Some(connection) = connection {
                         let (client, ready) = *connection;
                         match network::Live::open(&profile, client, ready, bus.clone()) {
@@ -870,10 +1038,17 @@ fn start_worker(
             if active == Service::Telegram {
                 if let Some(worker) = &tg {
                     worker.send_chat(request);
+                } else if let Request::MessageEdits(number, _) = request {
+                    let _ = output.send(Response::MessageEdits(number, Err("Telegram не подключён".into())));
                 }
                 continue;
             }
-            let Some(local) = &mut local else { continue };
+            let Some(local) = &mut local else {
+                if let Request::MessageEdits(number, _) = request {
+                    let _ = output.send(Response::MessageEdits(number, Err("Discord не подключён".into())));
+                }
+                continue;
+            };
             #[cfg(feature = "discord-login")]
             let request = match &mut live {
                 Some(live) => {
@@ -909,6 +1084,8 @@ fn start_worker(
                 | Request::CreateTopic(..)
                 | Request::OpenComments(..)
                 | Request::Profile(_)
+                | Request::StoryFeed
+                | Request::PeerStories(_)
                 | Request::OwnProfile(_)
                 | Request::Account(_)
                 | Request::AccountSettings(_)
@@ -941,7 +1118,7 @@ fn start_worker(
                 | Request::SendMedia(..)
                 | Request::CancelUpload(_)
                 | Request::FullPhoto(..)
-                | Request::Video(..)
+                | Request::Video(..) | Request::Story(..)
                 | Request::MuteChat(..)
                 | Request::ClearMentions(..)
                 | Request::MarkRead(..)
@@ -949,6 +1126,14 @@ fn start_worker(
                 | Request::MarkUnread(..)
                 | Request::MarkFolderRead(..)
                 | Request::Presence(..)
+                | Request::PersonLogs(..)
+                | Request::Intersections(..)
+                | Request::Timeline(..)
+                | Request::ArchiveFile(..)
+                | Request::ArchiveMedia(..)
+                | Request::ArchiveRead(..)
+                | Request::Vacuum
+                | Request::ArchiveSize
                 | Request::UnpinAll(..)
                 | Request::DeleteDialog(..)
                 | Request::ClearHistory(..)
@@ -1039,6 +1224,7 @@ pub(crate) fn profile() -> PathBuf {
 }
 
 /// Per-user app data: never `%TEMP%`, which other tools clean and other users may read.
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn base_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("XDG_DATA_HOME"))
@@ -1079,8 +1265,10 @@ fn disk_cache(profile: &Path, clear: bool, owned: Option<&Path>) -> ChatResult<u
             }
         }
     }
-    for directory in directories.iter().map(PathBuf::as_path).chain([profile]) {
-        for entry in read_cache_dir(&directory.join("media"))?
+    let media = directories.iter().map(|directory| directory.join("media"));
+    // `map`: tiles of the map in the location form.
+    for directory in media.chain([profile.join("media"), profile.join("map")]) {
+        for entry in read_cache_dir(&directory)?
             .into_iter()
             .flatten()
         {

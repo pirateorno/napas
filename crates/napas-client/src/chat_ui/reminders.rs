@@ -32,21 +32,23 @@ fn due_ms(now: &jiff::ZonedDateTime, delay: Delay) -> Option<i64> {
 }
 
 impl App {
-    pub(super) fn open_reminder(&mut self, cx: &mut Cx, channel: EntityId, id: EntityId) {
-        if self.vault_locked() || !self.chat.enabled(Service::Telegram) {
+    /// Opens a chat of either service, switching to its service first when needed.
+    pub(super) fn open_in_service(&mut self, cx: &mut Cx, channel: EntityId, id: Option<EntityId>) {
+        let service = if channel.service.0 == "telegram" { Service::Telegram } else { Service::Discord };
+        if self.vault_locked() || !self.chat.enabled(service) {
             return;
         }
         self.close_lightbox(cx);
-        if !self.chat.is_telegram() || self.chat.reopen_service {
-            self.select_service(cx, Service::Telegram);
-            if self.chat.is_telegram() {
+        if self.chat.service != service || self.chat.reopen_service {
+            self.select_service(cx, service);
+            if self.chat.service == service {
                 self.chat.reminder_target = Some((channel, id));
             }
         } else {
             if self.chat.home {
                 self.show_home(cx, false);
             }
-            self.open_chat(cx, channel, Some(id));
+            self.open_chat(cx, channel, id);
         }
     }
 

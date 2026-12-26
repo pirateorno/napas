@@ -80,7 +80,7 @@ impl StorageEngine {
         preview: &str,
     ) -> Result<(), StorageError> {
         self.messages.execute(
-            "INSERT INTO reminders (due_ms, service, channel_id, message_id, preview)
+            "INSERT OR REPLACE INTO reminders (due_ms, service, channel_id, message_id, preview)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 due_ms,
@@ -217,6 +217,10 @@ fn reminders_survive_reopen_until_removed() {
     store
         .save_reminder(&channel, &id("message:1"), 200, "later")
         .unwrap();
+    store
+        .save_reminder(&channel, &id("message:2"), 100, "first draft")
+        .unwrap();
+    // «Завтра» pressed twice is the same reminder, not an error.
     store
         .save_reminder(&channel, &id("message:2"), 100, "first")
         .unwrap();

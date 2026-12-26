@@ -34,6 +34,7 @@ pub struct SessionKeyring {
     #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
     entry: keyring::Entry,
     file: Option<std::path::PathBuf>,
+    remote: bool,
 }
 
 impl SessionKeyring {
@@ -69,27 +70,28 @@ impl SessionKeyring {
             let entry = store
                 .and_then(|store| store.build(service, profile, None))
                 .map_err(keyring_error)?;
-            Ok(Self { entry, file: None })
+            Ok(Self { entry, file: None, remote })
         }
         #[cfg(not(any(windows, target_os = "macos", target_os = "ios", target_os = "linux")))]
         Err(SessionConfigError::UnsupportedKeyring)
     }
 
-    /// Keeps the secret in `file` inside the open vault instead of the OS store.
+    /// Keeps the secret in `file` inside the open vault instead of the OS store; the loopback
+    /// bench gets its own file beside it.
     pub fn sealed_at(mut self, file: std::path::PathBuf) -> Self {
-        self.file = Some(file);
+        self.file = Some(if self.remote { file } else { file.with_extension("loopback.token") });
         self
     }
 
-    /// The vault file, when it is the store to use now.
-    fn vault_file(&self) -> Option<&Path> {
-        self.file.as_deref().filter(|_| napas_core::vault::is_open())
+    /// The vault file, when it is the store to use now; an error once the vault is locked.
+    fn vault_file(&self) -> Result<Option<&Path>, SessionConfigError> {
+        napas_core::vault::secret_file(self.file.as_deref()).map_err(|_| SessionConfigError::Keyring)
     }
 
     /// The raw secret: from the vault file, else the OS store (moved into the vault if open).
     #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
     fn secret(&self) -> Result<zeroize::Zeroizing<Vec<u8>>, SessionConfigError> {
-        let Some(file) = self.vault_file() else {
+        let Some(file) = self.vault_file()? else {
             return Ok(zeroize::Zeroizing::new(self.entry.get_secret().map_err(keyring_error)?));
         };
         if let Some(secret) = napas_core::vault::load_secret(file).map_err(|_| SessionConfigError::Keyring)? {
@@ -105,7 +107,7 @@ impl SessionKeyring {
 
     pub fn save(&self, authorization: &str) -> Result<(), SessionConfigError> {
         authorization_header(authorization.as_bytes())?;
-        if let Some(file) = self.vault_file() {
+        if let Some(file) = self.vault_file()? {
             return napas_core::vault::save_secret(file, authorization.as_bytes()).map_err(|_| SessionConfigError::Keyring);
         }
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
@@ -147,7 +149,7 @@ impl SessionKeyring {
     }
 
     pub fn remove(&self) -> Result<(), SessionConfigError> {
-        if let Some(file) = self.vault_file() {
+        if let Some(file) = self.vault_file()? {
             napas_core::vault::remove_secret(file).map_err(|_| SessionConfigError::Keyring)?;
         }
         #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "linux"))]
@@ -451,4 +453,15 @@ mod gateway_url_tests {
         assert!(!check("wss://gateway.discord.gg/#frag"));
         assert!(!check("wss://gateway.discord.gg.evil.com"));
     }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+#[test]
+fn the_bench_never_gets_the_remote_token_file() {
+    let file = |remote| {
+        let keyring = SessionKeyring::for_mode("test", remote).unwrap();
+        keyring.sealed_at("persona/discord.token".into()).file.unwrap()
+    };
+    assert_eq!(file(true), Path::new("persona/discord.token"));
+    assert_eq!(file(false), Path::new("persona/discord.loopback.token"));
 }

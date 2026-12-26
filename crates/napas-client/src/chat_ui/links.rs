@@ -16,6 +16,8 @@ pub(super) struct LinkUi {
     invite: Option<(String, String)>,
     /// The link being resolved or joined.
     pending: Option<String>,
+    /// The chat that was open when `pending` was asked for.
+    from: Option<EntityId>,
 }
 
 impl LinkUi {
@@ -41,6 +43,7 @@ impl App {
             return false;
         }
         if self.chat.links.pending.as_deref() == Some(url) {
+            self.chat.links.from = self.chat.channel.clone();
             return true;
         }
         if !self.chat.send(Request::OpenLink(url.to_owned())) {
@@ -48,6 +51,7 @@ impl App {
             return true;
         }
         self.chat.links.pending = Some(url.to_owned());
+        self.chat.links.from = self.chat.channel.clone();
         self.status(cx, "Открываю ссылку…");
         true
     }
@@ -62,6 +66,8 @@ impl App {
             return;
         }
         self.chat.links.pending = None;
+        // A slow answer must not pull the user out of a chat opened since.
+        let moved = self.chat.links.from.take() != self.chat.channel;
         match result {
             Ok(LinkTarget::Chat {
                 channel,
@@ -74,8 +80,16 @@ impl App {
                 } else {
                     self.chat.links.previews.insert(channel.id.clone(), url);
                 }
-                self.status(cx, "");
-                self.open_chat(cx, channel.id, message);
+                if moved {
+                    self.status(cx, "Чат по ссылке найден, но вы уже в другом чате");
+                    self.refresh_chat(cx);
+                } else {
+                    self.status(cx, "");
+                    self.open_chat(cx, channel.id, message);
+                }
+            }
+            Ok(LinkTarget::Invite { .. }) if moved => {
+                self.status(cx, "Ссылка не открыта: вы уже в другом чате");
             }
             Ok(LinkTarget::Invite {
                 title,
@@ -136,6 +150,7 @@ impl App {
         }
         if self.chat.send(Request::JoinLink(link.clone())) {
             self.chat.links.pending = Some(link);
+            self.chat.links.from = self.chat.channel.clone();
             self.status(cx, "Вступаю…");
         } else {
             self.status(cx, "Не удалось поставить вступление в очередь");
@@ -253,5 +268,37 @@ mod tests {
         );
         assert!(!app.chat.links.preview(&channel.id));
         assert!(app.chat.links.invite.is_none());
+    }
+
+    #[test]
+    fn a_late_link_does_not_leave_the_chat_opened_since() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut app = crate::test_app(&mut cx);
+        let (send, receive) = std::sync::mpsc::sync_channel(8);
+        app.chat.outgoing = Some(send);
+        app.chat.service = Service::Telegram;
+        let id = |remote: &str| EntityId {
+            service: napas_core::model::ServiceId("telegram".into()),
+            remote: remote.into(),
+        };
+        let channel = UnifiedChannel {
+            id: id("linked"),
+            guild: None,
+            parent: None,
+            name: "Клуб".into(),
+            kind: ChannelKind::Direct,
+            participants: Vec::new(),
+            position: None,
+            topic: None,
+        };
+        app.chat.snapshot.channels.push(channel.clone());
+        app.chat.channel = Some(id("before"));
+        let url = "https://t.me/durov".to_string();
+        assert!(app.follow_link(&mut cx, &url));
+        app.chat.channel = Some(id("since"));
+        let target = LinkTarget::Chat { channel, member: true, message: None };
+        app.link_resolved(&mut cx, url, Ok(target));
+        assert_eq!(app.chat.channel, Some(id("since")));
+        assert!(!receive.try_iter().any(|request| matches!(request, Request::Open(..))));
     }
 }

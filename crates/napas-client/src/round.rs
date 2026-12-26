@@ -276,6 +276,18 @@ impl RoundEncoder {
 /// Removes MP4s a crash or `process::exit` left in the temp folder (Drop never ran for them).
 /// Files younger than ten minutes are spared: they may be another Napas instance recording.
 pub(crate) fn sweep_leftovers() {
+    sweep_videos(&std::env::temp_dir(), |pid, meta| {
+        #[cfg(windows)]
+        {
+            let _ = meta;
+            !crate::guard::process_running(pid)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pid;
+            meta.modified().is_ok_and(|time| time.elapsed().is_ok_and(|age| age.as_secs() > 24 * 60 * 60))
+        }
+    });
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -290,14 +302,48 @@ pub(crate) fn sweep_leftovers() {
     }
 }
 
+/// The process that wrote `makepad_video_<pid>_<hex id>.<ext>`: Makepad's player stages an
+/// in-memory video there in plain text and deletes it only when the player closes.
+fn video_owner(name: &str) -> Option<u32> {
+    let (pid, rest) = name.strip_prefix("makepad_video_")?.split_once('_')?;
+    let (id, extension) = rest.split_once('.')?;
+    let made_by_makepad = pid.bytes().all(|byte| byte.is_ascii_digit())
+        && !id.is_empty()
+        && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !extension.is_empty()
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    pid.parse().ok().filter(|_| made_by_makepad)
+}
+
+/// Deletes the staged videos in `dir` that `stale` picks. Links are left alone.
+fn sweep_videos(dir: &std::path::Path, stale: impl Fn(u32, &std::fs::Metadata) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let Some(pid) = video_owner(&entry.file_name().to_string_lossy()) else { continue };
+        // The entry's own metadata: a link is not followed.
+        if entry.metadata().is_ok_and(|meta| meta.is_file() && stale(pid, &meta)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// The MP4 being written now, for [`remove_current`].
 static RECORDING: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
-/// Deletes the MP4 in progress; called right before `process::exit`, which skips its Drop.
+/// Deletes the MP4 in progress and the videos open in the player; called right before
+/// `process::exit`, which skips their Drop. A video Windows still locks goes at the next start.
 pub(crate) fn remove_current() {
     if let Some(path) = RECORDING.lock().ok().and_then(|mut path| path.take()) {
         let _ = std::fs::remove_file(path);
     }
+    sweep_videos(&std::env::temp_dir(), |pid, _| pid == std::process::id());
+}
+
+/// Fits the audio to `length` samples of video. The microphone opens before the camera's first
+/// frame and both stop together, so the excess is at the front.
+fn fit_audio(samples: &mut Vec<f32>, length: usize) {
+    samples.drain(..samples.len().saturating_sub(length));
+    samples.resize(length, 0.0);
 }
 
 fn encode(inbox: Receiver<Message>) {
@@ -397,7 +443,7 @@ fn finish(
     } else {
         Vec::new()
     };
-    samples.resize((seconds * f64::from(AUDIO_RATE)) as usize, 0.0);
+    fit_audio(&mut samples, (seconds * f64::from(AUDIO_RATE)) as usize);
     let pcm: Vec<i16> = samples
         .iter()
         .map(|sample| (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
@@ -512,6 +558,38 @@ mod tests {
             ],
         );
         assert!(!square_nv12(&mjpeg, 2, &mut out));
+    }
+
+    #[test]
+    fn audio_before_the_first_frame_is_dropped_and_short_audio_is_padded() {
+        let mut long = vec![1.0, 2.0, 3.0, 4.0];
+        fit_audio(&mut long, 3);
+        assert_eq!(long, [2.0, 3.0, 4.0]);
+        let mut short = vec![1.0];
+        fit_audio(&mut short, 3);
+        assert_eq!(short, [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn only_staged_videos_of_ended_processes_are_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "makepad_video_7_1f.mp4",
+            "makepad_video_8_1f.mp4",
+            "makepad_video_7_notes.mp4",
+            "makepad_video_7.mp4",
+            "my_makepad_video_7_1.mp4",
+        ];
+        for name in names {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.path().join("makepad_video_7_2.mp4")).unwrap();
+        sweep_videos(dir.path(), |pid, _| pid == 7);
+        assert!(!dir.path().join(names[0]).exists());
+        assert!(names[1..].iter().all(|name| dir.path().join(name).exists()));
+        assert!(dir.path().join("makepad_video_7_2.mp4").exists());
+        #[cfg(windows)]
+        assert!(crate::guard::process_running(std::process::id()));
     }
 
     /// Encodes through the real platform encoder (Media Foundation on Windows).

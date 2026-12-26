@@ -1,4 +1,11 @@
 ﻿mod chat_ui;
+#[cfg_attr(not(feature = "telegram"), allow(dead_code))] // only Telegram has the events it shows
+mod board_timeline;
+mod board_view;
+#[cfg_attr(not(feature = "telegram"), allow(dead_code))] // only Telegram has an online history
+mod online_chart;
+#[cfg_attr(not(all(windows, feature = "link-inspector")), allow(dead_code))] // else nothing loads its tiles
+mod map_view;
 mod chat_worker;
 #[cfg(all(windows, feature = "telegram"))]
 mod island_window;
@@ -6,6 +13,8 @@ mod island_window;
 mod spotify_worker;
 #[cfg(all(windows, feature = "link-inspector"))]
 mod link_worker;
+#[cfg(all(windows, feature = "link-inspector"))]
+mod map_worker;
 mod skin;
 mod login_ui;
 mod login_worker;
@@ -541,6 +550,23 @@ script_mod! {
         }
     }
 
+    // A face with the ring of its stories, grey once they are seen.
+    let StoryFace = View{
+        width: 52, height: 52, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }, show_bg: true
+        draw_bg +: {
+            seen: uniform(0.0)
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                let center = self.rect_size * 0.5;
+                sdf.circle(center.x, center.y, min(center.x, center.y) - 1.5);
+                sdf.stroke(mix(mix(#x3ddc84, #x3b9ff0, self.pos.y), #x7488a0, self.seen), 1.8);
+                return sdf.result;
+            }
+        }
+        face := Avatar{ width: 44, height: 44 }
+    }
+    let SmallStoryFace = StoryFace{ width: 28, height: 28, visible: false, margin: Inset{ left: -9 }, face := Avatar{ width: 23, height: 23 } }
+
     let CustomEmoji = #(chat_ui::custom_emoji::CustomEmoji::register_widget(vm)){
         width: Fit, height: Fit
         image: Image{ width: 18, height: 18, fit: Stretch }
@@ -893,12 +919,48 @@ script_mod! {
         draw_bg +: { color: #0000, border_radius: 9.0 }
     }
 
-    let AlbumTile = View{
-        flow: Overlay, event_order: EventOrder.Up, show_bg: true, draw_bg +: { color: (C_SURFACE_RAISED) }
+    // One line of the bot's keyboard under the composer.
+    let KeyButton = BotButton{
+        visible: false, height: 38
+        draw_bg +: { color: (C_SURFACE_RAISED) }
+        draw_text +: { color: (C_TEXT), color_focus: (C_TEXT) }
+    }
+    let BotKeyRow = View{
+        visible: false, width: Fill, height: Fit, flow: Right, spacing: 6, margin: Inset{ bottom: 4 }
+        key0 := KeyButton{} key1 := KeyButton{} key2 := KeyButton{} key3 := KeyButton{}
+        key4 := KeyButton{} key5 := KeyButton{} key6 := KeyButton{} key7 := KeyButton{}
+    }
+
+    let AlbumTile = RoundedView{
+        flow: Overlay, event_order: EventOrder.Up, draw_bg +: { color: (C_SURFACE_RAISED), border_radius: 6.0 }
         art := Image{width: Fill, height: Fill, fit: Biggest, draw_bg +: { border_radius: 6.0 }}
         open_photo := ChatAction{width: Fill, height: Fill, text: ""}
     }
 
+    let FileButton = RoundAction{
+        width: 40, height: 40, text: "Скачать"
+        icon_walk: Walk{ width: 18, height: 18 }
+        draw_bg +: {
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                sdf.circle(self.rect_size.x * 0.5, self.rect_size.y * 0.5, self.rect_size.x * 0.5 - 0.5);
+                sdf.fill(mix(mix(#358ad5, #489aec, max(self.hover, self.focus)), #277ab9, self.down));
+                return sdf.result;
+            }
+        }
+        draw_icon +: { color: #ffffff, svg: crate_resource("self:resources/icons/download.svg") }
+    }
+    // One more file of the same post.
+    let FileLine = View{
+        visible: false, width: Fill, height: Fit, flow: Right, spacing: 10, align: Align{ y: 0.5 }
+        margin: Inset{ top: 8 }
+        View{ width: 40, height: 40, file_save := FileButton{} }
+        View{
+            width: Fill, height: Fit, flow: Down, spacing: 4
+            file_name := StrongLabel{ width: Fill, flow: Right }
+            file_size := SmallLabel{ width: Fill }
+        }
+    }
     let MessageMedia = View{
         visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
         reveal_media := ChatAction{
@@ -959,6 +1021,7 @@ script_mod! {
         document_card := View{
             visible: false, width: Fill, height: Fit, flow: Right, spacing: 10
             align: Align{ y: 0.5 }
+            file_slot := View{ visible: false, width: 40, height: 40, document_save := FileButton{} }
             voice_play := RoundAction{
                 visible: false, width: 40, height: 40, text: ""
                 icon_walk: Walk{ width: 16, height: 16 }
@@ -979,8 +1042,16 @@ script_mod! {
                 document_size := SmallLabel{ width: Fill }
             }
             voice_speed := ChatAction{ visible: false, text: "1x", height: 30 }
-            document_save := ChatAction{ text: "Скачать", height: 30 }
         }
+        file_1 := FileLine{}
+        file_2 := FileLine{}
+        file_3 := FileLine{}
+        file_4 := FileLine{}
+        file_5 := FileLine{}
+        file_6 := FileLine{}
+        file_7 := FileLine{}
+        file_8 := FileLine{}
+        file_9 := FileLine{}
         poll_card := View{
             visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
             poll_question := StrongLabel{ width: Fill, flow: Right{wrap: true} }
@@ -1122,9 +1193,131 @@ script_mod! {
         draw_text +: { color: (C_TEXT), color_disabled: (C_TEXT_3), text_style +: { font_size: 11.5 } }
     }
 
+    set_type_default() do #(crate::board_view::DrawBoardCard::script_shader(vm)){ ..mod.draw.DrawQuad }
+    set_type_default() do #(crate::board_view::DrawBoardPhoto::script_shader(vm)){ ..mod.draw.DrawQuad }
+    set_type_default() do #(crate::board_view::DrawBoardGrid::script_shader(vm)){ ..mod.draw.DrawQuad }
+    let BoardCanvas = #(crate::board_view::BoardView::register_widget(vm)){
+        width: Fill, height: Fill
+        corner: #(skin::pick(6.0, 1.0, 2.0))
+        line_color: #(skin::color(0x85c7ff, 0x3b7de0, 0x00a0a0, 0x000080, 0x6fb0ea, 0xffffff)) // C_ACCENT, but white on the blue of Aero
+        draw_grid +: {
+            dot: uniform(C_TEXT_3)
+            pixel: fn() {
+                let p = self.pos * self.rect_size - vec2(self.offset_x, self.offset_y) + vec2(self.step * 0.5, self.step * 0.5);
+                let cell = fract(p / self.step) * self.step - vec2(self.step * 0.5, self.step * 0.5);
+                let a = (1.0 - smoothstep(0.7, 1.7, length(cell))) * 0.45;
+                return vec4(self.dot.rgb * a, a);
+            }
+        }
+        draw_card +: {
+            face: uniform(C_SURFACE)
+            note: uniform(#(skin::color(0x4a4326, 0xfff3c4, 0x3a3a28, 0xffffe1, 0x454026, 0xfffbd6)))
+            rim: uniform(C_LINE)
+            focus: uniform(C_ACCENT)
+            round_face: uniform(C_PRIMARY)
+            retro: uniform(RETRO)
+            dark: uniform(DARK)
+            pixel: fn() {
+                let p = self.pos * self.rect_size;
+                let sdf = Sdf2d.viewport(p);
+                let keep = 1.0 - self.dim * 0.6; // the surface stays solid, so that a dimmed text is still read
+                if self.kind > 4.5 {
+                    return vec4(self.tint.rgb, 1.0) * keep;
+                }
+                if self.kind > 3.5 {
+                    sdf.box(1.0, 1.0, self.rect_size.x - 2.0, self.rect_size.y - 2.0, mix(self.rect_size.y * 0.25, 1.0, self.retro));
+                    sdf.fill(self.round_face);
+                    return sdf.result * keep;
+                }
+                if self.kind > 2.5 {
+                    sdf.box(1.0, 1.0, self.rect_size.x - 2.0, self.rect_size.y - 2.0, max(self.corner, 1.0));
+                    let fill = mix(0.10, 0.16, self.selected);
+                    sdf.fill_keep(vec4(self.tint.rgb, fill));
+                    sdf.stroke(vec4(self.tint.rgb, mix(0.55, 1.0, self.selected)), mix(1.0, 2.0, self.selected));
+                    return sdf.result;
+                }
+                if self.kind > 1.5 {
+                    let r = self.rect_size.x * 0.5;
+                    sdf.circle(r, r, r - 0.5);
+                    sdf.fill(self.round_face);
+                    return sdf.result * keep;
+                }
+                let base = mix(self.note, self.face, step(0.5, self.kind));
+                let face = mix(base, vec4(self.tint.rgb, 1.0), self.tint.a * 0.22 * keep);
+                if self.retro > 0.5 {
+                    let shown = Retro.bevel(p, self.rect_size, face, 0.0, self.dark);
+                    return mix(shown, Retro.frame(p, self.rect_size, shown, self.dark), self.selected);
+                }
+                sdf.box(1.0, 1.0, self.rect_size.x - 2.0, self.rect_size.y - 2.0, max(self.corner, 1.0));
+                sdf.fill_keep(face);
+                sdf.stroke(mix(mix(self.rim, self.tint, self.tint.a * keep), self.focus, self.selected), mix(1.0, 2.0, self.selected));
+                return sdf.result;
+            }
+        }
+        draw_photo +: {
+            photo: texture_2d(float)
+            pixel: fn() {
+                let keep = 1.0 - self.dim * 0.5;
+                if self.square > 0.5 {
+                    return vec4(self.photo.sample(self.pos).rgb, 1.0) * keep;
+                }
+                let r = self.rect_size.x * 0.5;
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size);
+                sdf.circle(r, r, r - 0.5);
+                sdf.fill(vec4(self.photo.sample(self.pos).rgb, 1.0));
+                return sdf.result * keep;
+            }
+        }
+        icon_coin +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/bitcoin.svg") }
+        icon_wallet +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/wallet.svg") }
+        icon_mail +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/mail.svg") }
+        icon_phone +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/phone.svg") }
+        icon_link +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/link.svg") }
+        icon_globe +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/globe.svg") }
+        icon_network +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/network.svg") }
+        icon_name +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/at-sign.svg") }
+        icon_hash +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/hash.svg") }
+        icon_place +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/map-pin.svg") }
+        icon_person +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/user.svg") }
+        icon_other +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/tag.svg") }
+        icon_file +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/file-text.svg") }
+        icon_image +: { color: (C_ON_PRIMARY), svg: crate_resource("self:resources/icons/image.svg") }
+        draw_more +: { color: (C_ACCENT), text_style: theme.font_bold { font_size: 9.5 } }
+        draw_title +: { color: (C_TEXT), text_style: theme.font_bold { font_size: 11.5 } }
+        draw_small +: { color: (C_TEXT_2), text_style: theme.font_regular { font_size: 9.5 } }
+        draw_body +: { color: (C_TEXT), text_style: theme.font_regular { font_size: 11.5 } }
+        draw_mark +: { color: (C_DANGER), text_style: theme.font_bold { font_size: 9.5 } }
+        draw_initial +: { color: (C_ON_PRIMARY), text_style: theme.font_bold { font_size: 11.5 } }
+    }
+    let BoardTab = SelectorButton{ width: Fit, height: 32, padding: Inset{ left: 12, right: 12 }, draw_bg +: { corner: 16.0 } }
+    let BoardButton = SegmentButton{ width: Fit, height: 32, padding: Inset{ left: 12, right: 12 } }
+    let KindChip = SelectorButton{ width: Fit, height: 28, padding: Inset{ left: 9, right: 9 } }
+    let LocationMap = #(crate::map_view::MapView::register_widget(vm)){
+        width: Fill, height: Fill
+        draw_bg +: { color: (C_SURFACE) pixel: fn() { return vec4(self.color.rgb, 1.0) } }
+        draw_tile +: {
+            photo: texture_2d(float)
+            pixel: fn() { return vec4(self.photo.sample(self.pos).rgb, 1.0) }
+        }
+        // Dark on the light map in every skin.
+        draw_pin +: { color: #c0202c, svg: crate_resource("self:resources/icons/map-pin.svg") }
+    }
+    let OnlineChart = #(crate::online_chart::OnlineChart::register_widget(vm)){
+        width: Fill, height: 344
+        draw_bar +: { color: (C_ACCENT) }
+        draw_text +: { color: (C_TEXT), text_style: theme.font_regular { font_size: 9.5 } }
+    }
+    let BoardTimeline = #(crate::board_timeline::BoardTimeline::register_widget(vm)){
+        width: Fill, height: Fill
+        draw_bar +: { color: (C_ACCENT) }
+        draw_text +: { color: (C_TEXT), text_style: theme.font_regular { font_size: 9.5 } }
+    }
     let ReactionStrip = #(ReactionStrip::register_widget(vm)){
         width: Fill, height: Fit, flow: Right{wrap: true}, spacing: 4
         chip: ReactionChip{}
+        // Leaves room for the picture drawn over it.
+        custom_chip: ReactionChip{ padding: Inset{ left: 29, right: 8 } }
+        picture: Image{ width: 17, height: 17, fit: Stretch, margin: Inset{ left: 8 } }
     }
 
     let QuickReaction = ReactionChip{
@@ -1153,6 +1346,134 @@ script_mod! {
             color: (C_TEXT), color_hover: (C_TEXT_BRIGHT), color_focus: (C_TEXT_BRIGHT), color_down: (C_TEXT_BRIGHT)
             color_disabled: #a9b6c47a
             text_style: theme.font_regular { font_size: 11.5 }
+        }
+    }
+
+    // Shown over the canvas at the cursor; `chat_ui/board_tools.rs` picks the rows and the height.
+    let BoardMenuItem = MessageMenuItem{ height: 30, visible: false }
+    let BoardMenu = View{
+        width: 248, height: Fit, visible: false
+        FrostedSurface{
+            height: Fit, flow: Down, padding: 8, spacing: 2
+            bm_note := BoardMenuItem{ text: "Заметка здесь", draw_icon +: { svg: crate_resource("self:resources/icons/sticky-note.svg") } }
+            bm_card := BoardMenuItem{ text: "Карточка здесь", draw_icon +: { svg: crate_resource("self:resources/icons/tag.svg") } }
+            bm_area := BoardMenuItem{ text: "Рамка здесь", draw_icon +: { svg: crate_resource("self:resources/icons/group.svg") } }
+            bm_paste := BoardMenuItem{ text: "Вставить", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+            bm_all := BoardMenuItem{ text: "Выбрать всё", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
+            bm_fit := BoardMenuItem{ text: "Показать всё", draw_icon +: { svg: crate_resource("self:resources/icons/maximize.svg") } }
+            bm_snap := BoardMenuItem{ text: "Привязка к сетке", draw_icon +: { svg: crate_resource("self:resources/icons/square.svg") } }
+            bm_open := BoardMenuItem{ text: "Открыть чат", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
+            bm_edit := BoardMenuItem{ text: "Изменить", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+            bm_expand := BoardMenuItem{ text: "Развернуть", draw_icon +: { svg: crate_resource("self:resources/icons/maximize.svg") } }
+            bm_copy := BoardMenuItem{ text: "Копировать", draw_icon +: { svg: crate_resource("self:resources/icons/copy.svg") } }
+            bm_double := BoardMenuItem{ text: "Дублировать", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+            bm_extract := BoardMenuItem{ text: "Найти данные в тексте", draw_icon +: { svg: crate_resource("self:resources/icons/search.svg") } }
+            bm_near := BoardMenuItem{ text: "Показать соседей", draw_icon +: { svg: crate_resource("self:resources/icons/zoom-in.svg") } }
+            bm_near_2 := BoardMenuItem{ text: "Соседи в 2 шага", draw_icon +: { svg: crate_resource("self:resources/icons/zoom-out.svg") } }
+            bm_path := BoardMenuItem{ text: "Путь отсюда…", draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
+            bm_snapshot := BoardMenuItem{ text: "Архивный снимок", draw_icon +: { svg: crate_resource("self:resources/icons/archive.svg") } }
+            bm_role := BoardMenuItem{ text: "Роль", draw_icon +: { svg: crate_resource("self:resources/icons/star.svg") } }
+            bm_row := BoardMenuItem{ text: "В ряд", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
+            bm_column := BoardMenuItem{ text: "В столбец", draw_icon +: { svg: crate_resource("self:resources/icons/menu.svg") } }
+            bm_grid := BoardMenuItem{ text: "Сеткой", draw_icon +: { svg: crate_resource("self:resources/icons/layout-dashboard.svg") } }
+            bm_around := BoardMenuItem{ text: "Рамка вокруг", draw_icon +: { svg: crate_resource("self:resources/icons/group.svg") } }
+            bm_name := BoardMenuItem{ text: "Подпись", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+            bm_arrow := BoardMenuItem{ text: "Стрелка", draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
+            bm_sure := BoardMenuItem{ text: "Уверенность", draw_icon +: { svg: crate_resource("self:resources/icons/check.svg") } }
+            bm_bold := BoardMenuItem{ text: "Толстая линия", draw_icon +: { svg: crate_resource("self:resources/icons/menu.svg") } }
+            bm_evidence := BoardMenuItem{ text: "Показать основание", draw_icon +: { svg: crate_resource("self:resources/icons/search.svg") } }
+            bm_inside := BoardMenuItem{ text: "Выбрать карточки внутри", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
+            bm_color := BoardMenuItem{ text: "Цвет", draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
+            bm_delete := BoardMenuItem{ text: "Удалить", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") }, draw_text +: { color: (C_DANGER) } }
+        }
+    }
+    let BoardFact = View{
+        visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
+        fact_text := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+        View{
+            width: Fill, height: Fit, flow: Right, spacing: 4
+            fact_open_0 := BoardButton{ text: "", visible: false }
+            fact_open_1 := BoardButton{ text: "", visible: false }
+            fact_open_2 := BoardButton{ text: "", visible: false }
+            fact_pin := BoardButton{ text: "На доску" }
+        }
+    }
+    let BoardToolsPanel = View{
+        width: Fill, height: Fit, flow: Down, spacing: 8
+        GlassCapsule{
+            width: Fit, height: Fit, flow: Right, spacing: 4, padding: 4, align: Align{ y: 0.5 }
+            tool_filter := BoardTab{ text: "Фильтр" }
+            tool_layout := BoardButton{ text: "Разложить" }
+            tool_timeline := BoardTab{ text: "Таймлайн" }
+            tool_people := BoardButton{ text: "Пересечения", visible: false }
+            tool_check := BoardButton{ text: "Проверить снимки" }
+            tool_files := BoardTab{ text: "Файл", visible: false }
+        }
+        tool_shown := GlassCapsule{
+            visible: false, width: Fit, height: Fit, flow: Right, spacing: 8, padding: Inset{ left: 14, right: 4, top: 4, bottom: 4 }, align: Align{ y: 0.5 }
+            tool_shown_text := SmallLabel{ text: "" }
+            tool_show_all := BoardButton{ text: "Показать всё" }
+        }
+        tool_filter_box := GlassIsland{
+            visible: false, width: 430, height: Fit, flow: Down, spacing: 8, padding: 14
+            tool_filter_text := SearchInput{ empty_text: "Текст на карточке" }
+            View{
+                width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
+                tool_notes := BoardTab{ text: "Заметки" }
+                tool_messages := BoardTab{ text: "Сообщения" }
+                tool_persons := BoardTab{ text: "Люди" }
+                tool_entities := BoardTab{ text: "Данные" }
+                tool_attached := BoardTab{ text: "Файлы" }
+            }
+            View{
+                width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
+                tool_color := BoardButton{ text: "Любой цвет" }
+                tool_role := BoardButton{ text: "Любая роль" }
+                tool_sure := BoardTab{ text: "Без гипотез" }
+            }
+        }
+        tool_files_box := GlassIsland{
+            visible: false, width: 430, height: Fit, flow: Down, spacing: 8, padding: 14
+            SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Файл сохраняется открытым текстом. Остаются чужие имена и тексты, а также ваши @username и телефон, если они написаны в тексте; у карточек с неизвестным аккаунтом — и ваше имя." }
+            View{
+                width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
+                tool_markdown := BoardButton{ text: "Markdown" }
+                tool_html := BoardButton{ text: "HTML" }
+                tool_graphml := BoardButton{ text: "GraphML" }
+                tool_json := BoardButton{ text: "JSON" }
+                tool_csv := BoardButton{ text: "CSV" }
+            }
+            tool_censor := BoardTab{ text: "Скрывать идентификаторы" }
+            SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Архив .napas — текущая доска под отдельным паролем. Не берите мастер-пароль; забытый пароль не восстановить. Самих файлов и отпечатков снимков в архиве нет." }
+            tool_password := PillInput{ width: Fill, height: 36, empty_text: "Пароль архива", is_password: true }
+            tool_password_2 := PillInput{ width: Fill, height: 36, empty_text: "Повторите пароль (для сохранения)", is_password: true }
+            View{
+                width: Fill, height: Fit, flow: Right, spacing: 4
+                tool_seal := BoardButton{ text: "Сохранить архив" }
+                tool_unseal := BoardButton{ text: "Открыть архив" }
+            }
+        }
+        tool_facts_box := GlassIsland{
+            visible: false, width: 430, height: Fit, flow: Down, spacing: 10, padding: 14
+            tool_facts_note := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+            tool_fact_0 := BoardFact{}
+            tool_fact_1 := BoardFact{}
+            tool_fact_2 := BoardFact{}
+            tool_fact_3 := BoardFact{}
+            View{
+                width: Fill, height: Fit, flow: Right, spacing: 4
+                tool_facts_next := BoardButton{ text: "Дальше", visible: false }
+                tool_facts_close := BoardButton{ text: "Закрыть" }
+            }
+        }
+        tool_snapshot_box := GlassIsland{
+            visible: false, width: 430, height: Fit, flow: Down, spacing: 8, padding: 14
+            tool_snapshot_note := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+            ScrollYView{
+                width: Fill, height: 130
+                tool_snapshot_text := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+            }
+            tool_snapshot_close := BoardButton{ text: "Закрыть" }
         }
     }
 
@@ -1188,7 +1509,7 @@ script_mod! {
         width: Fill, height: Fit, flow: Right, spacing: 6, align: Align{ y: 0.5 }, visible: false
         poll_correct := CheckBox{ visible: false, text: "" }
         poll_option := SearchInput{ width: Fill, empty_text: "Вариант ответа" }
-        poll_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+        Tip{ text: "Убрать", poll_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
     }
     let SettingsGap = View{ width: Fill, height: 8, margin: Inset{ top: 4, bottom: 4 }, show_bg: true, draw_bg +: { color: #00000030 } }
     let SettingsHint = SmallLabel{ width: Fill, padding: Inset{ left: 4, right: 4, top: 2 }, flow: Right{ wrap: true } }
@@ -1229,12 +1550,13 @@ script_mod! {
         }
     }
     let HomeHead = SmallLabel{ margin: Inset{ top: 8 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+    let KeyRow = View{ width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 } }
     let MusicControls = View{
         width: Fit, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
-        music_prev := RoundAction{ width: 32, height: 32, text: "Предыдущий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-back.svg") } }
-        music_play := RoundAction{ width: 32, height: 32, text: "Играть", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
-        music_pause := RoundAction{ width: 32, height: 32, text: "Пауза", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pause.svg") } }
-        music_next := RoundAction{ width: 32, height: 32, text: "Следующий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-forward.svg") } }
+        Tip{ text: "Предыдущий", music_prev := RoundAction{ width: 32, height: 32, text: "Предыдущий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-back.svg") } } }
+        Tip{ text: "Играть", music_play := RoundAction{ width: 32, height: 32, text: "Играть", draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } } }
+        Tip{ text: "Пауза", music_pause := RoundAction{ width: 32, height: 32, text: "Пауза", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pause.svg") } } }
+        Tip{ text: "Следующий", music_next := RoundAction{ width: 32, height: 32, text: "Следующий", draw_icon +: { svg: crate_resource("self:resources/icons/skip-forward.svg") } } }
     }
     // Dynamic Island in the colours of the chosen style: a pill that grows into a card.
     // Four equalizer bars; `phase` moves them while `playing` is 1.
@@ -1251,6 +1573,27 @@ script_mod! {
                 let height = 0.22 + 0.78 * wave * self.playing;
                 let inside = step(0.16, local) * step(local, 0.84) * step(1.0 - height, self.pos.y);
                 return vec4(0.12, 0.84, 0.38, 1.0) * inside;
+            }
+        }
+    }
+    // Turned clockwise by quarters: a place on screen is turned back before the picture is fitted.
+    let TurnVideo = Video{
+        width: Fill, height: Fill
+        draw_bg +: {
+            turn: uniform(0.0)
+            get_color: fn() -> vec4 {
+                let mut at = self.pos - vec2(0.5, 0.5);
+                let mut dst = self.rect_size;
+                if self.turn > 2.5 { at = vec2(-at.y, at.x); dst = vec2(dst.y, dst.x); }
+                else if self.turn > 1.5 { at = vec2(-at.x, -at.y); }
+                else if self.turn > 0.5 { at = vec2(at.y, -at.x); dst = vec2(dst.y, dst.x); }
+                let src = self.source_size;
+                if src.x <= 0.0 || src.y <= 0.0 || dst.x <= 0.0 || dst.y <= 0.0 { return self.sample_picture(at + vec2(0.5, 0.5)); }
+                let room = dst / src;
+                let scale = mix(min(room.x, room.y), max(room.x, room.y), self.fit_cover);
+                let uv = at * room / scale + vec2(0.5, 0.5);
+                if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 { return vec4(0.0, 0.0, 0.0, 0.0); }
+                return self.sample_picture(uv);
             }
         }
     }
@@ -1441,9 +1784,10 @@ script_mod! {
                             home_service := ServiceButton{ text: "Главная" }
                             discord_service := ServiceButton{ text: "Discord" }
                             telegram_service := ServiceButton{ text: "Telegram", visible: false }
+                            board_service := ServiceButton{ text: "Доска" }
                             music_service := ServiceButton{ text: "Музыка", visible: false }
                         }
-                        settings_open := RoundAction{ text: "Настройки", margin: Inset{ left: 8 }, draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } }
+                        Tip{ text: "Настройки", settings_open := RoundAction{ text: "Настройки", margin: Inset{ left: 8 }, draw_icon +: { svg: crate_resource("self:resources/icons/sliders-horizontal.svg") } } }
                     }
                     View{
                     width: Fill, height: Fill, flow: Overlay
@@ -1460,11 +1804,14 @@ script_mod! {
                             telegram_rail := SolidView{
                                 visible: false, width: 82, height: Fill, flow: Down, show_bg: true, draw_bg +: { color: (C_PANEL_BG) }
                                 padding: Inset{ top: 16, bottom: 16 }, spacing: 8
-                                saved_messages := RailButton{
-                                    visible: false, height: 36, text: "", spacing: 0
-                                    icon_walk: Walk{ width: 16, height: 16 }, label_walk: Walk{ width: 0, height: 0 }
-                                    draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/star.svg") }
-                                    align: Align{ x: 0.5, y: 0.5 }
+                                Tip{
+                                    text: "Избранное", place: Right
+                                    saved_messages := RailButton{
+                                        visible: false, height: 36, text: "", spacing: 0
+                                        icon_walk: Walk{ width: 16, height: 16 }, label_walk: Walk{ width: 0, height: 0 }
+                                        draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/star.svg") }
+                                        align: Align{ x: 0.5, y: 0.5 }
+                                    }
                                 }
                                 folder_list := PortalList{
                                     width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
@@ -1500,7 +1847,7 @@ script_mod! {
                                     width: Fill, height: Fit, flow: Down, align: Align{ x: 0.5 }, spacing: 4
                                     View{
                                         width: 40, height: 40, flow: Overlay
-                                        telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } }
+                                        Tip{ text: "Профиль", telegram_profile := RoundAction{ width: Fill, height: Fill, text: "Профиль", draw_icon +: { svg: crate_resource("self:resources/icons/circle-user-round.svg") } } }
                                         profile_avatar := Avatar{ width: Fill, height: Fill, visible: false }
                                     }
                                     account_badge := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
@@ -1527,10 +1874,36 @@ script_mod! {
                                             width: Fill, empty_text: "Поиск"
                                             draw_bg +: { pixel: fn() { return #00000000; } }
                                         }
+                                        story_faces := View{
+                                            visible: false, width: Fit, height: 32, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }
+                                            View{
+                                                width: Fit, height: Fit, flow: Right, padding: Inset{ left: 9 }
+                                                story_face_a := SmallStoryFace{}
+                                                story_face_b := SmallStoryFace{}
+                                                story_face_c := SmallStoryFace{}
+                                            }
+                                            Tip{ text: "Истории", width: Fill, height: Fill, story_unfold := ChatAction{ width: Fill, height: Fill, text: "" } }
+                                        }
+                                        Tip{ text: "Свернуть истории", story_fold := IconAction{ text: "Свернуть истории", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/arrow-up.svg") } } }
                                     }
-                                    new_chat := IconAction{ text: "Новый…", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                    Tip{ text: "Новый…", new_chat := IconAction{ text: "Новый…", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } } }
                                 }
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
+                                story_bar := View{
+                                    visible: false, width: Fill, height: 88, padding: Inset{ left: 4, right: 4 }
+                                    story_list := PortalList{
+                                        width: Fill, height: Fill, flow: Right, reuse_items: true, use_vertical_finger_scroll: true
+                                        StoryItem := View{
+                                            width: 84, height: 84, flow: Overlay
+                                            story_open := MessageMenuItem{ height: Fill, text: "" }
+                                            View{
+                                                width: Fill, height: Fill, flow: Down, spacing: 5, align: Align{ x: 0.5 }, padding: Inset{ top: 7, left: 4, right: 4 }
+                                                story_face := StoryFace{}
+                                                story_name := SmallLabel{ flow: Right }
+                                            }
+                                        }
+                                    }
+                                }
                                 discord_tabs := GlassIsland{
                                     width: Fill, height: Fit, flow: Down
                                     padding: 4, spacing: 4
@@ -1640,9 +2013,9 @@ script_mod! {
                                         }
                                         open_profile := ChatAction{ width: Fill, height: Fill, text: "" }
                                     }
-                                    focus_search := RoundAction{ text: "Поиск" }
-                                    clear_search := RoundAction{ text: "Сбросить поиск", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
-                                    dialog_options_toggle := RoundAction{ text: "Ещё", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
+                                    Tip{ text: "Поиск", focus_search := RoundAction{ text: "Поиск" } }
+                                    Tip{ text: "Сбросить поиск", clear_search := RoundAction{ text: "Сбросить поиск", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
+                                    Tip{ text: "Ещё", dialog_options_toggle := RoundAction{ text: "Ещё", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } } }
                                 }
                                 View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
                                 comment_post := ChatAction{
@@ -1666,8 +2039,8 @@ script_mod! {
                                         }
                                         pinned_jump := ChatAction{ width: Fill, height: Fill, text: "" }
                                     }
-                                    pinned_next := IconAction{ text: "Следующее", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-down.svg") } }
-                                    pinned_unpin := IconAction{ text: "Открепить", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                    Tip{ text: "Следующее", pinned_next := IconAction{ text: "Следующее", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-down.svg") } } }
+                                    Tip{ text: "Открепить", pinned_unpin := IconAction{ text: "Открепить", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
                                 }
                             }
 
@@ -1742,7 +2115,17 @@ script_mod! {
                                                         details := SmallLabel{ draw_text +: { text_style +: { font_size: 9.5 } } }
                                                     }
                                                 }
-                                                post_comments := ChatAction{ visible: false, width: Fill, height: 30, text: "" }
+                                                post_comments := ChatAction{
+                                                    visible: false, width: Fill, height: 28, text: ""
+                                                    padding: Inset{ top: 4 }, spacing: 6, align: Align{ x: 0.0, y: 0.5 }
+                                                    icon_walk: Walk{ width: 14, height: 14 }
+                                                    draw_bg +: {
+                                                        // A hairline between the post and its comments.
+                                                        pixel: fn() { return #8fb4dc * 0.2 * step(self.pos.y * self.rect_size.y, 1.0); }
+                                                    }
+                                                    draw_text +: { color: (C_ACCENT_TEXT) }
+                                                    draw_icon +: { color: (C_ACCENT_TEXT), svg: crate_resource("self:resources/icons/message-circle.svg") }
+                                                }
                                             }
                                             bot_buttons := View{
                                                 visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
@@ -1790,7 +2173,7 @@ script_mod! {
                                                     }
                                             }
                                         }
-                                        share_post := RoundAction{ visible: false, text: "Переслать", draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } }
+                                        Tip{ text: "Переслать", share_post := RoundAction{ visible: false, text: "Переслать", draw_icon +: { svg: crate_resource("self:resources/icons/forward.svg") } } }
                                     }
                                 }
                                 AlbumContinuation := View{width: Fill, height: 0.01}
@@ -2009,7 +2392,7 @@ script_mod! {
                                             draw_bg +: { corner: 21.0, tint: (C_SURFACE_RAISED), transmission: 0.36, surface_alpha: 0.82 }
                                             attachment_name := SmallLabel{ width: Fill, flow: Right, draw_text +: { color: (C_TEXT) } }
                                             attachment_mode := ChatAction{ text: "Как файл" }
-                                            attachment_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                            Tip{ text: "Убрать", attachment_remove := IconAction{ text: "Убрать", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
                                         }
                                         upload_strip := GlassIsland{
                                             visible: false, width: Fill, height: Fit, flow: Down, spacing: 4
@@ -2018,7 +2401,7 @@ script_mod! {
                                             View{
                                                 width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
                                                 upload_label := SmallLabel{ width: Fill, draw_text +: { color: (C_TEXT) } }
-                                                upload_cancel := IconAction{ text: "Отменить", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                                Tip{ text: "Отменить", upload_cancel := IconAction{ text: "Отменить", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
                                             }
                                             upload_bar := IslandProgress{ margin: Inset{ right: 8 } }
                                         }
@@ -2034,26 +2417,6 @@ script_mod! {
                                     read_only_bar := View{
                                         visible: false, width: Fill, height: 44, align: Align{ x: 0.5, y: 0.5 }
                                         SmallLabel{ text: "Канал только для чтения" }
-                                    }
-                                    location_bar := View{
-                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
-                                        padding: Inset{ left: 12, right: 12 }
-                                        SmallLabel{ text: "Геопозиция" }
-                                        location_lat := SearchInput{ width: 120, empty_text: "Широта" }
-                                        location_lon := SearchInput{ width: 120, empty_text: "Долгота" }
-                                        location_cancel := ChatAction{text: "Отмена"}
-                                        location_send := ChatAction{ text: "Отправить", height: 32 }
-                                    }
-                                    contact_bar := View{
-                                        visible: false, width: Fill, height: Fit, flow: Right{wrap: true}, align: Align{ y: 0.5 }, spacing: 4
-                                        padding: Inset{ left: 12, right: 12 }
-                                        SmallLabel{ text: "Контакт" }
-                                        contact_phone := SearchInput{ width: 150, empty_text: "Телефон" }
-                                        contact_first := SearchInput{ width: 120, empty_text: "Имя" }
-                                        contact_last := SearchInput{ width: 120, empty_text: "Фамилия" }
-                                        contact_cancel := ChatAction{text: "Отмена"}
-                                        contact_own := ChatAction{ visible: false, text: "Поделиться своим контактом" }
-                                        contact_send := ChatAction{ text: "Отправить", height: 32 }
                                     }
                                     round_preview := View{
                                         visible: false, width: Fill, height: Fit, align: Align{ x: 0.5 }
@@ -2083,7 +2446,7 @@ script_mod! {
                                             padding: Inset{ left: 8, right: 8, top: 4, bottom: 4 }
                                             spacing: 8, align: Align{ y: 0.5 }
                                             draw_bg +: { tint: (C_SURFACE_RAISED), transmission: 0.15, surface_alpha: 0.96, edge_light: 0.24 }
-                                            attach_open := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                            Tip{ text: "Прикрепить файл", attach_open := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } } }
                                             draft := TextInput{
                                                 width: Fill, height: Fit{ min: FitBound.Abs(40), max: FitBound.Abs(160) }, margin: 0
                                                 is_multiline: true, submit_on_enter: true
@@ -2101,9 +2464,9 @@ script_mod! {
                                                 visible: false, width: Fill, height: Fit, margin: Inset{ left: 8 }
                                                 draw_text +: { color: (C_DANGER) }
                                             }
-                                            record_cancel := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
-                                            choose_sticker := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/sticker.svg") } }
-                                            record_voice := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/mic.svg") } }
+                                            Tip{ text: "Удалить запись", record_cancel := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
+                                            Tip{ text: "Эмодзи и стикеры", choose_sticker := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/sticker.svg") } } }
+                                            Tip{ text: "Записать голосовое или кружок", record_voice := RoundAction{ visible: false, text: "", draw_icon +: { svg: crate_resource("self:resources/icons/mic.svg") } } }
                                             send_split := View{
                                                 width: Fit, height: Fit, flow: Right, spacing: 1
                                                 send := SendButton{}
@@ -2114,6 +2477,20 @@ script_mod! {
                                                 }
                                             }
                                         }
+                                    }
+                                    bot_keys := ScrollYView{
+                                        visible: false, width: Fill, height: 42, flow: Down
+                                        padding: Inset{ left: 12, right: 12 }, margin: Inset{ bottom: 8 }
+                                        key_row0 := BotKeyRow{}
+                                        key_row1 := BotKeyRow{}
+                                        key_row2 := BotKeyRow{}
+                                        key_row3 := BotKeyRow{}
+                                        key_row4 := BotKeyRow{}
+                                        key_row5 := BotKeyRow{}
+                                        key_row6 := BotKeyRow{}
+                                        key_row7 := BotKeyRow{}
+                                        key_row8 := BotKeyRow{}
+                                        key_row9 := BotKeyRow{}
                                     }
                                 }
                             }
@@ -2126,7 +2503,7 @@ script_mod! {
                                 tab_emoji := SelectorButton{text: "Эмодзи", width: Fill, height: 36}
                                 tab_packs := SelectorButton{text: "Стикеры", width: Fill, height: 36}
                                 tab_gifs := SelectorButton{text: "GIF", width: Fill, height: 36}
-                                stickers_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                Tip{ text: "Закрыть", stickers_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
                             }
                             emoji_panel := View{
                                 visible: false, width: Fill, height: Fill, flow: Down, spacing: 6
@@ -2149,9 +2526,9 @@ script_mod! {
                                 width: Fill, height: Fill, flow: Down, spacing: 8
                                 View{
                                     width: Fill, height: Fit, flow: Right, align: Align{y: 0.5}
-                                    pack_prev := IconAction{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
+                                    Tip{ text: "Назад", pack_prev := IconAction{ text: "Назад", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } } }
                                     pack_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
-                                    pack_next := IconAction{ text: "Вперёд", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-right.svg") } }
+                                    Tip{ text: "Вперёд", pack_next := IconAction{ text: "Вперёд", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-right.svg") } } }
                                 }
                                 sticker_tiles := PortalList{
                                     width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
@@ -2167,77 +2544,6 @@ script_mod! {
                                     }
                                 }
                                 sticker_info := SmallLabel{width: Fill, flow: Right{wrap: true}}
-                            }
-                        }
-                        // «О чате»: stays beside the chat and follows the open one.
-                        profile_panel := GlassIsland{
-                            width: 320, height: Fill, flow: Down, spacing: 10, padding: 16, visible: false, new_batch: true
-                            draw_bg +: { corner: #(skin::pick4(49.0, 49.0, 49.0, 1.0)), transmission: 0.66, surface_alpha: 0.96, tint: (C_CHAT), edge_light: 0.9, frost: 60.0, sunk: 1.0 }
-                            View{
-                                width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
-                                StrongLabel{ width: Fill, text: "О чате" }
-                                profile_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
-                            }
-                            View{
-                                width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ top: 4, bottom: 6 }
-                                View{
-                                    width: 96, height: 96, flow: Overlay
-                                    profile_big_avatar := Avatar{ width: 96, height: 96 }
-                                    profile_avatar_open := ChatAction{ width: Fill, height: Fill, text: "" }
-                                }
-                                profile_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
-                                profile_status := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
-                            }
-                            View{
-                                width: Fill, height: Fit, flow: Right, spacing: 8
-                                profile_message := ProfileAction{ text: "Сообщение", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
-                                profile_mute := ProfileAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
-                                profile_watch := ProfileAction{ visible: false, text: "Следить", draw_icon +: { svg: crate_resource("self:resources/icons/activity.svg") } }
-                                profile_contact := ProfileAction{ visible: false, text: "В контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
-                                profile_more := ProfileAction{ text: "Ещё", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
-                            }
-                            profile_presence := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }
-                            profile_phone_row := View{
-                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
-                                profile_phone := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                SmallLabel{ text: "Телефон" }
-                            }
-                            profile_about_row := View{
-                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
-                                profile_about := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                SmallLabel{ text: "О себе" }
-                            }
-                            profile_username_row := View{
-                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 8, right: 8, top: 6, bottom: 6 }
-                                profile_username := Label{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
-                                SmallLabel{ text: "Имя пользователя" }
-                            }
-                            View{
-                                width: Fill, height: 32, flow: Right, spacing: 4
-                                gallery_info := SegmentButton{ width: Fill, height: Fill, text: "Инфо" }
-                                gallery_media := SegmentButton{ width: Fill, height: Fill, text: "Медиа" }
-                                gallery_files := SegmentButton{ width: Fill, height: Fill, text: "Файлы" }
-                                gallery_links := SegmentButton{ width: Fill, height: Fill, text: "Ссылки" }
-                            }
-                            gallery_panel := View{
-                                visible: false, width: Fill, height: Fill, flow: Down
-                                gallery_status := SmallLabel{ width: Fill }
-                                gallery_list := PortalList{
-                                    width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
-                                    GalleryRow := View{
-                                        width: Fill, height: 64, flow: Overlay, event_order: EventOrder.Up
-                                        View{
-                                            width: Fill, height: Fill, flow: Right, spacing: 8, align: Align{ y: 0.5 }
-                                            gallery_thumb := Image{width: 60, height: 60, fit: Smallest}
-                                            gallery_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
-                                        }
-                                        gallery_open := ChatAction{width: Fill, height: Fill, text: ""}
-                                    }
-                                }
-                            }
-                            profile_scroll := ScrollYView{
-                                width: Fill, height: Fill, flow: Down
-                                profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true } }
                             }
                         }
                     }
@@ -2424,7 +2730,7 @@ script_mod! {
                                 View{
                                     width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                     settings_title := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 20 } } }
-                                    settings_close := IconAction{ text: "Закрыть настройки", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                    Tip{ text: "Закрыть настройки", settings_close := IconAction{ text: "Закрыть настройки", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
                                 }
                                 page_look := View{
                                     visible: false, width: Fill, height: Fit, flow: Down, spacing: 12
@@ -2535,6 +2841,15 @@ script_mod! {
                                             vault_change := SegmentButton{ width: 130, text: "Сменить", height: 34 }
                                             vault_change_status := SmallLabel{ width: Fill }
                                         }
+                                        Line{}
+                                        StrongLabel{ text: "Копия сейфа" }
+                                        SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Если файл vault.bin пропадёт или испортится, данные не откроет даже верный пароль. Держите копию на другом диске: сами данные она не содержит. Копия открывается тем паролем, который был при её создании, поэтому после смены пароля сделайте новую и удалите старую." }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                            vault_backup_password := PillInput{ width: 220, height: 36, empty_text: "Мастер-пароль", is_password: true }
+                                            vault_backup := SegmentButton{ width: 170, text: "Сохранить копию…", height: 34 }
+                                            vault_backup_status := SmallLabel{ width: Fill }
+                                        }
                                     }
                                 }
                                 page_storage := View{
@@ -2549,6 +2864,26 @@ script_mod! {
                                                 cache_size := SmallLabel{ text: "Вычисляю размер…" }
                                             }
                                             clear_cache := SegmentButton{ width: 106, text: "Очистить", height: 34 }
+                                        }
+                                        storage_telegram := View{
+                                            visible: false, width: Fill, height: Fit, flow: Down, spacing: 16
+                                            Line{}
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down, spacing: 4
+                                                    StrongLabel{ text: "База сообщений Telegram" }
+                                                    vacuum_status := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                }
+                                                vacuum := SegmentButton{ width: 106, text: "Сжать БД", height: 34 }
+                                            }
+                                            Line{}
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4
+                                                StrongLabel{ text: "Архив Telegram" }
+                                                archive_size := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+                                                SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Файлы с досок и сохранённые копии. Очистка кэша архив не трогает." }
+                                            }
                                         }
                                         Line{}
                                         View{
@@ -2569,6 +2904,12 @@ script_mod! {
                                         SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "У каждой персоны свои аккаунты, сообщения и медиа. Работает только активная." }
                                         group_add := SegmentButton{ width: 120, height: 34, text: "Группа", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/plus.svg") } }
                                     }
+                                    group_files := View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                        SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Группу можно перенести файлом под паролем: имена, прокси с логинами, часовой пояс и сон. Входа в аккаунты и сообщений в файле нет. Сохранить: карандаш у группы." }
+                                        group_password := PillInput{ width: 190, height: 36, empty_text: "Пароль файла", is_password: true }
+                                        group_import := SegmentButton{ width: 150, height: 34, text: "Добавить из файла" }
+                                    }
                                     persona_status := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
                                     persona_box := View{
                                         width: Fill, height: 480
@@ -2581,7 +2922,7 @@ script_mod! {
                                                     show_bg: true, draw_bg +: { color: (C_CONTROL), border_radius: #(skin::pick4(10.0, 10.0, 10.0, 1.0)) }
                                                     group_name := StrongLabel{ draw_text +: { text_style +: { font_size: 12 } } }
                                                     group_count := SmallLabel{ width: Fill }
-                                                    group_edit := IconAction{ text: "Изменить группу", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                                    Tip{ text: "Изменить группу", group_edit := IconAction{ text: "Изменить группу", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } } }
                                                     person_add := SegmentButton{ width: 118, height: 32, text: "Персона", spacing: 6, icon_walk: Walk{ width: 14, height: 14 }, draw_icon +: { color: (C_ICON), svg: crate_resource("self:resources/icons/plus.svg") } }
                                                 }
                                             }
@@ -2595,7 +2936,7 @@ script_mod! {
                                                 }
                                                 person_active := SmallLabel{ text: "Активна", draw_text +: { color: (C_ACCENT_TEXT) } }
                                                 person_switch := SegmentButton{ width: 120, height: 32, text: "Переключить" }
-                                                person_edit := IconAction{ text: "Настройки персоны", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
+                                                Tip{ text: "Настройки персоны", person_edit := IconAction{ text: "Настройки персоны", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } } }
                                             }
                                             GroupNew := View{
                                                 width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }, padding: Inset{ left: 12, right: 12, top: 6, bottom: 6 }
@@ -2606,6 +2947,7 @@ script_mod! {
                                             GroupForm := View{
                                                 width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }, padding: Inset{ left: 12, right: 12, top: 6, bottom: 6 }
                                                 form_name := PillInput{ width: Fill, height: 36, empty_text: "Название группы" }
+                                                form_export := SegmentButton{ width: 90, height: 34, text: "В файл…" }
                                                 form_delete := SegmentButton{ width: 100, height: 34, text: "Удалить" }
                                                 form_save := SegmentButton{ width: 110, height: 34, text: "Сохранить" }
                                                 form_cancel := SegmentButton{ width: 90, height: 34, text: "Отмена" }
@@ -2644,7 +2986,7 @@ script_mod! {
                                                     View{
                                                         width: Fill, height: Fit, flow: Down, spacing: 2
                                                         StrongLabel{ text: "Режим призрака" }
-                                                        SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Без отметки «прочитано» и статуса «печатает»." }
+                                                        SmallLabel{ width: Fill, flow: Right{ wrap: true }, text: "Без отметки «прочитано», просмотра историй и статуса «печатает»." }
                                                     }
                                                     form_ghost := ToggleFlat{ text: "Выкл", draw_bg +: { color_active: (C_PRIMARY) } }
                                                 }
@@ -2666,7 +3008,7 @@ script_mod! {
                                         View{
                                             width: 100, height: 100, flow: Overlay, align: Align{ x: 1.0, y: 1.0 }
                                             own_avatar := Avatar{ width: 100, height: 100 }
-                                            own_photo := RoundAction{ draw_icon +: { svg: crate_resource("self:resources/icons/camera.svg") } }
+                                            Tip{ text: "Сменить фото", own_photo := RoundAction{ draw_icon +: { svg: crate_resource("self:resources/icons/camera.svg") } } }
                                         }
                                         own_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
                                         SmallLabel{ text: "в сети", draw_text +: { color: (C_ACCENT_TEXT) } }
@@ -2703,16 +3045,16 @@ script_mod! {
                                     folder_editor := View{
                                         width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }, visible: false
                                         folder_title := SearchInput{ width: Fill, empty_text: "Название" }
-                                        folder_read := IconAction{ text: "Прочитать всё", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } }
-                                        folder_rename := IconAction{ text: "Переименовать", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } }
-                                        folder_up := IconAction{ text: "Выше", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-up.svg") } }
-                                        folder_down := IconAction{ text: "Ниже", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } }
-                                        folder_delete := IconAction{ text: "Удалить папку", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") } }
+                                        Tip{ text: "Прочитать всё", folder_read := IconAction{ text: "Прочитать всё", draw_icon +: { svg: crate_resource("self:resources/icons/check-check.svg") } } }
+                                        Tip{ text: "Переименовать", folder_rename := IconAction{ text: "Переименовать", draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } } }
+                                        Tip{ text: "Выше", folder_up := IconAction{ text: "Выше", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-up.svg") } } }
+                                        Tip{ text: "Ниже", folder_down := IconAction{ text: "Ниже", draw_icon +: { svg: crate_resource("self:resources/icons/arrow-down.svg") } } }
+                                        Tip{ text: "Удалить папку", folder_delete := IconAction{ text: "Удалить папку", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") } } }
                                     }
                                     View{
                                         width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
                                         folder_new_name := SearchInput{ width: Fill, empty_text: "Новая папка" }
-                                        folder_create := IconAction{ text: "Создать папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }
+                                        Tip{ text: "Создать папку", folder_create := IconAction{ text: "Создать папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } } }
                                     }
                                     folder_hint := SmallLabel{ width: Fill, text: "Чаты добавляются в папку правым кликом в списке." }
                                 }
@@ -2739,7 +3081,7 @@ script_mod! {
                                                         }
                                                     }
                                                 }
-                                                contact_delete := IconAction{ text: "Удалить из контактов", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") } }
+                                                Tip{ text: "Удалить из контактов", contact_delete := IconAction{ text: "Удалить из контактов", draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/user-x.svg") } } }
                                             }
                                         }
                                     }
@@ -2800,6 +3142,94 @@ script_mod! {
                         }
                         }
                     }
+                    board_screen := Surface{
+                        visible: false, width: Fill, height: Fill, flow: Overlay
+                        board_canvas := BoardCanvas{ width: Fill, height: Fill }
+                        board_timeline := BoardTimeline{ visible: false, width: Fill, height: Fill, margin: Inset{ left: 20, right: 20, top: 140, bottom: 68 } }
+                        board_empty := View{
+                            width: Fill, height: Fill, flow: Down, align: Center, spacing: 6
+                            StrongLabel{ text: "Доска пуста", draw_text +: { text_style: theme.font_bold { font_size: 18 } } }
+                            SmallLabel{ text: "Добавьте заметку или в меню сообщения и чата выберите «На доску»" }
+                        }
+                        View{
+                            width: Fill, height: Fit, flow: Down, spacing: 8
+                            padding: Inset{ left: 16, right: 16, top: 12 }
+                            View{
+                                width: Fill, height: Fit, flow: Right{ wrap: true }, align: Align{ y: 0.5 }, spacing: 8
+                                GlassCapsule{
+                                    width: Fit, height: Fit, flow: Right, spacing: 4, padding: 4
+                                    Tip{ text: "Заметка", board_note := RoundAction{ text: "Заметка", draw_icon +: { svg: crate_resource("self:resources/icons/sticky-note.svg") } } }
+                                    Tip{ text: "Карточка", board_card := RoundAction{ text: "Карточка", draw_icon +: { svg: crate_resource("self:resources/icons/tag.svg") } } }
+                                    Tip{ text: "Рамка вокруг выбранного", board_zone := RoundAction{ text: "Рамка вокруг выбранного", draw_icon +: { svg: crate_resource("self:resources/icons/group.svg") } } }
+                                    Tip{ text: "Найти карточку", board_find := RoundAction{ text: "Найти карточку", draw_icon +: { svg: crate_resource("self:resources/icons/search.svg") } } }
+                                    Tip{ text: "Отменить", board_undo := RoundAction{ text: "Отменить", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/undo-2.svg") } } }
+                                    Tip{ text: "Вернуть", board_redo := RoundAction{ text: "Вернуть", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/redo-2.svg") } } }
+                                }
+                                GlassCapsule{
+                                    width: Fit, height: Fit, flow: Right, spacing: 4, padding: 4, align: Align{ y: 0.5 }
+                                    board_tab_0 := BoardTab{ visible: false } board_tab_1 := BoardTab{ visible: false } board_tab_2 := BoardTab{ visible: false } board_tab_3 := BoardTab{ visible: false } board_tab_4 := BoardTab{ visible: false } board_tab_5 := BoardTab{ visible: false }
+                                    Tip{ text: "Переименовать доску", board_rename := RoundAction{ text: "Переименовать доску", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/pencil.svg") } } }
+                                    Tip{ text: "Новая доска", board_new := RoundAction{ text: "Новая доска", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } } }
+                                    Tip{ text: "Удалить пустую доску", board_drop := RoundAction{ text: "Удалить пустую доску", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
+                                }
+                            }
+                            board_tools := View{
+                                visible: false, width: Fill, height: Fit
+                                GlassCapsule{
+                                    width: Fit, height: Fit, flow: Right, spacing: 4, padding: 4, align: Align{ y: 0.5 }
+                                    board_name := BoardButton{ text: "Подпись" }
+                                    board_arrow := BoardButton{ text: "Без стрелки" }
+                                    board_guess := BoardButton{ text: "Факт" }
+                                    board_color := BoardButton{ text: "Без цвета" }
+                                    board_history := BoardButton{ text: "Хронология", visible: false }
+                                    Tip{ text: "Удалить выбранное", board_delete := RoundAction{ text: "Удалить выбранное", draw_icon +: { svg: crate_resource("self:resources/icons/trash.svg") } } }
+                                }
+                            }
+                            board_tools_panel := BoardToolsPanel{}
+                            board_status := SmallLabel{ width: Fill }
+                        }
+                        View{
+                            width: Fill, height: Fill, align: Align{ x: 0.0, y: 1.0 }, padding: 16
+                            GlassCapsule{
+                                width: Fit, height: Fit, flow: Right, spacing: 4, padding: 4, align: Align{ y: 0.5 }
+                                Tip{ text: "Отдалить", board_zoom_out := RoundAction{ text: "Отдалить", draw_icon +: { svg: crate_resource("self:resources/icons/zoom-out.svg") } } }
+                                board_zoom := BoardButton{ text: "100%" }
+                                Tip{ text: "Приблизить", board_zoom_in := RoundAction{ text: "Приблизить", draw_icon +: { svg: crate_resource("self:resources/icons/zoom-in.svg") } } }
+                                Tip{ text: "Показать всё", board_fit := RoundAction{ text: "Показать всё", draw_icon +: { svg: crate_resource("self:resources/icons/maximize.svg") } } }
+                                board_snap := BoardTab{ text: "Сетка" }
+                            }
+                        }
+                        board_online := View{
+                            visible: false, width: Fill, height: Fill, align: Align{ x: 1.0, y: 1.0 }, padding: 16
+                            GlassIsland{
+                                width: 430, height: Fit, flow: Down, spacing: 10, padding: 14
+                                board_watch_note := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }
+                                board_watch := BoardButton{ text: "Следить", visible: false }
+                                board_unwatch := BoardButton{ text: "Не следить", visible: false }
+                                board_chart := OnlineChart{}
+                                board_history_box := ScrollYView{
+                                    visible: false, width: Fill, height: 130
+                                    board_history_text := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+                                }
+                            }
+                        }
+                        board_editor := View{
+                            visible: false, width: Fill, height: Fill, align: Align{ x: 0.5, y: 1.0 }, padding: 20
+                            GlassIsland{
+                                width: 560, height: Fit, flow: Down, spacing: 8, padding: 10
+                                board_kinds := View{
+                                    visible: false, width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 4
+                                    kind_0 := KindChip{} kind_1 := KindChip{} kind_2 := KindChip{} kind_3 := KindChip{} kind_4 := KindChip{} kind_5 := KindChip{} kind_6 := KindChip{} kind_7 := KindChip{} kind_8 := KindChip{} kind_9 := KindChip{} kind_10 := KindChip{} kind_11 := KindChip{} kind_12 := KindChip{} kind_13 := KindChip{} kind_14 := KindChip{} kind_15 := KindChip{} kind_16 := KindChip{} kind_17 := KindChip{} kind_18 := KindChip{} kind_19 := KindChip{} kind_20 := KindChip{} kind_21 := KindChip{} kind_22 := KindChip{} kind_23 := KindChip{} kind_24 := KindChip{} kind_25 := KindChip{}
+                                }
+                                View{
+                                    width: Fill, height: Fit, flow: Right, align: Align{ y: 1.0 }, spacing: 8
+                                    board_text := SearchInput{ width: Fill, height: Fit, is_multiline: true, empty_text: "Текст заметки" }
+                                    board_save := SegmentButton{ text: "Готово", width: 90, height: 32 }
+                                }
+                            }
+                        }
+                        board_menu := BoardMenu{}
+                    }
                     home_screen := Surface{
                         visible: false, width: Fill, height: Fill
                         home_scroll := ScrollYView{
@@ -2812,7 +3242,7 @@ script_mod! {
                                 width: Fill, height: Fit, flow: Right, spacing: 20
                                 View{
                                     width: Fill, height: Fit, flow: Down, spacing: 10
-                                    unread_title := HomeHead{}
+                                    HomeHead{ text: "НЕПРОЧИТАННОЕ" }
                                     ModuleCard{
                                         flow: Down, align: Align{ y: 0.0 }, padding: 8, spacing: 2
                                         unread_0 := HomeRow{} unread_1 := HomeRow{} unread_2 := HomeRow{}
@@ -2925,6 +3355,7 @@ script_mod! {
                             }
                             vault_submit := SegmentButton{ text: "Открыть", height: 34 }
                             vault_status := SmallLabel{ width: Fill }
+                            vault_restore := SegmentButton{ visible: false, text: "Вернуть сейф из копии…", height: 34 }
                             vault_panic_hint := SmallLabel{ width: Fill, text: "Ctrl+Alt+Shift+L — экстренный выход из любого окна" }
                         }
                     }
@@ -2949,6 +3380,124 @@ script_mod! {
                                     react_shock := QuickReaction{ text: "🤯" }
                                 }
                             }
+                            // The profile of a chat or a person, over the chats like Telegram's boxes.
+                            profile_layer := SolidView{
+                                visible: false, width: Fill, height: Fill, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }
+                                draw_bg +: { color: #04070da0 }
+                                profile_panel := View{
+                                    width: 420, height: Fit
+                                    FrostedSurface{
+                                        height: Fit, flow: Down, padding: 16, spacing: 10
+                                        draw_bg +: { tint_alpha: 0.82 }
+                                        View{
+                                            width: Fill, height: Fit, flow: Right, spacing: 4, align: Align{ y: 0.5 }
+                                            Tip{ text: "Назад", gallery_back := IconAction{ text: "Назад", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } } }
+                                            profile_title := StrongLabel{ width: Fill, text: "Информация", draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
+                                            Tip{ text: "Закрыть", profile_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
+                                        }
+                                        profile_scroll := ScrollYView{
+                                            width: Fill, height: Fit, flow: Down, spacing: 10
+                                            View{
+                                                width: Fill, height: Fit, flow: Down, spacing: 4, align: Align{ x: 0.5 }, padding: Inset{ bottom: 6 }
+                                                View{
+                                                    width: 96, height: 96, flow: Overlay
+                                                    profile_big_avatar := Avatar{ width: 96, height: 96 }
+                                                    profile_avatar_open := ChatAction{ width: Fill, height: Fill, text: "" }
+                                                }
+                                                profile_name := StrongLabel{ draw_text +: { text_style: theme.font_bold { font_size: 13.5 } } }
+                                                profile_status := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
+                                            }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8
+                                                profile_message := ProfileAction{ text: "Сообщение", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
+                                                profile_mute := ProfileAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
+                                                profile_watch := ProfileAction{ visible: false, text: "Следить", draw_icon +: { svg: crate_resource("self:resources/icons/activity.svg") } }
+                                                profile_contact := ProfileAction{ visible: false, text: "В контакты", draw_icon +: { svg: crate_resource("self:resources/icons/user-plus.svg") } }
+                                                profile_leave := ProfileAction{ visible: false, text: "Покинуть", draw_icon +: { svg: crate_resource("self:resources/icons/log-out.svg") } }
+                                                profile_more := ProfileAction{ text: "Ещё", draw_icon +: { svg: crate_resource("self:resources/icons/ellipsis.svg") } }
+                                            }
+                                            profile_stories := SegmentButton{ visible: false, width: Fill, height: 32 }
+                                            profile_presence := SmallLabel{ width: Fill, visible: false, flow: Right{ wrap: true } }
+                                            // A label adds its margin twice.
+                                            profile_body := SmallLabel{ width: Fill, height: Fit, flow: Right{ wrap: true }, margin: Inset{ left: 6, right: 6 }, padding: 0 }
+                                            profile_phone_row := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 12, right: 12 }
+                                                profile_phone := Label{ width: Fill, padding: 0, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                                SmallLabel{ text: "Телефон", padding: 0 }
+                                            }
+                                            profile_about_row := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 12, right: 12 }
+                                                profile_about := MessageText{ width: Fill }
+                                                profile_about_note := SmallLabel{ text: "Описание", padding: 0 }
+                                            }
+                                            profile_username_row := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 2, padding: Inset{ left: 12, right: 12 }
+                                                profile_username := Label{ width: Fill, padding: 0, flow: Right{ wrap: true }, draw_text +: { color: (C_TEXT), text_style +: { font_size: 11.5 } } }
+                                                SmallLabel{ text: "Имя пользователя", padding: 0 }
+                                            }
+                                            profile_id_row := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, padding: Inset{ left: 4, right: 12 }
+                                                Tip{ text: "Скопировать", width: Fill, height: Fit, profile_id := ChatAction{ text: "", height: 24, padding: Inset{ left: 8, right: 8 } } }
+                                                profile_id_note := SmallLabel{ text: "ID", padding: 0, margin: Inset{ left: 4 } }
+                                            }
+                                            profile_counts := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 6
+                                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
+                                                View{
+                                                    width: Fill, height: Fit, flow: Down
+                                                    count_photos := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/image.svg") } }
+                                                    count_videos := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/video.svg") } }
+                                                    count_files := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/file-text.svg") } }
+                                                    count_audio := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/headphones.svg") } }
+                                                    count_links := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/link.svg") } }
+                                                    count_polls := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/chart-bar.svg") } }
+                                                    count_voice := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/mic.svg") } }
+                                                    count_gifs := MessageMenuItem{ height: 38, visible: false, spacing: 20, icon_walk: Walk{ width: 18, height: 18 }, draw_icon +: { svg: crate_resource("self:resources/icons/image-play.svg") } }
+                                                }
+                                            }
+                                            profile_members := View{
+                                                visible: false, width: Fill, height: Fit, flow: Down, spacing: 6
+                                                View{ width: Fill, height: 1, show_bg: true, draw_bg +: { color: (C_LINE) } }
+                                                members_title := SmallLabel{ padding: 0, margin: Inset{ left: 6, top: 2 }, draw_text +: { color: (C_TEXT_2), text_style: theme.font_bold { font_size: 9.5 } } }
+                                                member_list := FlatList{
+                                                    width: Fill, height: Fit, flow: Down
+                                                    MemberRow := View{
+                                                        width: Fill, height: 54, flow: Overlay
+                                                        member_open := MessageMenuItem{ height: Fill, text: "" }
+                                                        View{
+                                                            width: Fill, height: Fill, flow: Right, spacing: 12, align: Align{ y: 0.5 }, padding: Inset{ left: 12, right: 12 }
+                                                            Avatar{ width: 40, height: 40 }
+                                                            View{
+                                                                width: Fill, height: Fit, flow: Down, spacing: 3
+                                                                contact_name := StrongLabel{ width: Fill }
+                                                                contact_presence := SmallLabel{ width: Fill }
+                                                            }
+                                                            member_role := SmallLabel{ draw_text +: { color: (C_ACCENT_TEXT) } }
+                                                        }
+                                                    }
+                                                }
+                                                members_more := SmallLabel{ visible: false, padding: 0, margin: Inset{ left: 6 } }
+                                            }
+                                        }
+                                        gallery_panel := View{
+                                            visible: false, width: Fill, height: 684, flow: Down
+                                            gallery_status := SmallLabel{ width: Fill }
+                                            gallery_list := PortalList{
+                                                width: Fill, height: Fill, reuse_items: true, align_top_when_empty: true
+                                                GalleryRow := View{
+                                                    width: Fill, height: 64, flow: Overlay, event_order: EventOrder.Up
+                                                    View{
+                                                        width: Fill, height: Fill, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                        gallery_thumb := Image{width: 60, height: 60, fit: Smallest}
+                                                        gallery_title := SmallLabel{width: Fill, flow: Right{wrap: true}}
+                                                    }
+                                                    gallery_open := ChatAction{width: Fill, height: Fill, text: ""}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             message_menu := View{
                                 width: 208, height: Fit, visible: false
                                 FrostedSurface{
@@ -2965,6 +3514,7 @@ script_mod! {
                                         draw_text +: { color: (C_DANGER), color_hover: (C_DANGER_HOVER), color_focus: (C_DANGER_HOVER), color_down: (C_DANGER_HOVER) }
                                         draw_icon +: { color: (C_DANGER), svg: crate_resource("self:resources/icons/trash.svg") }
                                     }
+                                    menu_board := MessageMenuItem{ text: "На доску", draw_icon +: { svg: crate_resource("self:resources/icons/layout-dashboard.svg") } }
                                     menu_select := MessageMenuItem{ text: "Выбрать", draw_icon +: { svg: crate_resource("self:resources/icons/check.svg") } }
                                     menu_remind := MessageMenuItem{ text: "Напомнить через…", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell.svg") } }
                                     remind_20 := MessageMenuItem{ text: "20 мин", visible: false }
@@ -3012,6 +3562,7 @@ script_mod! {
                                     mark_unread := MessageMenuItem{ text: "Отметить непрочитанным", draw_icon +: { svg: crate_resource("self:resources/icons/message-circle.svg") } }
                                     clear_mentions := MessageMenuItem{ text: "Прочитать упоминания", draw_icon +: { svg: crate_resource("self:resources/icons/at-sign.svg") } }
                                     unpin_all := MessageMenuItem{ text: "Открепить все", draw_icon +: { svg: crate_resource("self:resources/icons/pin-off.svg") } }
+                                    dialog_board := MessageMenuItem{ text: "На доску", draw_icon +: { svg: crate_resource("self:resources/icons/layout-dashboard.svg") } }
                                     dialog_folders := MessageMenuItem{ text: "Добавить в папку", draw_icon +: { svg: crate_resource("self:resources/icons/folder-plus.svg") } }
                                     dialog_back := MessageMenuItem{ text: "Назад", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
                                     dfolder_0 := MessageMenuItem{ visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/folder.svg") } }
@@ -3025,7 +3576,7 @@ script_mod! {
                                     topic_create_row := View{
                                         width: Fill, height: Fit, flow: Right, spacing: 4, visible: false, align: Align{ y: 0.5 }
                                         topic_new_name := SearchInput{ width: Fill, empty_text: "Новая тема" }
-                                        topic_create := IconAction{ text: "Создать тему", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } }
+                                        Tip{ text: "Создать тему", topic_create := IconAction{ text: "Создать тему", draw_icon +: { svg: crate_resource("self:resources/icons/plus.svg") } } }
                                     }
                                     mute_hour := MessageMenuItem{ text: "На 1 час", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
                                     mute_8h := MessageMenuItem{ text: "На 8 часов", visible: false, draw_icon +: { svg: crate_resource("self:resources/icons/bell-off.svg") } }
@@ -3053,7 +3604,7 @@ script_mod! {
                                         View{
                                             width: Fill, height: Fit, flow: Right, align: Align{ y: 0.5 }
                                             modal_title := StrongLabel{ width: Fill, draw_text +: { text_style: theme.font_bold { font_size: 13 } } }
-                                            modal_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } }
+                                            Tip{ text: "Закрыть", modal_close := IconAction{ text: "Закрыть", draw_icon +: { svg: crate_resource("self:resources/icons/x.svg") } } }
                                         }
                                         me_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 14, visible: false
@@ -3103,6 +3654,7 @@ script_mod! {
                                                 width: Fill, height: Fit, flow: Right{ wrap: true }, spacing: 8
                                                 link_unwind := SegmentButton{ width: Fit, height: 34, text: "Раскрутить" }
                                                 link_open_clean := SegmentButton{ width: Fit, height: 34, text: "Открыть без трекеров" }
+                                                link_board := SegmentButton{ width: Fit, height: 34, text: "На доску" }
                                                 link_copy := SegmentButton{ width: Fit, height: 34, text: "Копировать" }
                                                 link_open := SegmentButton{ width: Fit, height: 34, text: "Открыть как есть" }
                                             }
@@ -3127,6 +3679,71 @@ script_mod! {
                                             poll_quiz := CheckBox{ text: "Викторина" }
                                             poll_error := SmallLabel{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_DANGER) } }
                                             poll_send := SegmentButton{ width: Fit, height: 34, text: "Отправить" }
+                                        }
+                                        location_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
+                                            location_map_box := View{
+                                                visible: false, width: Fill, height: Rel{ base: Base.Vh, factor: 0.65 }, flow: Overlay
+                                                location_map := LocationMap{}
+                                                View{
+                                                    width: Fill, height: Fill, align: Align{ x: 1.0, y: 0.0 }, padding: 8
+                                                    // On a surface of their own: the map is light in every skin.
+                                                    RoundedView{
+                                                        width: Fit, height: Fit, flow: Down, spacing: 4, padding: 4
+                                                        draw_bg +: { color: (C_SURFACE), border_radius: 5.0 }
+                                                        Tip{ text: "Приблизить", place: Left, map_zoom_in := RoundAction{ text: "Приблизить", draw_icon +: { svg: crate_resource("self:resources/icons/zoom-in.svg") } } }
+                                                        Tip{ text: "Отдалить", place: Left, map_zoom_out := RoundAction{ text: "Отдалить", draw_icon +: { svg: crate_resource("self:resources/icons/zoom-out.svg") } } }
+                                                    }
+                                                }
+                                                View{
+                                                    width: Fill, height: Fill, align: Align{ x: 1.0, y: 1.0 }, padding: 4
+                                                    RoundedView{
+                                                        width: Fit, height: Fit
+                                                        draw_bg +: { color: (C_SURFACE), border_radius: 3.0 }
+                                                        map_credit := ChatAction{ text: "© OpenStreetMap contributors", height: 24 }
+                                                    }
+                                                }
+                                            }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                location_lat := SearchInput{ width: Fill, empty_text: "Широта" }
+                                                location_lon := SearchInput{ width: Fill, empty_text: "Долгота" }
+                                                location_send := SegmentButton{ width: 120, height: 34, text: "Отправить" }
+                                            }
+                                            location_error := SmallLabel{ width: Fill, flow: Right{ wrap: true }, draw_text +: { color: (C_DANGER) } }
+                                        }
+                                        contact_page := View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
+                                            contact_search := SearchInput{ width: Fill, empty_text: "Найти в контактах" }
+                                            share_contacts := PortalList{
+                                                width: Fill, height: Rel{ base: Base.Vh, factor: 0.45 }
+                                                clip_x: true, clip_y: true, reuse_items: true
+                                                ShareContactRow := View{
+                                                    width: Fill, height: 54, flow: Overlay
+                                                    share_pick := MessageMenuItem{ height: Fill, text: "" }
+                                                    View{
+                                                        width: Fill, height: Fill, flow: Right, spacing: 12, align: Align{ y: 0.5 }, padding: Inset{ left: 8, right: 8 }
+                                                        contact_avatar := Avatar{ width: 40, height: 40 }
+                                                        View{
+                                                            width: Fill, height: Fit, flow: Down, spacing: 3
+                                                            contact_name := StrongLabel{ width: Fill }
+                                                            contact_presence := SmallLabel{ width: Fill }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            contact_note := SmallLabel{ width: Fill, flow: Right{ wrap: true } }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8
+                                                contact_first := SearchInput{ width: Fill, empty_text: "Имя" }
+                                                contact_last := SearchInput{ width: Fill, empty_text: "Фамилия" }
+                                            }
+                                            View{
+                                                width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                contact_phone := SearchInput{ width: Fill, empty_text: "Телефон" }
+                                                contact_send := SegmentButton{ width: 120, height: 34, text: "Отправить" }
+                                            }
+                                            contact_own := ChatAction{ visible: false, text: "Поделиться своим контактом" }
                                         }
                                         forward_page := View{
                                             width: Fill, height: Fit, flow: Down, spacing: 8, visible: false
@@ -3223,11 +3840,11 @@ script_mod! {
                                     lightbox_image := Image{ width: Fill, height: Fill, fit: Smallest }
                                     lightbox_video_frame := View{
                                         visible: false, width: Fill, height: Fill
-                                        lightbox_video := Video{ width: Fill, height: Fill, fit: VideoFit.Contain }
+                                        lightbox_video := TurnVideo{ fit: VideoFit.Contain }
                                     }
                                     lightbox_round := View{
                                         visible: false, width: 360, height: 360, flow: Overlay
-                                        lightbox_round_video := Video{ width: Fill, height: Fill, fit: VideoFit.Cover }
+                                        lightbox_round_video := TurnVideo{ fit: VideoFit.Cover }
                                         // Covers the square corners with the Lightbox backdrop.
                                         View{
                                             width: Fill, height: Fill, show_bg: true
@@ -3248,15 +3865,53 @@ script_mod! {
                                         lightbox_next := ChatAction{ visible: false, text: "›", width: 48, height: 64, draw_text +: { text_style +: { font_size: 22 } } }
                                     }
                                 }
-                                lightbox_seek := GlassIsland{
-                                    visible: false, width: Fill, height: 40, flow: Right, spacing: 12
-                                    padding: Inset{ left: 12, right: 12 }, align: Align{ y: 0.5 }
-                                    draw_bg +: { corner: 33.0, tint: (C_SURFACE_RAISED), transmission: 0.38, surface_alpha: 0.87 }
-                                    video_track := View{
-                                        width: Fill, height: Fill, align: Align{ y: 0.5 }
-                                        video_progress := IslandProgress{ height: 8 }
+                                video_panel := View{
+                                    visible: false, width: Fill, height: 72, flow: Right, spacing: 12, align: Align{ y: 0.5 }
+                                    // Down to the window's edge, over the Lightbox's own padding.
+                                    margin: Inset{ bottom: -20 }
+                                    video_about := View{
+                                        width: Fill, height: Fit, flow: Down, spacing: 4
+                                        video_title := StrongLabel{ width: Fill, flow: Right }
+                                        video_from := SmallLabel{ width: Fill, flow: Right }
                                     }
-                                    video_time := SmallLabel{ text: "0:00 / 0:00" }
+                                    GlassIsland{
+                                        width: 480, height: Fill, flow: Down, spacing: 2
+                                        padding: Inset{ left: 14, right: 14, top: 6, bottom: 6 }
+                                        draw_bg +: { corner: 24.0, tint: (C_SURFACE_RAISED), transmission: 0.2, surface_alpha: 0.94 }
+                                        View{
+                                            width: Fill, height: 34, flow: Overlay
+                                            View{
+                                                width: Fill, height: Fill, flow: Right, spacing: 8, align: Align{ y: 0.5 }
+                                                Tip{ text: "Звук", video_mute := IconAction{ text: "Звук", draw_icon +: { svg: crate_resource("self:resources/icons/volume-2.svg") } } }
+                                                volume_track := View{
+                                                    width: 76, height: Fill, align: Align{ y: 0.5 }
+                                                    volume_level := IslandProgress{ height: 3 }
+                                                }
+                                                View{ width: Fill, height: 1 }
+                                                Tip{ text: "Скорость", video_speed := ChatAction{ text: "1×", height: 30 } }
+                                                Tip{ text: "Повернуть", video_turn := IconAction{ text: "Повернуть", draw_icon +: { svg: crate_resource("self:resources/icons/rotate-cw.svg") } } }
+                                                Tip{ text: "На весь экран", video_full := IconAction{ text: "На весь экран", draw_icon +: { svg: crate_resource("self:resources/icons/maximize.svg") } } }
+                                            }
+                                            View{
+                                                width: Fill, height: Fill, align: Align{ x: 0.5, y: 0.5 }
+                                                video_play := IconAction{ text: "Воспроизвести", icon_walk: Walk{ width: 20, height: 20 }, draw_icon +: { svg: crate_resource("self:resources/icons/play.svg") } }
+                                            }
+                                        }
+                                        lightbox_seek := View{
+                                            visible: false, width: Fill, height: Fill, flow: Right, spacing: 10, align: Align{ y: 0.5 }
+                                            video_time := SmallLabel{ text: "0:00" }
+                                            video_track := View{
+                                                width: Fill, height: Fill, align: Align{ y: 0.5 }
+                                                video_progress := IslandProgress{ height: 3 }
+                                            }
+                                            video_left := SmallLabel{ text: "−0:00" }
+                                        }
+                                    }
+                                    View{
+                                        width: Fill, height: Fit, flow: Right, spacing: 8, align: Align{ x: 1.0, y: 0.5 }
+                                        video_save := ChatAction{ text: "Сохранить как…", height: 32 }
+                                        video_close := ChatAction{ text: "Закрыть", height: 32 }
+                                    }
                                 }
                             }
                             // Command palette (Ctrl+P, Ctrl+K outside the composer): chats, Personas, actions.
@@ -3282,6 +3937,55 @@ script_mod! {
                                         palette_9 := MessageMenuItem{ visible: false }
                                         palette_10 := MessageMenuItem{ visible: false }
                                         palette_11 := MessageMenuItem{ visible: false }
+                                    }
+                                }
+                            }
+                            // Shortcuts (Ctrl+/).
+                            keys_help := SolidView{
+                                visible: false, width: Fill, height: Fill, flow: Overlay, align: Align{ x: 0.5, y: 0.5 }
+                                draw_bg +: { color: #04070da0 }
+                                keys_card := View{
+                                    width: 760, height: Fit
+                                    FrostedSurface{
+                                        height: Fit, flow: Right, padding: 20, spacing: 24
+                                        draw_bg +: { tint_alpha: 0.82 }
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 6
+                                            HomeHead{ text: "ВЕЗДЕ" }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+P", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Палитра команд" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+K", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Палитра, если курсор не в поле ввода" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+,", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Настройки" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+/", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Этот список" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Esc", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Закрыть окно или меню" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+Shift+L", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Заблокировать Napas" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+Alt+Shift+L", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Экстренный выход из любого окна" } }
+                                            HomeHead{ text: "ПОЛЕ СООБЩЕНИЯ" }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Enter", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Отправить" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Shift+Enter", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Новая строка" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+V", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Вставить текст или картинку" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+B", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Жирный" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+I", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Курсив" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+U", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Подчёркнутый" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+K", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Ссылка" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+Shift+X", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Зачёркнутый" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+Shift+P", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Скрытый текст" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+Shift+M", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Моноширинный" } }
+                                        }
+                                        View{
+                                            width: Fill, height: Fit, flow: Down, spacing: 6
+                                            HomeHead{ text: "ДОСКА" }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+F", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Найти карточку" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+A", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Выбрать всё" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+C", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Копировать" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+V", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Вставить" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+D", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Дублировать" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+Z", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Отменить" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Ctrl+Y", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Вернуть" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Delete", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Удалить выбранное" } }
+                                            HomeHead{ text: "ПРОСМОТР ФОТО" }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "← →", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Предыдущее и следующее" } }
+                                            KeyRow{ key := StrongLabel{ width: 140, text: "Esc", draw_text +: { text_style +: { font_size: 10.5 } } } SmallLabel{ width: Fill, text: "Закрыть" } }
+                                        }
                                     }
                                 }
                             }
@@ -3353,8 +4057,8 @@ script_mod! {
                                             View{
                                                 width: Fill, height: 32, flow: Right, spacing: 4, align: Align{ y: 0.5 }
                                                 schedule_month := StrongLabel{ width: Fill }
-                                                schedule_prev := RoundAction{ text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } }
-                                                schedule_next := RoundAction{ text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-right.svg") } }
+                                                Tip{ text: "Предыдущий месяц", schedule_prev := RoundAction{ text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-left.svg") } } }
+                                                Tip{ text: "Следующий месяц", schedule_next := RoundAction{ text: "", draw_icon +: { svg: crate_resource("self:resources/icons/chevron-right.svg") } } }
                                             }
                                             View{
                                                 width: Fill, height: Fit, flow: Right, spacing: 2
@@ -3382,6 +4086,9 @@ script_mod! {
                             }
                         }
                     }
+                    // Last, so the hints of icon buttons (`Tip`) draw over everything. Inside `workspace`,
+                    // which stacks its layers: beside it the layer would take half of the window.
+                    tips := TipLayer{ draw_bg +: { color: (C_SURFACE_RAISED) }, draw_text +: { color: (C_TEXT) } }
                     }
                 }
             }
@@ -3419,8 +4126,15 @@ struct ReactionStrip {
     visible: bool,
     #[live]
     chip: ScriptObjectRef,
+    #[live]
+    custom_chip: ScriptObjectRef,
+    #[live]
+    picture: ScriptObjectRef,
     #[rust]
     buttons: Vec<WidgetRef>,
+    /// One for all premium reactions: each is drawn with its own texture.
+    #[rust]
+    image: Option<WidgetRef>,
     #[rust]
     reactions: Vec<MessageReaction>,
     #[rust]
@@ -3431,6 +4145,7 @@ impl ScriptHook for ReactionStrip {
     /// A style reload changes `chip`, not the buttons made from it: the next `update` makes new ones.
     fn on_after_apply(&mut self, _vm: &mut ScriptVm, _apply: &Apply, _scope: &mut Scope, _value: ScriptValue) {
         self.buttons.clear();
+        self.image = None;
         self.reactions.clear();
     }
 }
@@ -3440,14 +4155,24 @@ impl ReactionStrip {
         if self.reactions == reactions && self.interactive == interactive {
             return;
         }
+        let custom = |reaction: &MessageReaction| MessageReaction::document(&reaction.emoji).is_some();
+        // Reactions change places as they are counted, and a chip fits only its own kind.
+        let same = self.reactions.iter().zip(reactions).take_while(|(old, new)| custom(old) == custom(new)).count();
+        self.buttons.truncate(same);
+        for reaction in &reactions[self.buttons.len()..] {
+            let chip = if custom(reaction) { &self.custom_chip } else { &self.chip };
+            self.buttons.push(cx.with_vm(|vm| WidgetRef::script_from_value(vm, chip.as_object().into())));
+        }
         self.reactions = reactions.to_vec();
         self.interactive = interactive;
         self.visible = !reactions.is_empty();
-        self.buttons.resize_with(reactions.len(), || {
-            cx.with_vm(|vm| WidgetRef::script_from_value(vm, self.chip.as_object().into()))
-        });
         for (button, reaction) in self.buttons.iter().zip(reactions) {
-            button.set_text(cx, &format!("{} {}", reaction.emoji, reaction.count));
+            let text = if custom(reaction) {
+                reaction.count.to_string()
+            } else {
+                format!("{} {}", reaction.emoji, reaction.count)
+            };
+            button.set_text(cx, &text);
             let button = button.as_button();
             button.set_enabled(cx, interactive);
             chat_ui::set_selected(cx, button, reaction.chosen, Animate::No);
@@ -3476,8 +4201,18 @@ impl Widget for ReactionStrip {
 
     fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, walk: Walk) -> DrawStep {
         cx.begin_turtle(walk, self.layout);
-        for button in &self.buttons {
+        for (button, reaction) in self.buttons.iter().zip(&self.reactions) {
+            let Some(document) = MessageReaction::document(&reaction.emoji) else {
+                button.draw_all(cx, scope);
+                continue;
+            };
+            let image = self.image.get_or_insert_with(|| {
+                cx.with_vm(|vm| WidgetRef::script_from_value(vm, self.picture.as_object().into()))
+            });
+            cx.begin_turtle(Walk::fit(), Layout { align: Align { x: 0.0, y: 0.5 }, ..Layout::flow_overlay() });
             button.draw_all(cx, scope);
+            chat_ui::custom_emoji::draw_picture(cx, scope, image, document);
+            cx.end_turtle();
         }
         cx.end_turtle_with_area(&mut self.area);
         DrawStep::done()
@@ -3551,6 +4286,8 @@ pub fn run() {
 #[doc(hidden)]
 #[cfg(not(target_os = "android"))]
 pub fn run_stage() {
+    // Its vault is made up, and the idle time is the user's, who is not at the stage.
+    vault_ui::KEEP_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
     main();
 }
 
@@ -3700,8 +4437,8 @@ impl AppMain for App {
         if let Event::NextFrame(_) = event {
             let ids = chat_ui::custom_emoji::take_wanted();
             if !ids.is_empty() {
-                // One request per frame for everything drawn without its picture (API takes up to 200).
-                for chunk in ids.chunks(200) {
+                // Small batches: each has one deadline for all of its pictures.
+                for chunk in ids.chunks(20) {
                     let _ = self.chat.send(chat_worker::Request::CustomEmoji(chunk.to_vec()));
                 }
             }
@@ -3730,6 +4467,13 @@ impl AppMain for App {
             return;
         }
         if self.vault_event(cx, event) {
+            return;
+        }
+        if matches!(event, Event::KeyDown(_)) {
+            // Windows opened from the keyboard take the events that would hide the hint.
+            self.ui.widget(cx, ids!(tips)).handle_event(cx, &Event::ClearHover, &mut Scope::empty());
+        }
+        if self.keys_help_event(cx, event) {
             return;
         }
         if self.format_key_event(cx, event) {
@@ -4396,6 +5140,7 @@ mod tests {
                 Some(crate::chat_worker::DecodedPostPreview {
                     image: telegram_media::image_buffer(&preview, 640),
                     link: None,
+                    failed: None,
                 }),
             ),
         );
@@ -4434,6 +5179,7 @@ mod tests {
                 Some(crate::chat_worker::DecodedPostPreview {
                     image: telegram_media::image_buffer(&preview, 640),
                     link: None,
+                    failed: None,
                 }),
             ),
         );
@@ -4565,6 +5311,9 @@ mod tests {
         let active = app.personas.active.clone();
         app.personas.set_zone(&active, Some("UTC")).unwrap();
         app.personas.set_sleep(&active, Some([at(minute - 60), at(minute + 60)])).unwrap();
+        while let Ok(request) = requests.try_recv() {
+            assert!(matches!(request, Request::SaveDraft(..)), "only the returned caption is stored");
+        }
         click(&mut app, &mut cx, send_button.clone(), None);
         assert!(requests.try_recv().is_err(), "sending waits while the legend sleeps");
         assert!(app.chat.sleep_wake.is_some());
@@ -4599,6 +5348,9 @@ mod tests {
             size: dvec2(900.0, 640.0),
         };
         let cursor = dvec2(800.0, 500.0);
+        while let Ok(request) = requests.try_recv() {
+            assert!(matches!(request, Request::SaveDraft(..)), "the sent text leaves the stored draft");
+        }
         app.show_message_menu(&mut cx, &server.message.id, cursor, bounds);
         let translate = app.ui.widget(&cx, ids!(menu_translate));
         assert!(translate.visible());
@@ -4785,6 +5537,14 @@ mod tests {
             strip.buttons[0].clone()
         };
         assert_eq!(chip.text(), "👍 3");
+        {
+            let mut strip = strip.borrow_mut::<ReactionStrip>().unwrap();
+            let custom = MessageReaction { emoji: "custom:7".into(), count: 2, chosen: false };
+            strip.update(&mut cx, &[custom, reactions[0].clone()], true);
+            assert_eq!([0, 1].map(|n| strip.buttons[n].text()), ["2", "👍 3"], "a premium emoji is a picture, not text");
+            strip.update(&mut cx, &reactions, true);
+        }
+        let chip = strip.borrow::<ReactionStrip>().unwrap().buttons[0].clone();
         click(
             &mut app,
             &mut cx,
@@ -4921,6 +5681,7 @@ mod tests {
                 Some(crate::chat_worker::DecodedPostPreview {
                     image: telegram_media::image_buffer(&preview, 640),
                     link: None,
+                    failed: None,
                 }),
             ),
         );
@@ -5101,7 +5862,7 @@ mod tests {
                 .unwrap()
                 .walk
                 .abs_pos,
-            Some(dvec2(668.0, 496.0))
+            Some(dvec2(668.0, 460.0))
         );
         assert!(!app.ui.button(&cx, ids!(menu_edit)).visible());
         assert!(!app.ui.button(&cx, ids!(menu_delete)).visible());

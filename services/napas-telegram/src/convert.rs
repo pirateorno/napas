@@ -384,7 +384,7 @@ pub(crate) fn message_model(message: &Message, own_id: PeerId) -> Option<ChatMes
 
 /// The poll and inline keyboard of a message.
 pub(crate) fn message_extras(message: &Message) -> napas_core::model::MessageExtras {
-    use napas_core::model::{ButtonAction, MessageButton, MessageExtras};
+    use napas_core::model::{ButtonAction, Keyboard, MessageButton, MessageExtras};
     let tl::enums::Message::Message(raw) = &message.raw else {
         return MessageExtras::default();
     };
@@ -421,7 +421,7 @@ pub(crate) fn message_extras(message: &Message) -> napas_core::model::MessageExt
                     .collect()
             })
             .collect(),
-        Some(tl::enums::ReplyMarkup::ReplyKeyboardMarkup(markup)) => markup
+        Some(tl::enums::ReplyMarkup::ReplyKeyboardMarkup(markup)) if !markup.selective || raw.mentioned => markup
             .rows
             .iter()
             .map(|tl::enums::KeyboardButtonRow::Row(row)| {
@@ -429,12 +429,24 @@ pub(crate) fn message_extras(message: &Message) -> napas_core::model::MessageExt
                     .iter()
                     .map(|tl::enums::KeyboardButton::Button(button)| MessageButton {
                         text: button.text.clone(),
-                        action: ButtonAction::Text(button.text.clone()),
+                        action: match &button.r#type {
+                            tl::enums::ButtonType::Default => ButtonAction::Text(button.text.clone()),
+                            tl::enums::ButtonType::SimpleWebView(view) => ButtonAction::Url(view.url.clone()),
+                            _ => ButtonAction::Other,
+                        },
                     })
                     .collect()
             })
             .collect(),
         _ => Vec::new(),
+    };
+    // In a group a selective keyboard is only for the people the bot answers.
+    let keyboard = match &raw.reply_markup {
+        Some(tl::enums::ReplyMarkup::ReplyKeyboardMarkup(markup)) if !markup.selective || raw.mentioned => {
+            Some(if markup.single_use { Keyboard::Once } else { Keyboard::Stay })
+        }
+        Some(tl::enums::ReplyMarkup::ReplyKeyboardHide(hide)) if !hide.selective || raw.mentioned => Some(Keyboard::Hide),
+        _ => None,
     };
     let forwarded = raw.fwd_from.as_ref().map(|tl::enums::MessageFwdHeader::Header(header)| napas_core::model::Forwarded {
         // A channel post signed by its author reads «Channel (Author)» in Telegram.
@@ -442,8 +454,10 @@ pub(crate) fn message_extras(message: &Message) -> napas_core::model::MessageExt
         peer: header.from_id.clone().map(|peer| peer_id(PeerId::from(peer)).remote),
     });
     MessageExtras {
+        edit_hidden: raw.edit_hide,
         poll,
         buttons,
+        keyboard,
         forwarded,
         ..Default::default()
     }
@@ -560,14 +574,16 @@ pub(crate) fn reaction_models(reactions: &tl::types::MessageReactions) -> Vec<Me
         .results
         .iter()
         .filter_map(|tl::enums::ReactionCount::Count(reaction)| {
-            let tl::enums::Reaction::Emoji(emoji) = &reaction.reaction else {
-                return None;
+            let emoji = match &reaction.reaction {
+                tl::enums::Reaction::Emoji(emoji) => emoji.emoticon.clone(),
+                tl::enums::Reaction::CustomEmoji(emoji) => MessageReaction::custom(emoji.document_id),
+                _ => return None,
             };
             let count = u32::try_from(reaction.count)
                 .ok()
                 .filter(|&count| count != 0)?;
             Some(MessageReaction {
-                emoji: emoji.emoticon.clone(),
+                emoji,
                 count,
                 chosen: reaction.chosen_order.is_some(),
             })

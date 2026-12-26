@@ -64,15 +64,18 @@ impl App {
                 let status = if contacts.is_empty() { "Контактов нет" } else { "" };
                 self.chat.contacts = contacts;
                 self.account_status(cx, status);
+                self.contact_note(cx, status);
             }
             Err(error) => {
                 let text = format!("Контакты не загружены: {error}");
                 self.account_status(cx, &text);
                 self.ui.label(cx, ids!(new_chat_error)).set_text(cx, &text);
+                self.contact_note(cx, &text);
             }
         }
         self.ui.portal_list(cx, ids!(contact_list)).redraw(cx);
         self.ui.portal_list(cx, ids!(new_chat_contacts)).redraw(cx);
+        self.ui.portal_list(cx, ids!(share_contacts)).redraw(cx);
     }
 
     pub(super) fn contact_set_response(&mut self, cx: &mut Cx, user: EntityId, added: bool) {

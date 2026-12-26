@@ -65,6 +65,8 @@ impl App {
         self.drain_music(cx);
         #[cfg(all(windows, feature = "link-inspector"))]
         self.drain_link_inspector(cx);
+        #[cfg(all(windows, feature = "link-inspector"))]
+        self.drain_map(cx);
         #[cfg(all(windows, feature = "telegram"))]
         self.drain_notifications(cx);
         self.chat.deferred_refresh = Some(false);
@@ -76,15 +78,27 @@ impl App {
             let Ok(response) = self.chat.incoming.try_recv() else {
                 break;
             };
+            #[cfg(feature = "telegram")]
+            if self.storage_response(cx, &response) {
+                continue;
+            }
+            if self.board_response(cx, &response) {
+                continue;
+            }
             match response {
                 #[cfg(feature = "telegram")]
                 Response::Telegram(response)
-                    if self.chat.is_telegram() && self.chat.enabled(Service::Telegram) =>
+                    if self.chat.enabled(Service::Telegram)
+                        // The board shows its people whichever service is open.
+                        && (self.chat.is_telegram()
+                            || matches!(*response, Response::DialogPhoto(..) | Response::TelegramMediaReset)) =>
                 {
                     self.chat_response(cx, *response);
                 }
                 #[cfg(feature = "telegram")]
                 Response::Telegram(response) => self.away_response(cx, *response),
+                #[cfg(feature = "telegram")]
+                Response::Unread(unread) if self.chat.is_telegram() => self.show_away_unread(cx, unread),
                 #[cfg(feature = "telegram")]
                 response @ (Response::Reminder(..) | Response::Reminders(_)) => self.chat_response(cx, response),
                 response @ (Response::Cache(_) | Response::ModuleStatus(_)) => {
@@ -111,6 +125,10 @@ impl App {
 
     pub(crate) fn chat_response(&mut self, cx: &mut Cx, response: Response) {
         match response {
+            #[cfg(feature = "telegram")]
+            Response::Deleted(_) => {} // the board only, see `board_response`
+            #[cfg(feature = "telegram")]
+            Response::Unread(_) => return, // sent just before its service opened
             #[cfg(feature = "telegram")]
             Response::Reminders(reminders) => {
                 self.chat.reminders = reminders;
@@ -181,6 +199,7 @@ impl App {
                 self.chat.telegram_dialogs = dialogs;
                 self.chat.presence = presence;
                 self.chat.rebuild_navigation();
+                self.board_photos(cx);
             }
             #[cfg(feature = "telegram")]
             Response::TelegramDialogChanged(channel, dialog) => {
@@ -232,6 +251,11 @@ impl App {
                     self.chat.contacts.clear();
                     self.chat.sessions.clear();
                     self.chat.profile = None;
+                    self.chat.profile_card = None;
+                    self.chat.story_feed.clear();
+                    self.chat.story_feed_open = false;
+                    self.chat.story_peer = None;
+                    self.reload_stories(cx, 0.5);
                     self.chat.account = Default::default();
                     self.chat.inline = Default::default();
                     self.close_stickers(cx);
@@ -268,7 +292,9 @@ impl App {
                     self.chat.photos.clear();
                     self.chat.loaded_photos.clear();
                     self.chat.pending_previews.clear();
+                    self.chat.failed_previews.clear();
                     self.chat.preview_order.clear();
+                    self.board_photos(cx);
                 }
                 #[cfg(feature = "telegram")]
                 if self.chat.is_telegram() {
@@ -308,9 +334,9 @@ impl App {
                     };
                 #[cfg(feature = "telegram")]
                 if let Some((channel, id)) = self.chat.reminder_target.take()
-                    && self.chat.is_telegram()
+                    && self.chat.is_telegram() == (channel.service.0 == "telegram")
                 {
-                    self.open_chat(cx, channel, Some(id));
+                    self.open_chat(cx, channel, id);
                     self.refresh_chat(cx);
                     return;
                 }
@@ -371,6 +397,10 @@ impl App {
                 Ok((mut rows, read)) => {
                     let first_page = self.chat.opened_revision != Some(revision);
                     self.chat.opened_revision = Some(revision);
+                    #[cfg(feature = "telegram")]
+                    if read.unread_count == Some(0) {
+                        self.chat_was_read(cx, &read.channel);
+                    }
                     let entries = &mut self.chat.snapshot.read_states;
                     if let Some(existing) = entries
                         .iter_mut()
@@ -406,6 +436,13 @@ impl App {
             #[cfg(feature = "telegram")]
             Response::HistorySynced(revision) if revision == self.chat.page_revision => {
                 self.chat.older_history.synced = true;
+                // A chat Napas opened by itself is still unread: seeing its end reads it.
+                if self.chat.pending_read.is_none() && self.chat.open_unread_count() > 0 {
+                    self.chat.pending_read = self.chat.rows.iter().rev()
+                        .find(|row| row.deleted_at_ms.is_none() && !self.chat.pending.contains_key(&row.message.id))
+                        .map(|row| row.message.id.clone());
+                    self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+                }
                 if self.chat.older_history.near_start {
                     let list = self.ui.portal_list(cx, ids!(chat));
                     self.maybe_load_older_history(cx, &list);
@@ -450,7 +487,17 @@ impl App {
                 self.refresh_chat(cx);
             }
             #[cfg(feature = "telegram")]
+            Response::StoryFeed(feed) => self.story_feed_response(cx, feed.map_err(|error| error.to_string())),
+            #[cfg(feature = "telegram")]
+            Response::StoriesChanged => self.reload_stories(cx, 2.0),
+            #[cfg(feature = "telegram")]
+            Response::PeerStories(channel, found) => {
+                self.peer_stories_response(cx, channel, found.map_err(|error| error.to_string()));
+            }
+            #[cfg(feature = "telegram")]
             Response::Profile(channel, card) => self.profile_response(cx, channel, card),
+            #[cfg(feature = "telegram")]
+            Response::PersonLogs(..) => {} // the board only, see `board_response`
             #[cfg(feature = "telegram")]
             Response::Presence(user, watched, spans) => self.presence_response(cx, user, watched, spans),
             #[cfg(feature = "telegram")]
@@ -588,14 +635,15 @@ impl App {
                     && result.is_err()
                 {
                     self.chat.attachment_drafts.give_back(&channel, attachment);
-                    if self.chat.channel.as_ref() != Some(&channel)
-                        && let Some(row) = self.chat.pending.get(&id)
-                    {
-                        self.chat
-                            .drafts
-                            .entry(channel.clone())
-                            .or_insert_with(|| row.message.body.clone());
-                    }
+                }
+                #[cfg(feature = "telegram")]
+                if let Ok(Some(row)) = &result
+                    && row.edited_at_ms.is_some()
+                    && self.chat.rows.iter().find(|old| old.message.id == id).is_none_or(|old| old.edited_at_ms != row.edited_at_ms)
+                {
+                    // The edit may have replaced the picture: the next draw asks for it again.
+                    self.chat.post_previews.remove(&id);
+                    self.chat.preview_order.retain(|item| *item != id);
                 }
                 #[cfg(feature = "telegram")]
                 if let Ok(row) = &result {
@@ -622,6 +670,15 @@ impl App {
                 }
                 let pending = self.chat.pending.remove(&id);
                 self.chat.saving.remove(&id);
+                #[cfg(feature = "telegram")]
+                let edited = self.chat.attachment_drafts.edits.remove(&id);
+                #[cfg(not(feature = "telegram"))]
+                let edited: Option<String> = None;
+                // What to give back on failure; an edit still open has its text in the composer.
+                let typed = match &pending {
+                    Some(row) => unsent::typed_text(row).map(str::to_owned),
+                    None => edited.filter(|_| !matches!(&self.chat.compose, Some(Compose::Edit(target)) if *target == id)),
+                };
                 if let Ok(row) = &result {
                     let telegram = self.chat.is_telegram();
                     let recent = &mut self.chat.snapshot.recent_messages;
@@ -702,7 +759,7 @@ impl App {
                             }
                             self.chat
                                 .rows
-                                .sort_by_key(|row| row.message.sent_at_unix_ms);
+                                .sort_by_key(row_order);
                             for reply in self.chat.rows.iter_mut().filter(|reply| {
                                 reply.extras.quote.is_none() && reply.reply_to.as_ref() == Some(&id)
                             }) {
@@ -715,27 +772,21 @@ impl App {
                             self.status(cx, "");
                         }
                         Err(error) => {
-                            if let Some(pending) = pending {
+                            if pending.is_some() {
                                 self.chat.rows.retain(|row| row.message.id != id);
-                                let draft = self.ui.text_input(cx, ids!(draft));
-                                if unsent::typed_text(&pending).is_none() {
-                                } else if draft.text().is_empty() {
-                                    draft.set_text(cx, &pending.message.body);
-                                } else {
-                                    // Something new is typed already: never overwrite it, keep
-                                    // the failed text in the clipboard instead.
-                                    cx.copy_to_clipboard(&pending.message.body);
-                                    self.status(cx, &format!("{error}. Текст не отправлен и скопирован в буфер обмена"));
-                                    return;
-                                }
                             }
-                            self.status(cx, &error.to_string());
+                            if let Some(text) = typed {
+                                self.return_text(cx, &channel, &text);
+                                self.status(cx, &format!("{error}. Неотправленный текст возвращён в черновик чата"));
+                            } else {
+                                self.status(cx, &error.to_string());
+                            }
                         }
                     }
                 } else if let Err(error) = result {
-                    // The chat is closed: its draft keeps the failed text unless one is waiting.
-                    if let Some(pending) = pending.filter(|pending| unsent::typed_text(pending).is_some()) {
-                        unsent::add_text(self.chat.drafts.entry(channel.clone()).or_default(), &pending.message.body);
+                    // The chat is closed: its own draft gets the text back.
+                    if let Some(text) = typed {
+                        self.return_text(cx, &channel, &text);
                         self.status(cx, &format!("{error}. Неотправленный текст возвращён в черновик чата"));
                     } else {
                         self.status(cx, &error.to_string());
@@ -794,6 +845,10 @@ impl App {
             }
             #[cfg(any(feature = "telegram", feature = "discord-login"))]
             Response::Read(read) => {
+                #[cfg(feature = "telegram")]
+                if read.unread_count == Some(0) {
+                    self.chat_was_read(cx, &read.channel);
+                }
                 let entries = &mut self.chat.snapshot.read_states;
                 if let Some(existing) = entries
                     .iter_mut()
@@ -873,6 +928,7 @@ impl App {
                 self.chat.photo_generation += 1;
                 self.chat.pending_photos.clear();
                 self.chat.pending_previews.clear();
+                self.chat.failed_previews.clear();
                 self.chat.photos.retain(|_, photo| photo.is_some());
                 self.chat
                     .loaded_photos
@@ -883,6 +939,7 @@ impl App {
                 self.chat
                     .preview_order
                     .retain(|id| self.chat.post_previews.contains_key(id));
+                self.board_photos(cx);
             }
             #[cfg(feature = "telegram")]
             Response::ReplyOriginal(rev, id, original) if rev == self.chat.page_revision => {
@@ -911,7 +968,8 @@ impl App {
                 }
                 // PortalList owns tail tracking during row height changes. A late
                 // thumbnail must never override a wheel gesture or an active fling.
-                let preview = preview.map(|preview| PostPreview {
+                let failed = preview.as_ref().and_then(|preview| preview.failed.clone());
+                let preview = preview.filter(|preview| failed.is_none() || preview.image.is_some()).map(|preview| PostPreview {
                     photo: preview
                         .image
                         .filter(|image| image.width > 0 && image.height > 0)
@@ -932,6 +990,10 @@ impl App {
                         description: link.description,
                     }),
                 });
+                self.chat.preview_came(cx, &id, preview.is_some() && failed.is_none(), failed);
+                if preview.is_none() && matches!(self.chat.post_previews.get(&id), Some(Some(_))) {
+                    return; // the blurred picture stays
+                }
                 cache_preview(
                     &mut self.chat.post_previews,
                     &mut self.chat.preview_order,
@@ -1013,6 +1075,8 @@ impl App {
                 self.chat.pending_photos.remove(&channel);
                 let photo = image.map(|image| image.into_new_texture(cx));
                 self.island_photo(cx, &channel, photo.clone());
+                self.ui.portal_list(cx, ids!(share_contacts)).redraw(cx);
+                self.ui.flat_list(cx, ids!(member_list)).redraw(cx);
                 cache_preview(
                     &mut self.chat.photos,
                     &mut self.chat.loaded_photos,
@@ -1020,6 +1084,7 @@ impl App {
                     channel,
                     photo,
                 );
+                self.board_photos(cx);
             }
             _ => return,
         }

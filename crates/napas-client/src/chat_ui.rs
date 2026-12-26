@@ -38,6 +38,9 @@ mod account_settings;
 mod folders;
 pub(crate) mod custom_emoji;
 mod format_keys;
+mod board;
+mod board_tools;
+mod keys_help;
 mod palette;
 pub(crate) mod personas;
 mod settings;
@@ -75,6 +78,8 @@ mod stickers;
 mod suggestions;
 #[cfg(feature = "telegram")]
 mod gallery;
+#[cfg(feature = "telegram")]
+mod stories;
 
 mod actions;
 #[cfg(feature = "telegram")]
@@ -102,6 +107,8 @@ mod telegram_tests;
 mod voice;
 
 use rows::*;
+#[cfg(feature = "telegram")]
+pub(crate) use rows::video_kind;
 
 const MAX_CHAT_RESPONSES_PER_SIGNAL: usize = 24;
 const CHAT_SIGNAL_BUDGET: Duration = Duration::from_millis(8);
@@ -226,6 +233,9 @@ struct Lightbox {
     at: usize,
     /// Shows the open profile's photos; arrows step through them.
     profile: bool,
+    /// Shows these stories, `at` first; arrows step through them.
+    #[cfg(feature = "telegram")]
+    stories: Vec<napas_telegram::Story>,
 }
 
 struct PostPreview {
@@ -448,14 +458,18 @@ pub struct ChatUi {
     pub(super) snapshot: StateSnapshot,
     pub(super) service: Service,
     pub(super) home: bool,
+    board: board::BoardUi,
     /// The chats in the home page's unread rows.
     home_unread: Vec<EntityId>,
+    #[cfg(feature = "telegram")]
+    away: home::Away,
     #[cfg(feature = "telegram")]
     reminders: Vec<home::Reminder>,
     /// The settings page open over the home screen.
     pub(super) settings: Option<settings::SettingsPage>,
     /// The settings were opened from the home page, not from a chat.
     settings_from_home: bool,
+    settings_from_board: bool,
     disabled: [bool; 2],
     pub(super) reopen_service: bool,
     focus_search: bool,
@@ -516,6 +530,11 @@ pub struct ChatUi {
     link_hops: Option<Result<Vec<crate::link_worker::Hop>, String>>,
     #[cfg(all(windows, feature = "link-inspector"))]
     link_incoming: ToUIReceiver<crate::link_worker::Unwound>,
+    /// Loads the map of the location form while it is open.
+    #[cfg(all(windows, feature = "link-inspector"))]
+    map: Option<tokio::sync::mpsc::UnboundedSender<Vec<crate::map_view::Tile>>>,
+    #[cfg(all(windows, feature = "link-inspector"))]
+    map_incoming: ToUIReceiver<crate::map_worker::Loaded>,
     /// Forums whose topic list was asked for and has not failed since.
     #[cfg(feature = "telegram")]
     topics_requested: HashSet<EntityId>,
@@ -562,6 +581,11 @@ pub struct ChatUi {
     pending_originals: HashSet<EntityId>,
     #[cfg(feature = "telegram")]
     pending_previews: HashSet<EntityId>,
+    /// How many times in a row a preview did not load, when it was last tried and why it failed.
+    #[cfg(feature = "telegram")]
+    failed_previews: HashMap<EntityId, (u8, std::time::Instant, Option<String>)>,
+    #[cfg(feature = "telegram")]
+    preview_timer: Timer,
     #[cfg(feature = "telegram")]
     preview_order: std::collections::VecDeque<EntityId>,
     pub(super) rows: Vec<ChatMessage>,
@@ -625,9 +649,6 @@ pub struct ChatUi {
     schedule_open: bool,
     #[cfg(feature = "telegram")]
     calendar: schedule::Calendar,
-    /// The open location or contact form above the composer.
-    #[cfg(feature = "telegram")]
-    share: Option<share::Form>,
     #[cfg(feature = "telegram")]
     quiet: bool,
     #[cfg(feature = "telegram")]
@@ -635,12 +656,43 @@ pub struct ChatUi {
     #[cfg(feature = "telegram")]
     lightbox: Option<Lightbox>,
     #[cfg(feature = "telegram")]
-    reminder_target: Option<(EntityId, EntityId)>,
+    /// A chat, and a message in it, to open once Telegram is ready.
+    reminder_target: Option<(EntityId, Option<EntityId>)>,
     /// Photos of the open profile box and the one shown.
     #[cfg(feature = "telegram")]
     profile_photos: Vec<Texture>,
     #[cfg(feature = "telegram")]
     profile_photo_at: usize,
+    #[cfg(feature = "telegram")]
+    profile_stories: Vec<napas_telegram::Story>,
+    #[cfg(feature = "telegram")]
+    profile_card: Option<Box<napas_telegram::ProfileCard>>,
+    /// Everyone with active stories, and whether their row is unfolded.
+    #[cfg(feature = "telegram")]
+    story_feed: Vec<napas_telegram::StoryPeer>,
+    #[cfg(feature = "telegram")]
+    story_feed_open: bool,
+    #[cfg(feature = "telegram")]
+    story_timer: Timer,
+    /// Whose story the viewer shows.
+    #[cfg(feature = "telegram")]
+    story_peer: Option<(EntityId, String)>,
+    /// The bot's keyboard under the composer: its message and its rows.
+    #[cfg(feature = "telegram")]
+    keyboard: Option<(EntityId, EntityId, Vec<Vec<napas_core::model::MessageButton>>)>,
+    /// How videos play until Napas closes; `None` is full volume and normal speed.
+    #[cfg(feature = "telegram")]
+    video_volume: Option<f64>,
+    #[cfg(feature = "telegram")]
+    video_muted: bool,
+    #[cfg(feature = "telegram")]
+    video_rate: Option<f64>,
+    /// Quarter turns clockwise of the open video.
+    #[cfg(feature = "telegram")]
+    video_turn: u8,
+    /// The viewer made the window fullscreen; whether it was maximized before.
+    #[cfg(feature = "telegram")]
+    video_fullscreen: Option<bool>,
     /// The own profile as loaded, to tell a changed username apart.
     #[cfg(feature = "telegram")]
     own_profile: Option<napas_telegram::OwnProfile>,
@@ -1392,11 +1444,13 @@ impl App {
         if enabled[Service::Discord.index()] {
             self.start_login(cx);
         }
+        self.load_board(cx, profile);
         self.show_personas(cx);
         self.show_home(cx, true);
     }
 
     pub(super) fn chat_event(&mut self, cx: &mut Cx, event: &Event) {
+        self.board_event(cx, event);
         #[cfg(feature = "telegram")]
         if self.voice_event(cx, event) || self.camera_event(cx, event) {
             return;
@@ -1447,6 +1501,19 @@ impl App {
             _ if self.chat.highlight.is_some_and(|timer| timer.is_event(event).is_some()) => {
                 self.chat.highlight = None;
                 self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+            }
+            #[cfg(feature = "telegram")]
+            _ if self.chat.preview_timer.is_event(event).is_some() => {
+                // Drawing asks again for what is still in sight.
+                self.ui.portal_list(cx, ids!(chat)).redraw(cx);
+                self.ui.portal_list(cx, ids!(gallery_list)).redraw(cx);
+            }
+            #[cfg(feature = "telegram")]
+            _ if self.chat.story_timer.is_event(event).is_some() => {
+                // Until Telegram is on the screen the wish waits.
+                if !(self.chat.is_telegram() && self.chat.send(Request::StoryFeed)) {
+                    self.reload_stories(cx, 3.0);
+                }
             }
             _ if self.chat.search_timer.is_event(event).is_some() => {
                 self.chat.search_timer = Timer::default();

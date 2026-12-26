@@ -57,11 +57,12 @@ impl wreq::dns::Resolve for PublicOnly {
     }
 }
 
-async fn chain(link: &str, proxy: Option<&str>) -> Result<Vec<Hop>, String> {
+/// A client that goes through the Persona's proxy when there is one, and never into the local network.
+pub(crate) fn client(proxy: Option<&str>, user_agent: &'static str, timeout: Duration) -> Result<wreq::Client, String> {
     let mut builder = wreq::Client::builder()
         .redirect(wreq::redirect::Policy::none())
-        .timeout(HOP_TIMEOUT)
-        .user_agent(USER_AGENT);
+        .timeout(timeout)
+        .user_agent(user_agent);
     if let Some(proxy) = proxy {
         // socks5h: the proxy resolves names too, so not even DNS leaves past it.
         let proxy = proxy.replacen("socks5://", "socks5h://", 1);
@@ -71,10 +72,18 @@ async fn chain(link: &str, proxy: Option<&str>) -> Result<Vec<Hop>, String> {
         // pointing at 127.0.0.1 or the LAN never gets a request.
         builder = builder.dns_resolver(PublicOnly);
     }
-    let client = builder.build().map_err(|error| format!("Сеть: {error}"))?;
+    builder.build().map_err(|error| format!("Сеть: {error}"))
+}
+
+async fn chain(link: &str, proxy: Option<&str>) -> Result<Vec<Hop>, String> {
+    let client = client(proxy, USER_AGENT, HOP_TIMEOUT)?;
     let mut hops = Vec::new();
     let mut url = link.to_owned();
     for _ in 0..MAX_HOPS {
+        // Outlived a lock: nothing goes on in the network then.
+        if napas_core::vault::locked() {
+            return Err("Сейф закрыт".into());
+        }
         // Tests unwind against their own loopback server; `local_host` has its own test.
         if !cfg!(test) && links::local_host(&url) {
             return Err(format!("Ссылка ведёт в локальную сеть ({}): не открываю", links::host(&url).unwrap_or_default()));

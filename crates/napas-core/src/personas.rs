@@ -11,6 +11,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::board_export;
+
 const FILE: &str = "personas.json";
 /// The Persona that owns the data that predates Personas, stored in the profile root itself.
 /// The original Persona: its data lives at the profile root.
@@ -122,7 +124,14 @@ impl Registry {
     pub fn load(root: &Path) -> io::Result<Self> {
         let bytes = match std::fs::read(root.join(FILE)) {
             Ok(bytes) => crate::vault::unseal(&root.join(FILE), bytes)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // Folders of other Personas with no list: it was lost, and the proxies with it.
+                // The default list would connect directly.
+                if crate::vault::was_opened() && has_folders(root)? {
+                    return Err(io::Error::new(error.kind(), "personas.json пропал, а папки персон есть"));
+                }
+                return Ok(Self::default());
+            }
             Err(error) => return Err(error),
         };
         let registry: Self = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
@@ -171,6 +180,41 @@ impl Registry {
         let name = self.free_group_name(name, Some(id))?;
         self.groups.iter_mut().find(|group| group.id == id).ok_or("Группа не найдена")?.name = name;
         Ok(())
+    }
+
+    /// Writes the group into a `.napas` file under its own password: names and passports, proxy
+    /// logins included. Accounts stay: Telegram drops a session that is used from two places.
+    pub fn save_group(&self, id: &str, to: &Path, password: &[u8]) -> io::Result<()> {
+        let group = self.groups.iter().find(|group| group.id == id).ok_or(io::ErrorKind::NotFound)?;
+        let plain = zeroize::Zeroizing::new(serde_json::to_vec(group).map_err(io::Error::other)?);
+        crate::storage::persist(to, &[&board_export::lock(ARCHIVE, board_export::COST, &plain, password)?])
+    }
+
+    /// Adds a group from a file, with ids of its own and every value checked like a typed one.
+    /// After an error the list may hold a part of it, so it is called on a copy. Returns its ID.
+    pub fn import_group(&mut self, group: Group) -> Result<String, &'static str> {
+        const BAD: &str = "Группа в архиве повреждена";
+        if group.personas.len() > MAX_IMPORTED {
+            return Err(BAD);
+        }
+        let name = clean(&group.name)?;
+        let numbered = |number| format!("{} ({number})", name.chars().take(MAX_NAME - 6).collect::<String>());
+        let id = std::iter::once(name.clone())
+            .chain((2..1000).map(numbered))
+            .find_map(|name| self.add_group(&name).ok())
+            .ok_or("Такая группа уже есть")?;
+        for persona in group.personas {
+            let own = Persona { id: random_id()?, name: clean(&persona.name)?, passport: Passport::default() };
+            let (own_id, passport) = (own.id.clone(), persona.passport);
+            self.groups.last_mut().ok_or(BAD)?.personas.push(own);
+            self.set_proxy(&own_id, passport.proxy.as_deref().unwrap_or_default())?;
+            self.set_zone(&own_id, passport.zone.as_deref())?;
+            self.set_sleep(&own_id, passport.sleep)?;
+            self.set_ghost(&own_id, passport.ghost)?;
+            self.passport_mut(&own_id)?.utc_offset_minutes =
+                passport.utc_offset_minutes.filter(|minutes| (-14 * 60..=14 * 60).contains(minutes));
+        }
+        Ok(id)
     }
 
     /// Only an empty group goes: a Persona is deleted by itself, with its folder.
@@ -284,6 +328,19 @@ impl Registry {
     }
 }
 
+const ARCHIVE: &[u8; 12] = b"NAPAS-GROUP1";
+/// More people than anybody keeps in a group; a hostile file could hold a million.
+const MAX_IMPORTED: usize = 200;
+
+/// The group in a file of `Registry::save_group`, not yet checked. Slow: Argon2.
+pub fn open_group(from: &Path, password: &[u8]) -> io::Result<Group> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(from)?.take(board_export::MAX_ARCHIVE as u64 + 1).read_to_end(&mut bytes)?;
+    let plain = board_export::unlock(ARCHIVE, &bytes, password)?;
+    serde_json::from_slice(&plain).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "группа в архиве повреждена"))
+}
+
 fn clean(name: &str) -> Result<String, &'static str> {
     let name = name.trim();
     if name.is_empty() {
@@ -293,6 +350,14 @@ fn clean(name: &str) -> Result<String, &'static str> {
         return Err("Название до 40 символов, без служебных знаков");
     }
     Ok(name.to_owned())
+}
+
+fn has_folders(root: &Path) -> io::Result<bool> {
+    match std::fs::read_dir(root.join("personas")) {
+        Ok(mut entries) => Ok(entries.next().is_some()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -396,6 +461,43 @@ fn check_proxy(text: &str) -> Result<String, &'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_group_travels_in_a_file_without_its_accounts() {
+        let mut registry = Registry::default();
+        let id = registry.add("Работа", "Аня").unwrap();
+        registry.set_proxy(&id, "socks5://user:secret@127.0.0.1:9050").unwrap();
+        registry.set_zone(&id, Some("Asia/Tokyo")).unwrap();
+        registry.set_sleep(&id, Some([1380, 420])).unwrap();
+        registry.set_ghost(&id, true).unwrap();
+        let group = registry.groups[1].clone();
+
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("work.napas");
+        registry.save_group(&group.id, &file, b"password").unwrap();
+        assert!(!String::from_utf8_lossy(&std::fs::read(&file).unwrap()).contains("secret"));
+        assert!(open_group(&file, b"wrong").is_err());
+        let opened = open_group(&file, b"password").unwrap();
+        assert_eq!(opened, group);
+
+        // Next to the original: another name and other ids, the same passport.
+        registry.import_group(opened).unwrap();
+        let copy = &registry.groups[2];
+        assert_eq!(copy.name, "Работа (2)");
+        assert_eq!(copy.personas[0].passport, group.personas[0].passport);
+        assert!(copy.id != group.id && copy.personas[0].id != id);
+
+        let broken = |change: fn(&mut Persona)| {
+            let mut group = group.clone();
+            change(&mut group.personas[0]);
+            registry.clone().import_group(group)
+        };
+        assert!(broken(|persona| persona.passport.proxy = Some("http://evil:80".into())).is_err());
+        assert!(broken(|persona| persona.passport.zone = Some("Mars/Base".into())).is_err());
+        assert!(broken(|persona| persona.passport.sleep = Some([0, 9999])).is_err());
+        assert!(broken(|persona| persona.name = "\n".into()).is_err());
+        assert!(broken(|persona| persona.id = "../..".into()).is_ok(), "its id is never used");
+    }
+
 
     #[test]
     fn sleep_window_in_the_legends_zone() {

@@ -31,6 +31,10 @@ impl App {
                     self.close_lightbox(cx);
                     return true;
                 }
+                Event::KeyDown(key) if key.key_code == KeyCode::Space => {
+                    self.toggle_video(cx);
+                    return true;
+                }
                 Event::KeyDown(key)
                     if matches!(key.key_code, KeyCode::ArrowLeft | KeyCode::ArrowRight) =>
                 {
@@ -40,13 +44,14 @@ impl App {
                 }
                 Event::MouseDown(mouse)
                     if mouse.button.is_primary()
-                        && !area_contains(
-                            cx,
-                            self.ui.widget(cx, ids!(lightbox_image)).area(),
-                            mouse.abs,
-                        )
+                        // The poster is under its video, which knows its own place.
+                        && !(if self.ui.button(cx, ids!(lightbox_toggle)).visible() {
+                            self.over_video(cx, mouse.abs)
+                        } else {
+                            area_contains(cx, self.ui.widget(cx, ids!(lightbox_image)).area(), mouse.abs)
+                        })
                         && ![
-                            ids!(lightbox_seek),
+                            ids!(video_panel),
                             ids!(lightbox_toolbar),
                             ids!(lightbox_prev),
                             ids!(lightbox_next),
@@ -287,7 +292,13 @@ impl App {
             return true;
         }
         #[cfg(not(target_os = "android"))]
-        if widget.button(cx, ids!(document_save)).clicked(actions)
+        let asked = if widget.button(cx, ids!(document_save)).clicked(actions) {
+            Some(row.clone())
+        } else {
+            albums::file_clicked(cx, &self.chat, row, widget, actions)
+        };
+        #[cfg(not(target_os = "android"))]
+        if let Some(row) = &asked
             && row.deleted_at_ms.is_none()
             && let Some(file) = telegram_document(row)
         {
@@ -397,6 +408,7 @@ impl App {
             album,
             at,
             profile: false,
+            stories: Vec::new(),
         });
         let many = self.chat.lightbox.as_ref().is_some_and(|l| l.album.len() > 1);
         self.ui.button(cx, ids!(lightbox_prev)).set_visible(cx, many);
@@ -429,6 +441,15 @@ impl App {
             self.step_profile_photo(cx, step);
             return;
         }
+        if !lightbox.stories.is_empty() {
+            let (stories, at) = (lightbox.stories.clone(), lightbox.at.checked_add_signed(step));
+            if let Some(at) = at.filter(|&at| at < stories.len()) {
+                if let Some(peer) = self.chat.story_peer.clone() {
+                    self.open_story(cx, peer, stories, at);
+                }
+            }
+            return;
+        }
         let Some(next) = lightbox
             .at
             .checked_add_signed(step)
@@ -458,12 +479,18 @@ impl App {
             .lightbox
             .as_ref()
             .map_or("", |photo| photo.filename.as_str());
-        label.set_text(cx, if status.is_empty() { name } else { status });
+        let text = if status.is_empty() { name } else { status };
+        label.set_text(cx, text);
+        self.ui.label(cx, ids!(video_title)).set_text(cx, text);
     }
 
     #[cfg(feature = "telegram")]
     pub(crate) fn close_lightbox(&mut self, cx: &mut Cx) {
-        if self.chat.lightbox.take().is_some() {
+        if let Some(closed) = self.chat.lightbox.take() {
+            if !closed.stories.is_empty() {
+                // The rings follow what was seen.
+                self.reload_stories(cx, 2.0);
+            }
             self.stop_lightbox_video(cx);
             self.ui
                 .image(cx, ids!(lightbox_image))
@@ -476,7 +503,7 @@ impl App {
     #[cfg(feature = "telegram")]
     pub(crate) fn lightbox_actions(&mut self, cx: &mut Cx, actions: &Actions) {
         self.video_actions(cx, actions);
-        if self.ui.button(cx, ids!(lightbox_close)).clicked(actions) {
+        if self.ui.button(cx, ids!(lightbox_close)).clicked(actions) || self.ui.button(cx, ids!(video_close)).clicked(actions) {
             self.close_lightbox(cx);
         }
         if self.ui.button(cx, ids!(lightbox_prev)).clicked(actions) {
@@ -486,7 +513,7 @@ impl App {
             self.step_lightbox(cx, 1);
         }
         #[cfg(not(target_os = "android"))]
-        if self.ui.button(cx, ids!(lightbox_save)).clicked(actions)
+        if (self.ui.button(cx, ids!(lightbox_save)).clicked(actions) || self.ui.button(cx, ids!(video_save)).clicked(actions))
             && let Some(photo) = &self.chat.lightbox
         {
             self.save_telegram_file(

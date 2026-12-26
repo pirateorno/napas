@@ -1,5 +1,5 @@
-//! Premium custom emoji inside message text: `<cemoji doc="id">😀</cemoji>` from `markdown::render`.
-//! Shows the fallback emoji until the picture arrives, then the picture for the rest of the session.
+//! Premium custom emoji: in message text (`<cemoji doc="id">😀</cemoji>` from `markdown::render`) and in reactions.
+//! Text shows the fallback emoji until the picture arrives, then the picture for the rest of the session.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -64,6 +64,19 @@ fn wanted(id: i64) -> Option<Texture> {
     None
 }
 
+/// Draws the picture, or asks for it and returns `false`.
+pub(crate) fn draw_picture(cx: &mut Cx2d, scope: &mut Scope, image: &WidgetRef, document: i64) -> bool {
+    let Some(texture) = wanted(document) else {
+        if !WANTED.with_borrow(Vec::is_empty) {
+            cx.new_next_frame();
+        }
+        return false;
+    };
+    image.as_image().set_texture(cx, Some(texture));
+    image.draw_all(cx, scope);
+    true
+}
+
 #[derive(Script, Widget)]
 pub struct CustomEmoji {
     #[uid]
@@ -113,18 +126,9 @@ impl Widget for CustomEmoji {
                 )
             })
         });
-        match wanted(self.document) {
-            Some(texture) => {
-                image.as_image().set_texture(cx, Some(texture));
-                image.draw_all(cx, scope);
-            }
-            None => {
-                fallback.set_text(cx, &self.text);
-                fallback.draw_all(cx, scope);
-                if !WANTED.with_borrow(Vec::is_empty) {
-                    cx.new_next_frame();
-                }
-            }
+        if !draw_picture(cx, scope, image, self.document) {
+            fallback.set_text(cx, &self.text);
+            fallback.draw_all(cx, scope);
         }
         DrawStep::done()
     }

@@ -179,7 +179,7 @@ impl App {
     }
 
     pub(super) fn start_round(&mut self, cx: &mut Cx) {
-        if self.chat.voice.recording() || !self.chat.voice.pressed || !self.can_compose_telegram() {
+        if self.chat.voice.holds_recording() || !self.chat.voice.pressed || !self.can_compose_telegram() {
             return;
         }
         if !self.devices_ready(cx, voice::Waiting::Round) {
@@ -236,7 +236,6 @@ impl App {
         self.ui
             .image(cx, ids!(round_preview_image))
             .set_texture(cx, Some(texture));
-        self.ui.view(cx, ids!(round_preview)).set_visible(cx, true);
         if self.chat.camera.timer.is_empty() {
             self.chat.camera.timer = cx.start_interval(PREVIEW_TICK);
         }

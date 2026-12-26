@@ -17,14 +17,11 @@ fn is_tracking(name: &str) -> bool {
 /// remaining query stay as they are. Unparsable text is returned unchanged.
 pub fn clean(link: &str) -> String {
     let Ok(mut url) = Url::parse(link) else { return link.to_owned() };
-    let kept: Vec<(String, String)> =
-        url.query_pairs().filter(|(name, _)| !is_tracking(name)).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    if url.query().is_some() {
-        if kept.is_empty() {
-            url.set_query(None);
-        } else {
-            url.query_pairs_mut().clear().extend_pairs(kept);
-        }
+    if let Some(query) = url.query() {
+        // The raw pairs stay byte for byte: re-encoding would break signed and non-UTF-8 links.
+        let tracks = |pair: &&str| url::form_urlencoded::parse(pair.as_bytes()).next().is_some_and(|(name, _)| is_tracking(&name));
+        let kept = query.split('&').filter(|pair| !tracks(pair)).collect::<Vec<_>>().join("&");
+        url.set_query(Some(kept.as_str()).filter(|kept| !kept.is_empty()));
     }
     url.into()
 }
@@ -127,6 +124,8 @@ mod tests {
         assert_eq!(clean("https://www.instagram.com/p/X/?igsh=Zz"), "https://www.instagram.com/p/X/");
         assert_eq!(clean("https://a.b/?FBCLID=1&UTM_Medium=2"), "https://a.b/");
         assert_eq!(clean("https://a.b/?q=1"), "https://a.b/?q=1");
+        // What stays is not re-encoded: signatures, bare names, cp1251.
+        assert_eq!(clean("https://a.b/?s=a%20b~c&flag&utm_id=1&q=%EF%F0"), "https://a.b/?s=a%20b~c&flag&q=%EF%F0");
         assert_eq!(clean("not a url"), "not a url");
     }
 

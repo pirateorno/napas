@@ -1,6 +1,6 @@
 use std::io::{Cursor, Read};
 
-use image::{DynamicImage, ExtendedColorType, ImageReader, Limits, codecs::jpeg::JpegEncoder};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageReader, Limits, codecs::jpeg::JpegEncoder};
 use makepad_widgets::image_cache::ImageBuffer;
 use napas_telegram::{MAX_PHOTO_BYTES, MediaSource};
 
@@ -10,8 +10,14 @@ fn decode(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    reader.decode()
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    // `ImageReader::decode` checks this too, but it drops the EXIF rotation of phone photos.
+    limits.reserve(decoder.total_bytes())?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 mod animation;
@@ -22,6 +28,10 @@ pub(super) fn sticker_buffer(bytes: &[u8]) -> Option<ImageBuffer> {
 
 pub(super) fn sticker_thumbnail(bytes: &[u8]) -> Option<ImageBuffer> {
     decode_sticker(bytes, true)
+}
+
+pub(super) fn video_still(bytes: &[u8]) -> Option<Vec<u8>> {
+    animation::still(bytes)
 }
 
 pub(super) fn gif_buffer(bytes: &[u8]) -> Option<ImageBuffer> {
@@ -185,6 +195,23 @@ mod tests {
             let resized = image_buffer(&jpeg, 1).unwrap();
             assert_eq!((resized.width, resized.height), (1, 1));
         }
+    }
+
+    #[test]
+    fn a_photo_taken_sideways_is_sent_upright() {
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg).encode(&[90; 4 * 2 * 3], 4, 2, ExtendedColorType::Rgb8).unwrap();
+        // APP1 with one EXIF tag: orientation 6, a quarter turn clockwise.
+        let exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let mut segment = vec![0xff, 0xe1];
+        segment.extend_from_slice(&(exif.len() as u16 + 2).to_be_bytes());
+        segment.extend_from_slice(exif);
+        jpeg.splice(2..2, segment).for_each(drop);
+        let Ok((MediaSource::Bytes(sent), _)) = prepare_photo(MediaSource::Bytes(jpeg.into()), "a.jpg".into()) else {
+            panic!("JPEG upload")
+        };
+        let sent = image::load_from_memory(&sent).unwrap();
+        assert_eq!((sent.width(), sent.height()), (2, 4));
     }
 }
 

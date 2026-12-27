@@ -33,6 +33,7 @@ napas/
 │   ├── napas-discord/          # Адаптер Discord: REST, Gateway, auth/login, payload, keyring
 │   ├── napas-spotify/          # Spotify Web API (PKCE-вход, трек, обложка, управление) + тексты LRCLIB на wreq
 │   └── napas-telegram/         # Адаптер Telegram на grammers 0.12
+├── site/index.html            # Сайт Napas: одна статическая страница, без сборки и внешних запросов
 ├── scripts/
 │   ├── stage.ps1              # Napas на вымышленном аккаунте: открыть экран и снять его
 │   ├── stage_video.py         # Видео того же стенда (mp4)

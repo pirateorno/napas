@@ -1,0 +1,143 @@
+/* Цвета, радиусы и отступы — из DESIGN.md (тёмное стекло) */
+:root {
+  --bg: #10131f; --panel: #0e1722; --surface: #1f2c3c; --raised: #263c51; --high: #33475c;
+  --line: #263444; --text: #e8eff8; --text2: #9caac2; --text3: #6f7f94;
+  --accent: #85c7ff; --accent-text: #a6d6ff;
+  --primary: #2b75b8; --primary-hover: #489aec; --primary-down: #235f96;
+  --teal: #4fd1c5;
+  --glass: rgba(31, 44, 60, 0.55);
+  --rim: rgba(255, 255, 255, 0.14);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+body {
+  margin: 0; color: var(--text); background: var(--bg); overflow-x: hidden;
+  font: 17px/1.6 "IBM Plex Sans", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+/* Обои стекла: синяя и бирюзовая ленты с гребнем света, медленно плывут */
+body::before, body::after {
+  content: ""; position: fixed; z-index: -1; pointer-events: none;
+  width: 140vmax; height: 40vmax; left: -20vmax; border-radius: 50%; filter: blur(80px);
+  animation: drift 26s ease-in-out infinite alternate;
+}
+body::before { top: -12vmax; background: linear-gradient(90deg, transparent, #2b75b8aa 30%, #85c7ff66 55%, transparent); transform: rotate(-12deg); }
+body::after  { top: 38vh; background: linear-gradient(90deg, transparent, #1f8f8a77 35%, #4fd1c544 60%, transparent); transform: rotate(9deg); animation-delay: -13s; }
+@keyframes drift { from { translate: -6vmax 0; } to { translate: 6vmax 3vmax; } }
+
+a { color: var(--accent-text); }
+a:focus-visible, .btn:focus-visible, video:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 16px; top: 16px; z-index: 10; background: var(--surface); padding: 8px 12px; border-radius: 10px; }
+
+.wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+.narrow { max-width: 760px; }
+.center { text-align: center; }
+.muted { color: var(--text2); }
+
+/* Шапка */
+.top {
+  position: sticky; top: 0; z-index: 5;
+  background: rgba(16, 19, 31, 0.6); backdrop-filter: blur(18px) saturate(1.4);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.bar { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+.mark { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 20px; color: var(--text); text-decoration: none; letter-spacing: .01em; }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(from 200deg, var(--accent), var(--teal), var(--primary), var(--accent)); box-shadow: 0 0 16px #85c7ff88; }
+nav { display: flex; align-items: center; gap: 24px; }
+nav a { color: var(--text2); text-decoration: none; font-size: 15px; }
+nav a:hover { color: var(--text); }
+nav .nav-cta { color: var(--text); background: var(--glass); border: 1px solid var(--rim); padding: 6px 16px; border-radius: 999px; }
+nav .nav-cta:hover { background: var(--raised); }
+
+/* Кнопки */
+.btn {
+  display: inline-block; padding: 12px 24px; border-radius: 12px; text-decoration: none; font-weight: 600;
+  background: var(--primary); color: #fff; box-shadow: 0 8px 24px #2b75b855, inset 0 1px 0 #ffffff33;
+  transition: background .2s, transform .2s;
+}
+.btn:hover { background: var(--primary-hover); transform: translateY(-1px); }
+.btn:active { background: var(--primary-down); transform: none; }
+.btn.ghost { background: var(--glass); color: var(--text); border: 1px solid var(--rim); box-shadow: none; backdrop-filter: blur(12px); }
+.btn.ghost:hover { background: var(--raised); }
+
+/* Первый экран */
+.hero { padding: 96px 0 48px; text-align: center; }
+.badge {
+  display: inline-block; margin: 0 0 24px; padding: 4px 14px; border-radius: 999px; font-size: 14px;
+  color: var(--accent-text); background: #85c7ff14; border: 1px solid #85c7ff33;
+}
+h1 { font-size: clamp(40px, 7.5vw, 84px); line-height: 1.02; letter-spacing: -0.03em; margin: 0 0 24px; font-weight: 700; }
+.grad { background: linear-gradient(100deg, var(--accent) 10%, var(--teal) 50%, #c9b6ff 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lead { color: var(--text2); font-size: 20px; max-width: 640px; margin: 0 auto 32px; }
+.actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+/* Окно с видео — как «остров» стекла */
+.window {
+  position: relative; margin: 64px auto 0; max-width: 1080px; padding: 0; border-radius: 24px; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--rim);
+  box-shadow: 0 40px 120px #000a, 0 0 0 1px #00000066, 0 0 120px #2b75b844;
+}
+.window::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 1px 1px 0 #ffffff30, inset -1px -1px 0 #ffffff12; }
+.chrome { display: flex; gap: 8px; padding: 12px 16px; background: #0b111a; border-bottom: 1px solid var(--line); }
+.chrome i { width: 12px; height: 12px; border-radius: 50%; background: var(--high); }
+.window video { display: block; width: 100%; height: auto; background: var(--bg); }
+
+/* Разделы возможностей */
+section { padding: 96px 0; }
+h2 { font-size: clamp(28px, 4vw, 44px); line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 16px; }
+.split { display: grid; grid-template-columns: 5fr 7fr; gap: 64px; align-items: center; }
+.flip .copy { order: 2; }
+.feature .lead { margin: 0 0 24px; font-size: 18px; }
+.kicker { margin: 0 0 8px; color: var(--accent); font-weight: 600; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+.points { list-style: none; padding: 0; margin: 0; }
+.points li { position: relative; padding-left: 28px; color: var(--text2); }
+.points li + li { margin-top: 10px; }
+.points li::before { content: ""; position: absolute; left: 0; top: .55em; width: 12px; height: 12px; border-radius: 50%; background: radial-gradient(circle, var(--accent) 35%, #85c7ff33 40%); }
+.shot { margin: 0; border-radius: 20px; overflow: hidden; border: 1px solid var(--rim); box-shadow: 0 30px 80px #0009; background: var(--panel); }
+.shot img { display: block; width: 100%; height: auto; transition: transform .6s; }
+.shot:hover img { transform: scale(1.02); }
+
+/* «И ещё» */
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 32px; }
+.card { background: var(--glass); border: 1px solid var(--rim); border-radius: 16px; padding: 24px; backdrop-filter: blur(16px); transition: transform .3s, border-color .3s; }
+.card:hover { transform: translateY(-3px); border-color: #85c7ff55; }
+.card h3 { margin: 0 0 8px; font-size: 18px; }
+.card p { margin: 0; color: var(--text2); font-size: 16px; }
+
+/* Установка */
+.steps { counter-reset: step; list-style: none; padding: 0; margin: 32px 0; }
+.steps li { counter-increment: step; position: relative; padding: 16px 16px 16px 64px; margin-bottom: 12px; background: var(--glass); border: 1px solid var(--rim); border-radius: 16px; }
+.steps li::before { content: counter(step); position: absolute; left: 16px; top: 14px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--primary); color: #fff; font-weight: 600; }
+code, pre { font-family: "IBM Plex Mono", "Cascadia Code", Consolas, monospace; font-size: 15px; }
+pre { margin: 12px 0 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; overflow-x: auto; }
+
+/* «Что нового» */
+.prose { padding-top: 64px; }
+.prose h1 { font-size: clamp(36px, 6vw, 56px); }
+.prose h2 { font-size: 24px; margin: 48px 0 8px; padding-top: 24px; border-top: 1px solid var(--line); }
+.prose h3 { color: var(--accent); font-size: 15px; letter-spacing: .06em; text-transform: uppercase; margin: 24px 0 8px; }
+.prose li { color: var(--text2); }
+.prose li + li { margin-top: 6px; }
+
+.foot { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--text3); font-size: 14px; }
+.foot p { margin: 0 0 4px; }
+.fine { font-size: 13px; }
+
+/* Появление при прокрутке; без JS всё видно сразу */
+.js .reveal { opacity: 0; transform: translateY(24px); transition: opacity .8s ease, transform .8s ease; }
+.js .reveal.shown { opacity: 1; transform: none; }
+
+@media (max-width: 860px) {
+  .split { grid-template-columns: 1fr; gap: 32px; }
+  .flip .copy { order: 0; }
+  nav a:not(.nav-cta) { display: none; }
+  section { padding: 64px 0; }
+  .hero { padding-top: 64px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  body::before, body::after { animation: none; }
+  .js .reveal { opacity: 1; transform: none; transition: none; }
+  .btn, .card, .shot img { transition: none; }
+}

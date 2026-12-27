@@ -1,0 +1,17 @@
+[package]
+name = "napas-site"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+description = "Сайт Napas: axum + maud, один бинарник"
+
+# Не часть workspace Napas: свой Cargo.lock, и его зависимости не попадают в проверку TLS клиента.
+[workspace]
+
+[dependencies]
+axum = "0.8"
+maud = { version = "0.27", features = ["axum"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tower-http = { version = "0.6", features = ["fs", "set-header"] }

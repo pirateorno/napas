@@ -4457,6 +4457,10 @@ impl AppMain for App {
         if matches!(event, Event::Startup) {
             initial_window(cx, &self.ui);
         }
+        // The stage's hidden window never gets focus events; without this it shows no weather and reads nothing.
+        if matches!(event, Event::Startup) && cfg!(debug_assertions) && std::env::var_os("NAPAS_STAGE_FOCUSED").is_some() {
+            self.main_focused = true;
+        }
         if let Event::Draw(event) = event {
             let mut draw = CxDraw::new(cx, event);
             self.draw_chat(&mut Cx2d::new(&mut draw));

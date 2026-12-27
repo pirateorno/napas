@@ -114,7 +114,10 @@ def tour(out: Path):
             t.tap("q=path=skin_retro", after=1.4)
             t.tap("q=path=skin_aero", after=1.4)
             t.tap("q=path=skin_glass", after=1)
-            t.tap("q=path=weather_snow", after=2.4)
+            t.tap("q=path=weather_snow", after=1)
+            t.tap("q=name=Telegram", after=3.5)  # снег идёт за стеклом панелей
+            t.tap("q=path=settings_open", after=0.8)
+            t.tap("q=path=weather_rain", after=2.5)
             t.tap("q=path=weather_none", after=0.6)
             t.tap("q=name=Сейф", after=1.6)
             t.still(out / "vault.jpg")

@@ -355,6 +355,7 @@ fn main() {
     ];
     if !std::env::args().any(|arg| arg == "--show") {
         settings.push(("MAKEPAD_HIDE_WINDOWS", "1"));
+        settings.push(("NAPAS_STAGE_FOCUSED", "1"));
     }
     for (name, value) in settings {
         // SAFETY: the only other thread is the fake server's accept loop, which reads no variables.

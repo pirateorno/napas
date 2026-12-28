@@ -2,15 +2,12 @@
 
 use maud::{Markup, html};
 
-use crate::Snippet;
-
 struct Case {
     title: &'static str,
     /// Что увидит чужой человек.
     sees: &'static str,
     why: &'static str,
     you: &'static str,
-    code: Snippet,
 }
 
 const CASES: &[Case] = &[
@@ -19,60 +16,36 @@ const CASES: &[Case] = &[
         sees: "Файлы, которые нельзя прочитать. Чтобы их открыть, нужен мастер-пароль.",
         why: "Если был включён PIN, его проверяет чип внутри этого ноутбука. После пяти ошибок подряд PIN удаляется, и остаётся только пароль.",
         you: "С телефона открой Telegram → Настройки → Устройства и заверши сессию Napas.",
-        code: Snippet {
-            file: "crates/napas-client/src/vault_ui.rs",
-            code: "const PIN_ATTEMPTS: u32 = 5;",
-        },
     },
     Case {
         title: "Скопировали папку Napas",
         sees: "Имена и размеры файлов, но не то, что внутри. PIN на другом компьютере не сработает.",
         why: "База, фото, входы в аккаунты и список Персон зашифрованы. Каждый файл ещё и привязан к своему месту: подложить один вместо другого не выйдет.",
         you: "Придумай длинный пароль: копию можно перебирать сколько угодно. Napas принимает не короче 12 символов.",
-        code: Snippet {
-            file: "crates/napas-core/src/vault.rs",
-            code: "const SEALED_AT: &[u8; 10] = b\"NAPAS-ENC2\";\n…\naad.extend(inside.to_string_lossy().replace('\\\\', \"/\").bytes());",
-        },
     },
     Case {
         title: "Кто-то сел за твой компьютер",
         sees: "Экран блокировки, если Napas заблокирован. Если ты оставил его открытым — твои чаты.",
         why: "Napas блокируется вместе с Windows и через 10 минут без мыши и клавиатуры.",
         you: "Уходишь — нажми Win+L или Ctrl+Shift+L.",
-        code: Snippet {
-            file: "crates/napas-client/src/guard.rs",
-            code: "locked || idle || debugged",
-        },
     },
     Case {
         title: "Ты забыл мастер-пароль",
         sees: "Никто не откроет, и ты тоже. Кнопки «восстановить» нет.",
         why: "Пароль нигде не хранится, поэтому выдать его не может ни Napas, ни его автор. Копия сейфа спасает от потери файла, а не от забытого пароля.",
-        you: "Запиши пароль на бумаге. Обычная переписка останется в облаке Telegram, а удалённые собеседником сообщения и доски пропадут.",
-        code: Snippet {
-            file: "crates/napas-core/src/vault.rs",
-            code: "#[error(\"неверный пароль\")]\nWrongPassword,",
-        },
+        you: "Придумай фразу из пяти-шести случайных слов: её легко запомнить и трудно подобрать. Храни её в менеджере паролей на телефоне, а не на этом же компьютере. Если всё-таки забыл: обычная переписка останется в облаке Telegram, а удалённые собеседником сообщения и доски пропадут.",
     },
     Case {
         title: "Другая программа хочет прочитать память Napas",
         sees: "Обычной программе Windows откажет.",
         why: "При запуске Napas запрещает другим программам читать свою память и внедрять в неё код. Программа с правами администратора этот запрет обойдёт.",
         you: "Не запускай незнакомое от имени администратора.",
-        code: Snippet {
-            file: "crates/napas-client/src/guard.rs",
-            code: "// but get no memory reads or writes, injected threads or handle duplication.\n// SYSTEM keeps full access; elevated admins with SeDebugPrivilege still pass.",
-        },
     },
     Case {
         title: "Ты не хочешь светить свой IP",
         sees: "Telegram и Discord видят адрес прокси Персоны, а не твой.",
         why: "Если прокси перестал отвечать, Napas остаётся без связи и не идёт напрямую. Spotify общий для всех Персон и прокси не использует.",
         you: "Задай прокси в настройках Персоны до входа в аккаунт.",
-        code: Snippet {
-            file: "services/napas-discord/src/session.rs",
-            code: "// socks5h: names resolve at the proxy, so DNS does not leak the real address either.\nSome(proxy) => builder.proxy(wreq::Proxy::all(proxy.replacen(\"socks5://\", \"socks5h://\", 1))?),",
-        },
     },
 ];
 
@@ -98,11 +71,6 @@ const LIMITS: &[(&str, &str)] = &[
         "Windows записывает память на диск, и ключ может попасть туда. Сначала заблокируй Napas.",
     ),
 ];
-
-#[cfg(test)]
-pub fn snippets() -> impl Iterator<Item = &'static Snippet> {
-    CASES.iter().map(|case| &case.code)
-}
 
 pub async fn page() -> Markup {
     crate::page(
@@ -147,7 +115,6 @@ pub async fn page() -> Markup {
                                 p.sees { (case.sees) }
                                 p { (case.why) }
                                 p.you { strong { "Что сделать тебе. " } (case.you) }
-                                details { summary { "Как это в коде" } (case.code.html()) }
                             }
                         }
                     }
@@ -157,7 +124,6 @@ pub async fn page() -> Markup {
                 div.wrap.narrow {
                     h2.center { "От чего Napas не защитит" }
                     dl.limits { @for (title, text) in LIMITS { dt { (title) } dd { (text) } } }
-                    p.center { a.btn.ghost href="/how#login" { "Вход по шагам, с кодом" } }
                 }
             }
         },

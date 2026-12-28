@@ -1,9 +1,8 @@
-//! Сайт Napas: главная, «Как работает», «Безопасность», «Готовность» и «Что нового» (из `CHANGELOG.md`);
+//! Сайт Napas: главная, «Безопасность», «Готовность» и «Что нового» (из `CHANGELOG.md`);
 //! картинки и видео — из `static/`.
 //! Запуск: `cargo run --release` в этой папке; адрес — `NAPAS_SITE_ADDR` (по умолчанию 127.0.0.1:8080).
 
 mod home;
-mod how;
 mod progress;
 mod security;
 
@@ -51,23 +50,6 @@ fn latest_version(source: &str) -> &str {
         .unwrap_or("")
 }
 
-/// Кусок настоящего кода Napas. Тест сверяет каждую строку с файлом; `…` — пропуск.
-struct Snippet {
-    file: &'static str,
-    code: &'static str,
-}
-
-impl Snippet {
-    fn html(&self) -> Markup {
-        html! {
-            figure.code {
-                figcaption { (self.file) }
-                pre tabindex="0" { code { (self.code) } }
-            }
-        }
-    }
-}
-
 fn page(title: &str, main: Markup) -> Markup {
     html! {
         (DOCTYPE)
@@ -92,7 +74,6 @@ fn page(title: &str, main: Markup) -> Markup {
                         a.mark href="/" { span.dot {} "Napas" }
                         nav aria-label="Разделы" {
                             a href="/#telegram" { "Возможности" }
-                            a href="/how" { "Как работает" }
                             a href="/security" { "Безопасность" }
                             a href="/progress" { "Готовность" }
                             a href="/changelog" { "Что нового" }
@@ -170,7 +151,6 @@ async fn main() {
         .layer(header(header::CACHE_CONTROL, "no-cache"));
     let app = Router::new()
         .route("/", get(home::page))
-        .route("/how", get(how::page))
         .route("/security", get(security::page))
         .route("/progress", get(progress::page))
         .route("/changelog", get(changelog))
@@ -215,26 +195,5 @@ mod tests {
     #[test]
     fn version_is_first_dated_entry() {
         assert_eq!(latest_version(SAMPLE), "0.4.0");
-    }
-
-    #[test]
-    fn snippets_are_the_real_code() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        for snippet in crate::how::snippets().chain(crate::security::snippets()) {
-            let source = std::fs::read_to_string(root.join(snippet.file)).expect(snippet.file);
-            let lines: std::collections::HashSet<&str> = source.lines().map(str::trim).collect();
-            for line in snippet
-                .code
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty() && *line != "…")
-            {
-                assert!(
-                    lines.contains(line),
-                    "{}: нет строки «{line}»",
-                    snippet.file
-                );
-            }
-        }
     }
 }

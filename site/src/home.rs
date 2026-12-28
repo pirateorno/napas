@@ -49,7 +49,7 @@ const FEATURES: &[Feature] = &[
             "Режим призрака: без «прочитано» и «печатает»",
             "Режим сна: предупредит, если пишешь, когда Персона «спит»",
         ],
-        more: Some(("/how", "Как Napas выбирает Персону и прокси")),
+        more: None,
     },
     Feature {
         id: "vault",
@@ -118,6 +118,7 @@ fn clip(name: &str, label: &str) -> Markup {
 pub async fn page() -> Markup {
     let services = progress::SERVICES
         .iter()
+        .take(2) // Telegram и Discord; остальное — на странице «Готовность»
         .map(|service| (service.name, service.id, service.percent()));
     crate::page(
         "Napas — все чаты в одном окне",
@@ -129,7 +130,7 @@ pub async fn page() -> Markup {
                     p.lead { "Telegram, Discord и Spotify в одном нативном приложении. Без браузера и без слежки." }
                     div.actions {
                         a.btn href="#start" { "Как установить" }
-                        a.btn.ghost href="/how" { "Как это работает" }
+                        a.btn.ghost href="/progress" { "Что уже готово" }
                     }
                     figure.window { (clip("hero", "Napas: Telegram, доска, музыка и Discord в одном окне")) }
                 }
@@ -160,6 +161,7 @@ pub async fn page() -> Markup {
                             }
                         }
                     }
+                    p.center { a.more href="/progress" { "Сейф, доска, музыка и всё остальное →" } }
                     div.grid {
                         @for (title, text) in EXTRAS { div.card { h3 { (title) } p { (text) } } }
                     }

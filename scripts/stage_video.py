@@ -110,7 +110,7 @@ class Recorder:
     def record(self):
         """What was before is setup; the video starts here."""
         self.call("cursor", "show=1", f"x={self.at[0]}", f"y={self.at[1]}")
-        self.call("cap", "start", f"path={self.raw.as_posix()}", f"fps={FPS}")
+        self.call("cap", "start", f"path={self.raw.as_posix()}", f"fps={FPS}", "overwrite=1")
 
     def hold(self, seconds):
         self.step(max(1, round(seconds * FPS)))
@@ -163,8 +163,8 @@ class Recorder:
             self.call("text", f"t={letter}")
             self.hold(per_letter)
 
-    def save(self, path):
-        """Ends the recording and writes it without the title bar."""
+    def save(self, path, width=None, crf=20):
+        """Ends the recording and writes it without the title bar, `width` pixels wide if given."""
         report = json.loads(self.call("cap", "stop"))
         crop = TITLE_BAR * self.scale
         with av.open(str(self.raw)) as source, av.open(str(path), "w", options={"movflags": "faststart"}) as target:
@@ -172,11 +172,14 @@ class Recorder:
             for frame in source.decode(video=0):
                 picture = frame.to_ndarray(format="rgb24")[crop:]
                 picture = picture[: picture.shape[0] // 2 * 2, : picture.shape[1] // 2 * 2]
+                frame = av.VideoFrame.from_ndarray(picture, format="rgb24")
+                if width:
+                    height = round(frame.height * width / frame.width / 2) * 2
+                    frame = frame.reformat(width, height, "yuv420p", interpolation="LANCZOS")
                 if out is None:
                     out = target.add_stream("libx264", rate=FPS)
-                    out.height, out.width = picture.shape[:2]
-                    out.pix_fmt, out.options = "yuv420p", {"crf": "20", "preset": "medium"}
-                frame = av.VideoFrame.from_ndarray(picture, format="rgb24")
+                    out.height, out.width = frame.height, frame.width
+                    out.pix_fmt, out.options = "yuv420p", {"crf": str(crf), "preset": "medium"}
                 frame.pts, frame.time_base = count, Fraction(1, FPS)
                 target.mux(out.encode(frame))
                 count += 1

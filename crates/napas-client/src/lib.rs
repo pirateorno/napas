@@ -4458,7 +4458,7 @@ impl AppMain for App {
             initial_window(cx, &self.ui);
         }
         // The stage's hidden window never gets focus events; without this it shows no weather and reads nothing.
-        if matches!(event, Event::Startup) && cfg!(debug_assertions) && std::env::var_os("NAPAS_STAGE_FOCUSED").is_some() {
+        if matches!(event, Event::Startup) && vault_ui::KEEP_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
             self.main_focused = true;
         }
         if let Event::Draw(event) = event {

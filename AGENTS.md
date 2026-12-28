@@ -33,7 +33,8 @@ napas/
 │   ├── napas-discord/          # Адаптер Discord: REST, Gateway, auth/login, payload, keyring
 │   ├── napas-spotify/          # Spotify Web API (PKCE-вход, трек, обложка, управление) + тексты LRCLIB на wreq
 │   └── napas-telegram/         # Адаптер Telegram на grammers 0.12
-├── site/                      # Сайт Napas: axum + maud, свой Cargo.lock (не в workspace); видео — scripts/stage_tour.py
+├── site/                      # Сайт Napas: axum + maud, свой Cargo.lock (не в workspace). Страницы — src/*.rs; ролики — scripts/stage_tour.py.
+│                              #   Готова функция Telegram/Discord — поменяй её строку в src/progress.rs. Код на страницах сверяет с исходниками `cargo test` в site/
 ├── scripts/
 │   ├── stage.ps1              # Napas на вымышленном аккаунте: открыть экран и снять его
 │   ├── stage_video.py         # Видео того же стенда (mp4)

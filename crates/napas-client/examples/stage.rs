@@ -15,7 +15,8 @@ fn furnish(fake: &fake::Fake, board: bool) {
     let message = |id: i32, from: i64, peer: T, ago: i32, text: &str, reaction: Option<&str>| {
         // `from_id`, and `out` and `reactions` when present.
         let flags = 1 << 8 | i32::from(from == ME) << 1 | i32::from(reaction.is_some()) << 20;
-        let row = t(0x7600b9d3).i(flags).i(0).i(id).t(person(from)).t(peer).i(now - ago * 60).s(text);
+        // The fake dates what is sent 13 minutes back (`raw_message`): the chat must end before that.
+        let row = t(0x7600b9d3).i(flags).i(0).i(id).t(person(from)).t(peer).i(now - (ago + 4) * 60).s(text);
         match reaction {
             Some(emoji) => {
                 let premium = emoji == "custom";
@@ -355,7 +356,6 @@ fn main() {
     ];
     if !std::env::args().any(|arg| arg == "--show") {
         settings.push(("MAKEPAD_HIDE_WINDOWS", "1"));
-        settings.push(("NAPAS_STAGE_FOCUSED", "1"));
     }
     for (name, value) in settings {
         // SAFETY: the only other thread is the fake server's accept loop, which reads no variables.

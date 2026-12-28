@@ -11,7 +11,7 @@ use crate::{App, chat_worker};
 const MIN_PASSWORD: usize = 12;
 /// Locks after 10 minutes without any keyboard or mouse input in Windows.
 const AUTO_LOCK_MS: u32 = 10 * 60 * 1000;
-/// Set only by `run_stage`: no lock for being idle.
+/// Set only by `run_stage`: no lock for being idle, the window counts as focused, no hotkey warning.
 pub(crate) static KEEP_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether this build has a file dialog.
@@ -53,7 +53,7 @@ impl App {
             );
             self.ui.text_input(cx, ids!(vault_password)).set_key_focus(cx);
             #[cfg(windows)]
-            if !crate::guard::panic_key_ready() {
+            if !crate::guard::panic_key_ready() && !KEEP_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
                 self.ui.label(cx, ids!(vault_panic_hint)).set_text(
                     cx,
                     "Ctrl+Alt+Shift+L занята другой программой: экстренного выхода нет",
